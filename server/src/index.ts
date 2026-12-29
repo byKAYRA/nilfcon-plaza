@@ -12,6 +12,7 @@ import {
   type WorldItemEvent,
 } from '@nilfcon/shared';
 import { RoomManager, type FinalLeaveInfo } from './RoomManager.js';
+import { GameRegistry, type GameBroadcastCallbacks } from './games/GameRegistry.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,6 +75,16 @@ export function setGameHandler(handler: GameMessageHandler | null): void {
 
 export const room = new RoomManager(process.env.NILFCON_PASSWORD || 'nilfcon2027');
 
+const gameCallbacks: GameBroadcastCallbacks = {
+  sendToPlayer,
+  broadcast,
+  setPlayerSeat: (playerId, seat) => room.setPlayerSeat(playerId, seat),
+};
+
+export const gameRegistry = new GameRegistry((playerId, untilMs) => {
+  broadcast({ type: 'player_frozen', playerId, untilMs });
+});
+
 const PORT = Number(process.env.PORT || 3001);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN;
 const SNAPSHOT_INTERVAL_MS = 50; // 20 Hz
@@ -112,7 +123,7 @@ function broadcast(msg: ServerMessage, excludePlayerId?: string): void {
 }
 
 function broadcastTables(): void {
-  broadcast({ type: 'tables_sync', tables: room.getTableSummaries() });
+  broadcast({ type: 'tables_sync', tables: gameRegistry.getAllTableSummaries() });
 }
 
 const gameContext: GameRouterContext = {
@@ -123,49 +134,33 @@ const gameContext: GameRouterContext = {
 };
 
 function handleDefaultGameMessage(playerId: string, msg: GameClientMessage): void {
+  const player = room.getPlayer(playerId);
+  if (!player) return;
   if (msg.type === 'game_join') {
-    const existing = room.getPlayer(playerId);
-    if (!existing) return;
-    if (
-      existing.seatInfo &&
-      existing.seatInfo.tableId === msg.tableId &&
-      existing.seatInfo.gameType === msg.gameType
-    ) {
-      broadcastTables();
-      return;
-    }
-    const seatIndex = room.findAvailableSeat(msg.gameType, msg.tableId, msg.preferredSeat);
-    if (seatIndex === null) {
-      sendToPlayer(playerId, {
-        type: 'game_error',
-        gameType: msg.gameType,
-        tableId: msg.tableId,
-        message: 'Bu masa şu anda dolu.',
-      });
-      return;
-    }
-    room.setPlayerSeat(playerId, {
-      gameType: msg.gameType,
-      tableId: msg.tableId,
-      seatIndex,
-    });
-    broadcastTables();
+    gameRegistry.handleJoin(
+      msg.gameType,
+      msg.tableId,
+      playerId,
+      player.name,
+      msg.preferredSeat,
+      gameCallbacks
+    );
     return;
   }
 
   if (msg.type === 'game_leave') {
-    room.setPlayerSeat(playerId, null);
-    broadcastTables();
+    gameRegistry.handleLeave(msg.gameType, msg.tableId, playerId, gameCallbacks);
     return;
   }
 
   if (msg.type === 'game_action') {
-    sendToPlayer(playerId, {
-      type: 'game_error',
-      gameType: msg.gameType,
-      tableId: msg.tableId,
-      message: 'Bu oyun modülü henüz hazır değil.',
-    });
+    gameRegistry.handleAction(
+      msg.gameType,
+      msg.tableId,
+      playerId,
+      msg.payload,
+      gameCallbacks
+    );
   }
 }
 
@@ -320,15 +315,15 @@ wss.on('connection', (ws: WebSocket) => {
         cameras: snapshot.cameras,
         dj: snapshot.dj,
         chatHistory: snapshot.chatHistory,
-        tables: snapshot.tables,
+        tables: gameRegistry.getAllTableSummaries(),
         restoreSeat: joined.restoreSeat,
         isNewYearReached: snapshot.isNewYearReached,
       });
 
       broadcast({ type: 'player_joined', player: joined.player }, joined.player.id);
       broadcast({ type: 'chat_message', message: joined.systemMessage });
-      if (joined.reconnected && joined.restoreSeat) {
-        broadcastTables();
+      if (joined.reconnected) {
+        gameRegistry.handleReconnect(joined.player.id, joined.restoreSeat, gameCallbacks);
       }
       return;
     }
@@ -511,8 +506,8 @@ wss.on('connection', (ws: WebSocket) => {
       playerSockets.delete(meta.playerId);
       const disc = room.disconnect(meta.playerId, handleFinalLeave, Date.now());
       if (disc) {
+        gameRegistry.handleDisconnect(disc.player.id, gameCallbacks);
         broadcast({ type: 'player_left', playerId: disc.player.id, temporary: true });
-        broadcastTables();
       }
     }
   });
@@ -528,6 +523,17 @@ const snapshotTimer = setInterval(() => {
     serverNowMs: nowMs,
   });
 }, SNAPSHOT_INTERVAL_MS);
+
+// 30 Hz authoritative real-time game physics & rules tick
+let lastGameTickMs = Date.now();
+const gameTickTimer = setInterval(() => {
+  const nowMs = Date.now();
+  const dtSec = Math.min(0.1, Math.max(0.001, (nowMs - lastGameTickMs) / 1000));
+  lastGameTickMs = nowMs;
+  if (playerSockets.size > 0) {
+    gameRegistry.tick(dtSec, nowMs, gameCallbacks);
+  }
+}, 33);
 
 // 250ms authoritative clock check: midnight broadcast ONCE + 90s disconnect expiry
 const clockCheckTimer = setInterval(() => {
@@ -565,6 +571,7 @@ server.listen(PORT, () => {
 
 function shutdown(): void {
   clearInterval(snapshotTimer);
+  clearInterval(gameTickTimer);
   clearInterval(clockCheckTimer);
   clearInterval(heartbeatTimer);
   for (const ws of clients.keys()) {
