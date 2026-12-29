@@ -624,10 +624,11 @@ export class OkeyServer implements IGameModule {
       const players = this.occupiedSeats(table);
       const requestedPractice = act === 'start_practice' || payload.mode === 'practice';
 
+      if (table.status === 'playing') {
+        return { ok: false, error: 'Devam eden el bitmeden yeni el başlatılamaz.' };
+      }
+
       if (requestedPractice) {
-        if (players.length > 1 && table.status === 'playing' && table.mode === 'multi') {
-          return { ok: false, error: 'Çok oyunculu el sürerken pratik başlatılamaz.' };
-        }
         this.dealRound(table, 'practice');
         return { ok: true, notifyPlayers: this.allPlayerIds(table) };
       }
@@ -643,6 +644,9 @@ export class OkeyServer implements IGameModule {
     }
 
     if (act === 'reset') {
+      if (table.status === 'playing' && table.hostPlayerId !== playerId) {
+        return { ok: false, error: 'Devam eden masayı yalnızca masa kurucusu sıfırlayabilir.' };
+      }
       this.resetTableToWaiting(table, 'Masa sıfırlandı.');
       return { ok: true, notifyPlayers: this.allPlayerIds(table) };
     }

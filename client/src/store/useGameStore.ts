@@ -8,6 +8,7 @@ import {
   DEFAULT_HOTBAR,
   getItemDef,
   HOTBAR_SIZE,
+  spendTickets,
   type AvatarConfig,
   type CameraMode,
   type ChatMessage,
@@ -22,6 +23,7 @@ import {
 } from '@nilfcon/shared';
 
 export type ActiveGameModal = null | 'kahvehane' | 'fairground' | 'arcade' | 'dj' | 'avatar';
+export type Active3DGame = null | 'gokart' | 'iceskating' | 'boxing' | 'snowball';
 export type TouchControlsMode = 'auto' | 'on' | 'off';
 
 export interface NearbyPrompt {
@@ -171,6 +173,7 @@ export interface GameStoreState {
   activeVenue: VenueId;
   nearbyPrompt: NearbyPrompt | null;
   activeGameModal: ActiveGameModal;
+  active3DGame: Active3DGame;
   gameTables: GameTableSummary[];
 
   // Chat (single global stream only)
@@ -243,6 +246,7 @@ export interface GameStoreState {
   setActiveVenue: (venue: VenueId) => void;
   setNearbyPrompt: (prompt: NearbyPrompt | null) => void;
   setActiveGameModal: (modal: ActiveGameModal) => void;
+  setActive3DGame: (game: Active3DGame) => void;
   setGameTables: (tables: GameTableSummary[]) => void;
 
   setChatMessages: (messages: ChatMessage[]) => void;
@@ -315,6 +319,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeVenue: 'plaza',
   nearbyPrompt: null,
   activeGameModal: null,
+  active3DGame: null,
   gameTables: [],
 
   chatMessages: [],
@@ -431,6 +436,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setActiveVenue: (activeVenue) => set({ activeVenue }),
   setNearbyPrompt: (nearbyPrompt) => set({ nearbyPrompt }),
   setActiveGameModal: (activeGameModal) => set({ activeGameModal }),
+  setActive3DGame: (active3DGame) => set({ active3DGame }),
   setGameTables: (gameTables) => set({ gameTables }),
 
   setChatMessages: (chatMessages) => set({ chatMessages: chatMessages.slice(-120) }),
@@ -467,15 +473,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const s = get();
     const def = getItemDef(itemId);
     if (!def || !def.ticketCost) return false;
-    const spent = consumeInventoryItem(s.inventory, 'panayir_bileti', def.ticketCost);
+    const currentQty = s.inventory.find((slot) => slot.itemId === itemId)?.qty ?? 0;
+    if (!def.consumable && currentQty >= def.maxQty) {
+      get().showToast(`${def.shortName} zaten envanterinde!`);
+      return false;
+    }
+    if (currentQty >= def.maxQty) {
+      get().showToast(`${def.shortName} için çantanda yer kalmadı.`);
+      return false;
+    }
+    const spent = spendTickets(s.inventory, def.ticketCost);
     if (!spent.ok) {
       get().showToast(`Yetersiz bilet! (${def.ticketCost} bilet gerekiyor)`);
       return false;
     }
     const nextInventory = addInventoryItem(spent.next, itemId, 1);
     set({ inventory: nextInventory });
-    actionCallbacks.onRedeemItem?.(itemId, def.ticketCost);
-    get().showToast(`${def.icon} ${def.shortName} alındı!`);
+    get().showToast(`${def.icon} ${def.shortName} alındı! (-${def.ticketCost} bilet)`);
     return true;
   },
   setHotbar: (hotbar) => {
@@ -617,6 +631,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeVenue: 'plaza',
       nearbyPrompt: null,
       activeGameModal: null,
+      active3DGame: null,
       inventoryOpen: false,
       avatarModalOpen: false,
       settingsOpen: false,

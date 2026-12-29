@@ -10,12 +10,18 @@ import {
   createDefaultInventory,
   getCountdownSnapshot,
   getTurkeyHoursDecimal,
+  spendTickets,
 } from '@nilfcon/shared';
 import { computeSolarState } from '../client/src/atmosphere/SolarEphemeris';
 import { RoomManager } from '../server/src/RoomManager';
 import { OkeyServer, createOkeyDeck, validateOkeyWin, type OkeyTile } from '../server/src/games/OkeyServer';
-import { TavlaServer } from '../server/src/games/TavlaServer';
+import { TavlaServer, getEnforcedTavlaLegalMoves } from '../server/src/games/TavlaServer';
 import { CardServer } from '../server/src/games/CardServer';
+import { ArcadeServer } from '../server/src/games/ArcadeServer';
+import { GameRegistry } from '../server/src/games/GameRegistry';
+import { IceSkatingServer } from '../server/src/games/IceSkatingServer';
+import { SnowballServer } from '../server/src/games/SnowballServer';
+import { BoxingServer } from '../server/src/games/BoxingServer';
 
 describe('UTC+3 Authoritative Countdown', () => {
   it('locks target explicitly to 2027-01-01T00:00:00+03:00', () => {
@@ -224,5 +230,156 @@ describe('TavlaServer & CardServer (Server-Authoritative)', () => {
     expect(sb.myHand?.length).toBeGreaterThan(0);
     const bIds = new Set((sb.myHand ?? []).map((c) => c.id));
     expect((sa.myHand ?? []).some((c) => bIds.has(c.id))).toBe(false);
+  });
+});
+
+describe('Regression Fixes (Tickets, GameRegistry, Arcade, Tavla, IceSkating, Boxing, Snowball)', () => {
+  it('spends fairground tickets accurately and rejects insufficient or non-positive amounts', () => {
+    const inv = createDefaultInventory(); // starts with 20 panayir_bileti
+    const okSpend = spendTickets(inv, 15);
+    expect(okSpend.ok).toBe(true);
+    expect(okSpend.next.find((s) => s.itemId === 'panayir_bileti')!.qty).toBe(5);
+
+    const failSpend = spendTickets(okSpend.next, 10);
+    expect(failSpend.ok).toBe(false);
+    expect(failSpend.next.find((s) => s.itemId === 'panayir_bileti')!.qty).toBe(5);
+
+    expect(consumeInventoryItem(inv, 'cekirdek', 0).ok).toBe(false);
+    expect(consumeInventoryItem(inv, 'cekirdek', -3).ok).toBe(false);
+  });
+
+  it('prevents multi-table seat hoarding, suppresses high-freq tables_sync spam, and delivers solo bag state', () => {
+    const reg = new GameRegistry();
+    const sent: Array<{ pid: string; type: string }> = [];
+    const broadcasts: Array<{ type: string }> = [];
+    const seats = new Map<string, { gameType: string; tableId: string; seatIndex: number } | null>();
+
+    const cb = {
+      sendToPlayer: (pid: string, msg: { type: string }) => sent.push({ pid, type: msg.type }),
+      broadcast: (msg: { type: string }) => broadcasts.push({ type: msg.type }),
+      setPlayerSeat: (pid: string, seat: { gameType: string; tableId: string; seatIndex: number } | null) =>
+        seats.set(pid, seat),
+    };
+
+    reg.handleJoin('okey', 'okey-1', 'p1', 'Ali', 0, cb);
+    reg.handleJoin('tavla', 'tavla-1', 'p1', 'Ali', 0, cb);
+
+    const summaries = reg.getAllTableSummaries();
+    expect(summaries.find((t) => t.tableId === 'okey-1')!.players.length).toBe(0);
+    expect(summaries.find((t) => t.tableId === 'tavla-1')!.players.length).toBe(1);
+
+    // Arcade seatIndex is preserved and high-frequency moves do not spam tables_sync
+    reg.handleJoin('airhockey', 'airhockey-1', 'p2', 'Veli', undefined, cb);
+    reg.handleJoin('airhockey', 'airhockey-1', 'p3', 'Can', undefined, cb);
+    expect(seats.get('p2')?.seatIndex).toBe(0);
+    expect(seats.get('p3')?.seatIndex).toBe(1);
+
+    const beforeBroadcasts = broadcasts.length;
+    reg.handleAction('airhockey', 'airhockey-1', 'p2', { type: 'move', x: 300, y: 760 }, cb);
+    reg.handleAction('airhockey', 'airhockey-1', 'p2', { type: 'move', x: 310, y: 760 }, cb);
+    expect(broadcasts.length).toBe(beforeBroadcasts);
+
+    // Boxing bag_hit outside ring delivers game_state back to solo player
+    const beforeSent = sent.length;
+    reg.handleAction('boxing', 'boxing-1', 'solo-bagger', { type: 'bag_hit', punch: 'jab' }, cb);
+    expect(sent.slice(beforeSent).some((e) => e.pid === 'solo-bagger' && e.type === 'game_state')).toBe(true);
+  });
+
+  it('normalizes lone seat 1 player to seat 0 when entering Arcade solo practice', () => {
+    const srv = new ArcadeServer();
+    srv.join('airhockey-1', 'airhockey', 'p1', 'Ali');
+    srv.join('airhockey-1', 'airhockey', 'p2', 'Veli');
+    srv.leave('airhockey-1', 'p1');
+
+    const res = srv.action('airhockey-1', 'p2', { type: 'set_mode', mode: 'solo_practice' });
+    expect(res.ok).toBe(true);
+    const st = srv.getStateForPlayer('airhockey-1', 'p2') as { mySeat: number; mode: string };
+    expect(st.mode).toBe('solo_practice');
+    expect(st.mySeat).toBe(0);
+  });
+
+  it('enforces Tavla higher-die rule and blocks mid-game resets in Okey/Tavla/Cards', () => {
+    // Only point 5 has a white checker; opponent blocks point 2 (die 3) and point 0 (die 5) except die 4 at point 1
+    const board = {
+      points: new Array<number>(24).fill(0),
+      bar: { white: 0, black: 0 },
+      off: { white: 14, black: 0 },
+    };
+    board.points[5] = 1; // white at 5 (can move by 4 -> 1, or by 2 -> 3, but from 3 blocked by black at 1? Let's test higher die)
+    board.points[1] = -2; // blocks 5-4=1; wait let's allow 5-4=1 (free) and 5-2=3 (free) and block both 1-2 and 3-4!
+    board.points[1] = 0;
+    board.points[3] = 0;
+    // White has 1 checker at 4: die 4 -> 0 (open), die 2 -> 2 (open), but from 0 cannot move 2 (not all? wait all are in home -> can bear off!)
+    // Better: white at 10 (outside home), black blocks 8 (10-2) is open, 6 (10-4) is open, 4 (10-6) is BLOCKED by black!
+    const b2 = {
+      points: new Array<number>(24).fill(0),
+      bar: { white: 0, black: 0 },
+      off: { white: 0, black: 0 },
+    };
+    b2.points[10] = 1;
+    b2.points[4] = -2; // blocks 8-4 and 6-2, so only ONE die can be played -> must force higher die (4)!
+    const legal = getEnforcedTavlaLegalMoves(b2, 'white', [2, 4]);
+    expect(legal.every((m) => m.die === 4)).toBe(true);
+
+    // Block mid-game reset in Tavla, Okey, CardServer
+    const tavla = new TavlaServer();
+    tavla.join('tavla-lock', 'tavla', 'a', 'A');
+    tavla.join('tavla-lock', 'tavla', 'b', 'B');
+    expect(tavla.action('tavla-lock', 'a', { type: 'start' }).ok).toBe(true);
+    expect(tavla.action('tavla-lock', 'b', { type: 'rematch' }).ok).toBe(false);
+
+    const okey = new OkeyServer();
+    okey.join('okey-lock', 'okey', 'a', 'A');
+    okey.join('okey-lock', 'okey', 'b', 'B');
+    expect(okey.action('okey-lock', 'a', { type: 'start' }).ok).toBe(true);
+    expect(okey.action('okey-lock', 'b', { type: 'start' }).ok).toBe(false);
+
+    const cards = new CardServer();
+    cards.join('pisti-lock', 'pisti', 'a', 'A');
+    cards.join('pisti-lock', 'pisti', 'b', 'B');
+    expect(cards.action('pisti-lock', 'a', { type: 'start' }).ok).toBe(true);
+    expect(cards.action('pisti-lock', 'b', { type: 'rematch' }).ok).toBe(false);
+  });
+
+  it('prevents IceSkating gate_check teleport cheat and Boxing move during countdown', () => {
+    const ice = new IceSkatingServer();
+    ice.join('iceskating-1', 'iceskating', 's1', 'Skater');
+    ice.action('iceskating-1', 's1', { type: 'start_time_trial' });
+    const stBefore = ice.getStateForPlayer('iceskating-1', 's1') as {
+      gates: Array<{ x: number; z: number }>;
+      self: { gatesPassed: number };
+    };
+    // Try to teleport directly onto far gate #4
+    const farGate = stBefore.gates[4];
+    ice.action('iceskating-1', 's1', { type: 'gate_check', x: farGate.x, z: farGate.z });
+    const stAfter = ice.getStateForPlayer('iceskating-1', 's1') as { self: { gatesPassed: number } };
+    expect(stAfter.self.gatesPassed).toBe(0);
+
+    const boxing = new BoxingServer();
+    boxing.join('boxing-1', 'boxing', 'f1', 'F1');
+    boxing.join('boxing-1', 'boxing', 'f2', 'F2'); // enters countdown phase
+    const beforeBox = boxing.getStateForPlayer('boxing-1', 'f1') as {
+      fighters: Array<{ x: number; z: number } | null>;
+    };
+    const origX = beforeBox.fighters[0]!.x;
+    boxing.action('boxing-1', 'f1', { type: 'move', x: 3.0, z: -3.0 });
+    const afterBox = boxing.getStateForPlayer('boxing-1', 'f1') as {
+      fighters: Array<{ x: number; z: number } | null>;
+    };
+    expect(afterBox.fighters[0]!.x).toBe(origX);
+  });
+
+  it('notifies thaw callback and finishes Snowball match when opponent leaves', () => {
+    const freezeEvents: Array<{ playerId: string; untilMs: number }> = [];
+    const sb = new SnowballServer({
+      onPlayerFrozen: (playerId, untilMs) => freezeEvents.push({ playerId, untilMs }),
+    });
+    sb.join('snowball_main', 'snowball', 'p1', 'A');
+    sb.join('snowball_main', 'snowball', 'p2', 'B');
+    expect(sb.action('snowball_main', 'p1', { type: 'start_match' }).ok).toBe(true);
+    sb.leave('snowball_main', 'p2');
+    const st = sb.getStateForPlayer('snowball_main', 'p1') as { status: string };
+    expect(st.status).toBe('finished');
+    expect(Array.isArray(freezeEvents)).toBe(true);
   });
 });

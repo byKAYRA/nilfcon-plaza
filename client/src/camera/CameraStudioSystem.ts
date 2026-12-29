@@ -379,7 +379,9 @@ export class CameraStudioSystem {
     const fovLerp = 1 - Math.exp(-10 * clampedDt);
 
     if (this.mode === 'handheld_pov') {
-      // Organic breathing/walking sway for realistic handheld camcorder feel
+      // Organic breathing/walking sway for realistic handheld camcorder feel.
+      // Three.js PerspectiveCamera looks down local -Z, whereas lookYaw points along (+sin, +cos)
+      // and positive lookPitch pitches downward in third_person — so align POV via (lookYaw + PI, -lookPitch).
       const bobY = Math.sin(time * 2.4) * 0.025 + Math.sin(time * 5.2) * 0.008;
       const swayX = Math.cos(time * 1.7) * 0.015;
       const roll = Math.sin(time * 1.35) * 0.007;
@@ -387,11 +389,11 @@ export class CameraStudioSystem {
       const sinY = Math.sin(lookYaw);
       const cosY = Math.cos(lookYaw);
       this.mainCamera.position.set(
-        playerPos.x + cosY * swayX - sinY * 0.12,
+        playerPos.x - cosY * swayX + sinY * 0.16,
         playerPos.y + 1.62 + bobY,
-        playerPos.z - sinY * swayX - cosY * 0.12
+        playerPos.z + sinY * swayX + cosY * 0.16
       );
-      this.euler.set(lookPitch, lookYaw, roll, 'YXZ');
+      this.euler.set(-lookPitch, lookYaw + Math.PI, roll, 'YXZ');
       this.mainCamera.quaternion.setFromEuler(this.euler);
 
       this.mainCamera.fov += (this.zoomFov - this.mainCamera.fov) * fovLerp;

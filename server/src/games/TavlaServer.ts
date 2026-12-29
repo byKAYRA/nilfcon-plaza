@@ -131,6 +131,46 @@ export function getTavlaLegalMoves(
   return moves;
 }
 
+function cloneBoard(board: TavlaBoardState): TavlaBoardState {
+  return {
+    points: [...board.points],
+    bar: { ...board.bar },
+    off: { ...board.off },
+  };
+}
+
+/**
+ * Enforces authentic Backgammon/Tavla rules:
+ * 1) If both dice can be played in some order, moves that block the second die are illegal.
+ * 2) If only one die can be played (two distinct dice), only the higher die is legal.
+ */
+export function getEnforcedTavlaLegalMoves(
+  board: TavlaBoardState,
+  color: TavlaColor,
+  remainingMoves: number[]
+): TavlaMove[] {
+  const raw = getTavlaLegalMoves(board, color, remainingMoves);
+  if (raw.length === 0 || remainingMoves.length <= 1) return raw;
+
+  // Check which first moves allow playing at least one additional die
+  const withFollowUp: TavlaMove[] = [];
+  for (const m of raw) {
+    const nextBoard = cloneBoard(board);
+    applyTavlaMove(nextBoard, color, m);
+    const nextRem = [...remainingMoves];
+    const idx = nextRem.indexOf(m.die);
+    if (idx !== -1) nextRem.splice(idx, 1);
+    if (nextRem.length === 0 || getTavlaLegalMoves(nextBoard, color, nextRem).length > 0) {
+      withFollowUp.push(m);
+    }
+  }
+  if (withFollowUp.length > 0) return withFollowUp;
+
+  // Only one die can be played — if two different dice exist, must play the higher one
+  const maxDie = Math.max(...raw.map((m) => m.die));
+  return raw.filter((m) => m.die === maxDie);
+}
+
 function applyTavlaMove(board: TavlaBoardState, color: TavlaColor, move: TavlaMove): void {
   const sign = color === 'white' ? 1 : -1;
   const opp: TavlaColor = color === 'white' ? 'black' : 'white';
@@ -390,6 +430,9 @@ export class TavlaServer implements IGameModule {
     const act = String(payload.type ?? payload.action ?? '');
 
     if (act === 'start' || act === 'rematch' || act === 'start_local') {
+      if (table.status === 'playing') {
+        return { ok: false, error: 'Devam eden maç bitmeden sıfırlanamaz.' };
+      }
       const wantLocal = act === 'start_local' || payload.mode === 'local';
       if (wantLocal) {
         this.startMatch(table, 'local');
@@ -424,7 +467,7 @@ export class TavlaServer implements IGameModule {
       table.rollCount += 1;
       table.phase = 'move';
 
-      const legal = getTavlaLegalMoves(table.board, table.turnColor, table.remainingMoves);
+      const legal = getEnforcedTavlaLegalMoves(table.board, table.turnColor, table.remainingMoves);
       const colorLabel = table.turnColor === 'white' ? 'Beyaz' : 'Siyah';
       if (legal.length === 0) {
         // Keep dice briefly visible or pass turn cleanly
@@ -457,8 +500,20 @@ export class TavlaServer implements IGameModule {
         return { ok: false, error: 'Geçersiz hedef hanesi.' };
       }
 
-      const legal = getTavlaLegalMoves(table.board, table.turnColor, table.remainingMoves);
-      const chosen = legal.find((m) => m.from === from && m.to === to);
+      const legal = getEnforcedTavlaLegalMoves(table.board, table.turnColor, table.remainingMoves);
+      const matching = legal.filter((m) => m.from === from && m.to === to);
+      const requestedDie = typeof payload.die === 'number' ? payload.die : null;
+      let chosen: TavlaMove | undefined;
+      if (requestedDie !== null) {
+        chosen = matching.find((m) => m.die === requestedDie);
+      }
+      if (!chosen && to === 'off' && typeof from === 'number' && matching.length > 1) {
+        const pipDistance = table.turnColor === 'white' ? from + 1 : 24 - from;
+        chosen = matching.find((m) => m.die === pipDistance) ?? matching.sort((a, b) => a.die - b.die)[0];
+      }
+      if (!chosen) {
+        chosen = matching[0];
+      }
       if (!chosen) {
         return { ok: false, error: 'Bu hamle Tavla kurallarına göre geçersiz.' };
       }
@@ -494,7 +549,7 @@ export class TavlaServer implements IGameModule {
       if (table.remainingMoves.length === 0) {
         this.switchTurn(table, `${colorLabel} hamlelerini tamamladı.${hitText}`);
       } else {
-        const nextLegal = getTavlaLegalMoves(table.board, table.turnColor, table.remainingMoves);
+        const nextLegal = getEnforcedTavlaLegalMoves(table.board, table.turnColor, table.remainingMoves);
         if (nextLegal.length === 0) {
           this.switchTurn(table, `${colorLabel} kalan zarla oynayamadı.${hitText}`);
         } else {
@@ -543,7 +598,7 @@ export class TavlaServer implements IGameModule {
     const canAct = Boolean(mySeat && table.status === 'playing' && this.canControlTurn(table, mySeat));
     const legalMoves =
       canAct && table.phase === 'move'
-        ? getTavlaLegalMoves(table.board, table.turnColor, table.remainingMoves)
+        ? getEnforcedTavlaLegalMoves(table.board, table.turnColor, table.remainingMoves)
         : [];
 
     return {

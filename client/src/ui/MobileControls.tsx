@@ -31,12 +31,21 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const avatarModalOpen = useGameStore((s) => s.avatarModalOpen);
   const settingsOpen = useGameStore((s) => s.settingsOpen);
   const activeGameModal = useGameStore((s) => s.activeGameModal);
+  const isDjPanelOpen = useGameStore((s) => s.isDjPanelOpen);
+  const active3DGame = useGameStore((s) => s.active3DGame);
 
   const visible =
     touchControlsMode === 'on' || (touchControlsMode === 'auto' && isMobile);
 
   const anyModalOpen =
-    inventoryOpen || avatarModalOpen || settingsOpen || activeGameModal !== null;
+    inventoryOpen ||
+    avatarModalOpen ||
+    settingsOpen ||
+    activeGameModal !== null ||
+    isDjPanelOpen ||
+    active3DGame === 'gokart' ||
+    active3DGame === 'iceskating' ||
+    active3DGame === 'boxing';
 
   const stickPointerId = useRef<number | null>(null);
   const stickCenter = useRef<{ x: number; y: number }>({ x: 0, y: 0 });

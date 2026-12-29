@@ -798,12 +798,29 @@ export class BoxingServer implements IGameModule {
     if (!fighter) return { ok: false, error: 'Önce ringte bir köşeye geçmelisin.' };
 
     if (type === 'move') {
-      if (fighter.knockedDown || table.pausedByDisconnect) {
+      if (
+        table.phase !== 'fighting' ||
+        fighter.knockedDown ||
+        fighter.hitStunSec > 0 ||
+        fighter.guardBreakSec > 0 ||
+        table.pausedByDisconnect
+      ) {
         return { ok: true, affectedPlayerIds: [] };
       }
       if (typeof payload.x === 'number' && typeof payload.z === 'number') {
-        fighter.x = clamp(payload.x, -BOXING_RING_HALF_BOUND, BOXING_RING_HALF_BOUND);
-        fighter.z = clamp(payload.z, -BOXING_RING_HALF_BOUND, BOXING_RING_HALF_BOUND);
+        const targetX = clamp(payload.x, -BOXING_RING_HALF_BOUND, BOXING_RING_HALF_BOUND);
+        const targetZ = clamp(payload.z, -BOXING_RING_HALF_BOUND, BOXING_RING_HALF_BOUND);
+        const dx = targetX - fighter.x;
+        const dz = targetZ - fighter.z;
+        const dist = Math.hypot(dx, dz);
+        const maxStep = BOXING_MOVE_SPEED * (fighter.guarding ? 0.65 : 1.15) * 0.16;
+        if (dist > maxStep && dist > 0.001) {
+          fighter.x = clamp(fighter.x + (dx / dist) * maxStep, -BOXING_RING_HALF_BOUND, BOXING_RING_HALF_BOUND);
+          fighter.z = clamp(fighter.z + (dz / dist) * maxStep, -BOXING_RING_HALF_BOUND, BOXING_RING_HALF_BOUND);
+        } else {
+          fighter.x = targetX;
+          fighter.z = targetZ;
+        }
       } else if (typeof payload.moveX === 'number' || typeof payload.moveZ === 'number') {
         const mx = clamp(Number(payload.moveX) || 0, -1, 1);
         const mz = clamp(Number(payload.moveZ) || 0, -1, 1);
@@ -849,6 +866,26 @@ export class BoxingServer implements IGameModule {
     if (type === 'rematch') {
       if (table.phase !== 'finished') {
         return { ok: false, error: 'Rövanş sadece maç bitince başlatılabilir.' };
+      }
+      if (!table.fighters[0] || !table.fighters[1]) {
+        // Opponent left after forfeit — return survivor cleanly to waiting lobby
+        table.phase = 'waiting';
+        table.winnerId = null;
+        table.winnerName = null;
+        table.winnerCorner = null;
+        table.winReason = null;
+        table.scorecards = [];
+        this.resetFighterForRound(fighter, true);
+        this.emitEvent(
+          table,
+          {
+            kind: 'match_ready',
+            actorId: playerId,
+            messageTr: `${fighter.name} yeni rakip bekliyor...`,
+          },
+          nowMs
+        );
+        return { ok: true, affectedPlayerIds: this.activePlayerIds(table) };
       }
       fighter.readyForRematch = true;
       const bothReady =

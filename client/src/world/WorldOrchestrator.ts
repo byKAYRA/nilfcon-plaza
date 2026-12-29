@@ -32,7 +32,27 @@ import { SoundEngine } from '@/audio/SoundEngine';
 import { CameraStudioSystem, type GroupPhotoPlayerInfo } from '@/camera/CameraStudioSystem';
 import { DJStageController } from '@/games/dj/DJStageController';
 import {
+  GoKartController,
+  type GoKartHudSnapshot,
+  type GoKartRemoteRacer,
+  type GoKartTouchInput,
+} from '@/games/gokart/GoKartController';
+import type { GoKartServerStateView } from '@/games/gokart/GoKartHUD';
+import {
+  IceSkatingController,
+  type SkatingHudSnapshot,
+  type SlalomGateDef,
+} from '@/games/iceskating/IceSkatingController';
+import type { IceSkatingMode, IceSkatingServerView } from '@/games/iceskating/IceSkatingHUD';
+import { BoxingController } from '@/games/boxing/BoxingController';
+import {
+  SnowballController,
+  type SnowballHudSnapshot,
+  type SnowballServerState,
+} from '@/games/snowball/SnowballController';
+import {
   useGameStore,
+  type Active3DGame,
   type MobileMoveInput,
   type RecordedClip as StoreRecordedClip,
 } from '@/store/useGameStore';
@@ -47,6 +67,13 @@ interface RemoteAvatarEntry {
 export interface GameStateListener {
   onGameState: (gameType: MiniGameType, tableId: string, state: Record<string, unknown>) => void;
   onGameError: (gameType: MiniGameType, tableId: string, message: string) => void;
+}
+
+export interface MinigameHudListener {
+  onGoKartHud?: (snap: GoKartHudSnapshot) => void;
+  onIceHud?: (snap: SkatingHudSnapshot) => void;
+  onSnowballHud?: (snap: SnowballHudSnapshot) => void;
+  onBoxingController?: (ctrl: BoxingController | null) => void;
 }
 
 export class WorldOrchestrator {
@@ -112,6 +139,15 @@ export class WorldOrchestrator {
   private disposed = false;
 
   private gameStateListeners = new Set<GameStateListener>();
+  private hudListeners = new Set<MinigameHudListener>();
+
+  // 3D Minigame Controllers (lazily mounted while inside respective venues)
+  private goKart: GoKartController | null = null;
+  private goKartGridPlaced = false;
+  private iceSkating: IceSkatingController | null = null;
+  private boxing: BoxingController | null = null;
+  private snowball: SnowballController | null = null;
+  private minigameHudTimer = 0;
 
   // Bound event handlers for clean dispose
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -222,6 +258,64 @@ export class WorldOrchestrator {
     return () => this.gameStateListeners.delete(listener);
   }
 
+  public addMinigameHudListener(listener: MinigameHudListener): () => void {
+    this.hudListeners.add(listener);
+    if (this.boxing) listener.onBoxingController?.(this.boxing);
+    return () => this.hudListeners.delete(listener);
+  }
+
+  public getBoxingController(): BoxingController | null {
+    return this.boxing;
+  }
+
+  public setGoKartTouchInput(patch: Partial<GoKartTouchInput>): void {
+    this.goKart?.setTouchInput(patch);
+  }
+
+  public respawnGoKart(): void {
+    this.goKart?.respawnOnTrack();
+  }
+
+  public setIceTouchSteer(steer: number): void {
+    this.iceSkating?.setTouchInput({ steer });
+  }
+
+  public setIceTouchThrottle(throttle: number): void {
+    this.iceSkating?.setTouchInput({ throttle });
+  }
+
+  public setIceTouchCarve(carve: boolean): void {
+    this.iceSkating?.setTouchInput({ carve });
+  }
+
+  public triggerIcePush(): void {
+    this.iceSkating?.triggerPush();
+  }
+
+  public setIceSpinHeld(held: boolean): void {
+    this.iceSkating?.setSpinHeld(held);
+  }
+
+  public startSnowballCharge(): void {
+    this.snowball?.startCharge();
+  }
+
+  public releaseSnowballCharge(): void {
+    this.snowball?.releaseCharge();
+  }
+
+  public cancelSnowballCharge(): void {
+    this.snowball?.cancelCharge();
+  }
+
+  public sendGameAction(gameType: MiniGameType, tableId: string, payload: Record<string, unknown>): void {
+    this.network.send({ type: 'game_action', gameType, tableId, payload });
+  }
+
+  public selectIceMode(mode: IceSkatingMode): void {
+    this.sendGameAction('iceskating', 'iceskating-1', { type: 'set_mode', mode });
+  }
+
   private bindNetworkEvents(): void {
     this.network.on('auth_ok', (msg) => {
       const store = useGameStore.getState();
@@ -236,6 +330,17 @@ export class WorldOrchestrator {
       this.cameraStudio.syncCameras(msg.cameras);
       this.sound.applyDjState(msg.dj);
 
+      // Restore server-authoritative spawn or pre-disconnect position so reconnects never get clobbered
+      const selfState = msg.players.find((p) => p.id === msg.playerId);
+      if (selfState) {
+        this.playerPos.set(selfState.position.x, selfState.position.y, selfState.position.z);
+        this.playerRotY = selfState.rotationY;
+        this.lookYaw = selfState.rotationY;
+        this.localAvatar.group.position.copy(this.playerPos);
+        this.localAvatar.group.rotation.y = this.playerRotY;
+        this.localAvatar.setFrozen(Boolean(selfState.isFrozen));
+      }
+
       if (msg.restoreSeat) {
         store.showToast('Önceki masandaki koltuğuna geri döndün!');
         const gType = msg.restoreSeat.gameType;
@@ -243,6 +348,8 @@ export class WorldOrchestrator {
           store.setActiveGameModal('kahvehane');
         } else if (gType === 'airhockey' || gType === 'foosball') {
           store.setActiveGameModal('arcade');
+        } else if (gType === 'gokart' || gType === 'iceskating' || gType === 'boxing' || gType === 'snowball') {
+          this.enter3DGame(gType, false);
         }
       }
     });
@@ -346,6 +453,7 @@ export class WorldOrchestrator {
     });
 
     this.network.on('game_state', (msg) => {
+      this.handleIncoming3DGameState(msg.gameType, msg.state);
       for (const l of this.gameStateListeners) {
         l.onGameState(msg.gameType, msg.tableId, msg.state);
       }
@@ -361,9 +469,12 @@ export class WorldOrchestrator {
     this.network.on('player_frozen', (msg) => {
       const store = useGameStore.getState();
       if (msg.playerId === store.playerId) {
-        this.frozenUntilMs = msg.untilMs;
-        this.localAvatar.setFrozen(true);
-        store.showToast('Kartopu isabet etti! Kısa süre dondun.');
+        const isFrozenNow = msg.untilMs > Date.now();
+        this.frozenUntilMs = isFrozenNow ? msg.untilMs : 0;
+        this.localAvatar.setFrozen(isFrozenNow);
+        if (isFrozenNow) {
+          store.showToast('Kartopu isabet etti! Kısa süre dondun.');
+        }
       }
     });
   }
@@ -383,6 +494,7 @@ export class WorldOrchestrator {
   }
 
   public leavePlaza(): void {
+    this.leave3DGame(false);
     this.network.clearSession();
     this.network.disconnect();
     useGameStore.getState().resetSession();
@@ -410,6 +522,15 @@ export class WorldOrchestrator {
     const def = getItemDef(itemId);
     if (!def) return;
     const store = useGameStore.getState();
+
+    // Enforce consumable quantity BEFORE triggering audio, effects, or network events
+    if (def.consumable) {
+      const qty = store.inventory.find((s) => s.itemId === itemId)?.qty ?? 0;
+      if (qty <= 0) {
+        store.showToast(`${def.shortName} kalmadı!`);
+        return;
+      }
+    }
 
     // Always equip in hand visually
     this.localAvatar.setEquippedItem(itemId);
@@ -518,10 +639,14 @@ export class WorldOrchestrator {
       case 'hand_warmer': {
         this.frozenUntilMs = 0;
         this.localAvatar.setFrozen(false);
+        if (store.active3DGame === 'snowball') {
+          this.sendGameAction('snowball', 'snowball_main', { type: 'thaw' });
+        }
         store.showToast('İçin ısındı, donma kalktı!');
         break;
       }
       case 'megaphone': {
+        store.setMegaphoneArmed(true);
         store.setChatOpen(true);
         store.showToast('Megafon hazır: Bir sonraki chat mesajın duyuru olarak gidecek!');
         return;
@@ -535,7 +660,11 @@ export class WorldOrchestrator {
     }
 
     if (def.consumable) {
-      store.consumeItem(itemId, 1);
+      const consumed = store.consumeItem(itemId, 1);
+      if (!consumed) {
+        store.showToast(`${def.shortName} kalmadı!`);
+        return;
+      }
     }
 
     this.itemEffects.trigger(def.action, origin, forward);
@@ -647,12 +776,12 @@ export class WorldOrchestrator {
         return;
       }
       const started = this.cameraStudio.startRecording();
-      if (started) {
+      if (started.ok) {
         store.setIsRecording(true);
         store.setRecordingSec(0);
         store.showToast('Kayıt başladı! Kayıt sırasında kameralar arasında geçiş yapabilirsin.');
       } else {
-        store.showToast('Video kaydı başlatılamadı.');
+        store.showToast(started.error || 'Video kaydı başlatılamadı.');
       }
     }
   }
@@ -824,17 +953,253 @@ export class WorldOrchestrator {
     } else if (venueId === 'dj_stage') {
       store.setIsDjPanelOpen(true);
     } else if (venueId === 'gokart' || venueId === 'iceskating' || venueId === 'boxing' || venueId === 'snowball') {
-      // Join the shared venue session table directly
-      const tableId =
-        venueId === 'gokart'
-          ? 'gokart-1'
-          : venueId === 'iceskating'
-            ? 'iceskating-1'
-            : venueId === 'boxing'
-              ? 'boxing-1'
-              : 'snowball_main';
-      this.network.send({ type: 'game_join', gameType: venueId, tableId });
-      store.showToast(`${VENUES[venueId].name} alanına katıldın!`);
+      this.enter3DGame(venueId, true);
+    }
+  }
+
+  public enter3DGame(game: Exclude<Active3DGame, null>, sendJoin = true): void {
+    const store = useGameStore.getState();
+    if (store.active3DGame && store.active3DGame !== game) {
+      this.leave3DGame(true);
+    }
+    this.sittingBenchId = null;
+    if (this.activeScooterId) {
+      this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
+      this.activeScooterId = null;
+    }
+
+    if (game === 'gokart') {
+      if (!this.goKart) {
+        this.goKartGridPlaced = false;
+        this.goKart = new GoKartController({
+          scene: this.engine.scene,
+          bindKeyboard: true,
+          callbacks: {
+            onCheckpoint: (checkpointIndex, x, z) => {
+              this.sendGameAction('gokart', 'gokart-1', {
+                type: 'checkpoint',
+                checkpointIndex,
+                x,
+                z,
+              });
+              this.sound.playCountdownTick();
+            },
+            onTelemetry: (sample) => {
+              this.sendGameAction('gokart', 'gokart-1', {
+                type: 'telemetry',
+                ...sample,
+              });
+            },
+            onBarrierHit: () => this.sound.playCrunch(),
+          },
+        });
+      }
+      this.goKart.attachInput();
+      this.localAvatar.group.visible = false;
+      store.setActive3DGame('gokart');
+      if (sendJoin) {
+        this.network.send({ type: 'game_join', gameType: 'gokart', tableId: 'gokart-1' });
+      }
+      store.showToast(`${VENUES.gokart.name} pistine girdin! [W/A/S/D] Sür, [Space] Drift, [Shift] Nitro.`);
+      return;
+    }
+
+    if (game === 'iceskating') {
+      if (!this.iceSkating) {
+        const spawn = { x: VENUES.iceskating.center.x, y: 0.12, z: VENUES.iceskating.center.z + 5 };
+        this.iceSkating = new IceSkatingController({
+          scene: this.engine.scene,
+          targetObject: this.localAvatar.group,
+          initialPosition: spawn,
+          onTelemetry: (payload) => {
+            this.sendGameAction('iceskating', 'iceskating-1', {
+              type: 'telemetry',
+              ...payload,
+            });
+          },
+          onTrickLanded: (ev) => {
+            this.sound.playTargetDing();
+            this.sendGameAction('iceskating', 'iceskating-1', {
+              type: 'trick_landed',
+              trickName: ev.trickName,
+              spins: ev.spins,
+              basePoints: ev.basePoints,
+            });
+          },
+          onTrickBail: () => {
+            this.sendGameAction('iceskating', 'iceskating-1', { type: 'trick_bail' });
+          },
+          onGateCrossed: (_idx, x, z) => {
+            this.sound.playCountdownTick();
+            this.sendGameAction('iceskating', 'iceskating-1', {
+              type: 'gate_check',
+              x,
+              z,
+            });
+          },
+        });
+      }
+      this.iceSkating.attachKeyboard();
+      store.setActive3DGame('iceskating');
+      if (sendJoin) {
+        this.network.send({ type: 'game_join', gameType: 'iceskating', tableId: 'iceskating-1' });
+      }
+      store.showToast(`${VENUES.iceskating.name} pistine çıktın! [W/A/S/D] Kay, [Shift] Keskin Viraj, [Space] Piruet.`);
+      return;
+    }
+
+    if (game === 'boxing') {
+      if (!this.boxing) {
+        this.boxing = new BoxingController({
+          scene: this.engine.scene,
+          soundEngine: this.sound,
+          network: this.network,
+          tableId: 'boxing-1',
+          myPlayerId: store.playerId,
+        });
+      }
+      if (sendJoin) {
+        this.boxing.joinRing();
+      }
+      store.setActive3DGame('boxing');
+      for (const l of this.hudListeners) {
+        l.onBoxingController?.(this.boxing);
+      }
+      store.showToast(`${VENUES.boxing.name} ringine çıktın! [J/K/L] Yumruk, [Shift] Gard, [Space] Kaçınma.`);
+      return;
+    }
+
+    if (game === 'snowball') {
+      if (!this.snowball) {
+        this.snowball = new SnowballController(this.engine.scene, {
+          onThrow: (payload) => {
+            this.sendGameAction('snowball', 'snowball_main', {
+              type: 'throw',
+              ...payload,
+            });
+          },
+          onTargetHit: (targetId) => {
+            this.sendGameAction('snowball', 'snowball_main', {
+              type: 'target_hit',
+              targetId,
+            });
+          },
+          onSplatSound: () => this.sound.playSnowballSplat(),
+          onTargetSound: () => this.sound.playTargetDing(),
+        });
+      }
+      const dx = this.playerPos.x - VENUES.snowball.center.x;
+      const dz = this.playerPos.z - VENUES.snowball.center.z;
+      if (Math.hypot(dx, dz) > VENUES.snowball.radius - 1) {
+        this.playerPos.set(VENUES.snowball.center.x, 0, VENUES.snowball.center.z + 6);
+      }
+      store.setActive3DGame('snowball');
+      if (sendJoin) {
+        this.network.send({ type: 'game_join', gameType: 'snowball', tableId: 'snowball_main' });
+      }
+      store.showToast(`${VENUES.snowball.name} alanına girdin! [F] basılı tut & bırak veya HUD butonunu kullan.`);
+    }
+  }
+
+  public leave3DGame(sendLeave = true): void {
+    const store = useGameStore.getState();
+    const active = store.active3DGame;
+    if (!active) return;
+
+    if (active === 'gokart') {
+      if (this.goKart) {
+        this.goKart.detachInput();
+        this.goKart.dispose();
+        this.goKart = null;
+      }
+      this.goKartGridPlaced = false;
+      this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
+      this.playerPos.set(VENUES.gokart.center.x + 19.6, 0, VENUES.gokart.center.z + 4.5);
+      this.playerVel.set(0, 0, 0);
+      if (sendLeave) {
+        this.network.send({ type: 'game_leave', gameType: 'gokart', tableId: 'gokart-1' });
+      }
+    } else if (active === 'iceskating') {
+      if (this.iceSkating) {
+        this.iceSkating.detachKeyboard();
+        this.iceSkating.dispose();
+        this.iceSkating = null;
+      }
+      this.playerPos.set(VENUES.iceskating.center.x - 11.2, 0, VENUES.iceskating.center.z);
+      this.playerVel.set(0, 0, 0);
+      if (sendLeave) {
+        this.network.send({ type: 'game_leave', gameType: 'iceskating', tableId: 'iceskating-1' });
+      }
+    } else if (active === 'boxing') {
+      if (this.boxing) {
+        if (sendLeave) this.boxing.leaveRing();
+        this.boxing.stopBagTraining();
+        this.boxing.dispose();
+        this.boxing = null;
+      }
+      for (const l of this.hudListeners) {
+        l.onBoxingController?.(null);
+      }
+      this.playerPos.set(VENUES.boxing.center.x + 5.8, 0, VENUES.boxing.center.z + 5.8);
+      this.playerVel.set(0, 0, 0);
+    } else if (active === 'snowball') {
+      if (this.snowball) {
+        this.snowball.dispose();
+        this.snowball = null;
+      }
+      if (sendLeave) {
+        this.network.send({ type: 'game_leave', gameType: 'snowball', tableId: 'snowball_main' });
+      }
+    }
+
+    store.setActive3DGame(null);
+  }
+
+  private handleIncoming3DGameState(gameType: MiniGameType, state: Record<string, unknown>): void {
+    const store = useGameStore.getState();
+    if (gameType === 'gokart' && this.goKart) {
+      const st = state as unknown as GoKartServerStateView & {
+        players: Array<GoKartRemoteRacer & { lap?: number; nextCheckpoint?: number }>;
+      };
+      this.goKart.setPhase(st.phase);
+      if (!this.goKartGridPlaced && typeof st.mySeatIndex === 'number') {
+        this.goKart.placeOnGrid(st.mySeatIndex);
+        this.goKartGridPlaced = true;
+      } else if (st.phase === 'countdown' && typeof st.mySeatIndex === 'number') {
+        this.goKart.placeOnGrid(st.mySeatIndex);
+      }
+      const me = st.players?.find((p) => p.playerId === store.playerId);
+      if (me && typeof me.lap === 'number' && typeof me.nextCheckpoint === 'number') {
+        this.goKart.syncServerProgress(me.lap, me.nextCheckpoint);
+      }
+      if (Array.isArray(st.players)) {
+        this.goKart.syncRemoteRacers(st.players, store.playerId);
+      }
+    } else if (gameType === 'iceskating' && this.iceSkating) {
+      const st = state as unknown as IceSkatingServerView & {
+        gates?: SlalomGateDef[];
+        self?: { nextGateIndex?: number; gatesPassed?: number; finished?: boolean };
+      };
+      if (st.mode !== 'free' && Array.isArray(st.gates) && st.gates.length > 0) {
+        const raceActive =
+          st.phase === 'racing' || (st.mode === 'time_trial' && !st.self?.finished);
+        this.iceSkating.setActiveGates(
+          st.gates,
+          st.self?.nextGateIndex ?? 0,
+          raceActive,
+          st.self?.gatesPassed ?? 0
+        );
+      } else {
+        this.iceSkating.clearGates();
+      }
+    } else if (gameType === 'snowball' && this.snowball) {
+      const st = state as unknown as SnowballServerState;
+      this.snowball.syncServerState(st);
+      if (typeof st.myFrozenUntilMs === 'number') {
+        const isFrozenNow = st.myFrozenUntilMs > Date.now();
+        this.frozenUntilMs = isFrozenNow ? st.myFrozenUntilMs : 0;
+        this.localAvatar.setFrozen(isFrozenNow);
+      }
     }
   }
 
@@ -866,6 +1231,46 @@ export class WorldOrchestrator {
     const store = useGameStore.getState();
     if (!store.isAuthenticated) return;
 
+    if (code === 'Escape') {
+      if (
+        store.inventoryOpen ||
+        store.avatarModalOpen ||
+        store.settingsOpen ||
+        store.directorOpen ||
+        store.activeGameModal !== null ||
+        store.isDjPanelOpen
+      ) {
+        store.closeAllOverlays();
+      } else if (store.active3DGame !== null) {
+        this.leave3DGame(true);
+      }
+      return;
+    }
+
+    // Never fire plaza hotbar / interaction / camera / jump shortcuts while a modal or DJ panel is open
+    const modalOpen =
+      store.inventoryOpen ||
+      store.avatarModalOpen ||
+      store.settingsOpen ||
+      store.activeGameModal !== null ||
+      store.isDjPanelOpen;
+    if (modalOpen) return;
+
+    // 3D minigames with their own dedicated keybindings (GoKart, IceSkating, Boxing) own the keyboard
+    if (
+      store.active3DGame === 'gokart' ||
+      store.active3DGame === 'iceskating' ||
+      store.active3DGame === 'boxing'
+    ) {
+      return;
+    }
+
+    // Snowball arena quick-charge key [F]
+    if (store.active3DGame === 'snowball' && code === 'KeyF' && !e.repeat) {
+      this.snowball?.startCharge();
+      return;
+    }
+
     if (code === 'KeyE') {
       this.interact();
     } else if (code === 'Space') {
@@ -885,13 +1290,14 @@ export class WorldOrchestrator {
       store.setDirectorOpen(!store.directorOpen);
     } else if (code === 'KeyP') {
       this.triggerGroupPhoto();
-    } else if (code === 'Escape') {
-      store.closeAllOverlays();
     }
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
     this.keys.delete(e.code);
+    if (e.code === 'KeyF' && useGameStore.getState().active3DGame === 'snowball') {
+      this.snowball?.releaseCharge();
+    }
   }
 
   private handlePointerDown(e: PointerEvent): void {
@@ -973,8 +1379,66 @@ export class WorldOrchestrator {
       return;
     }
 
-    // Update local player movement
-    this.updateLocalPlayer(dt, nowPerf);
+    // Update local player movement or active 3D minigame controller
+    const active3D = store.active3DGame;
+    this.minigameHudTimer += dt;
+    const emitHud = this.minigameHudTimer >= 0.06;
+    if (emitHud) this.minigameHudTimer = 0;
+
+    if (active3D === 'gokart' && this.goKart) {
+      this.goKart.update(dt, serverNowMs);
+      const gkSnap = this.goKart.getHudSnapshot();
+      this.playerPos.copy(gkSnap.position);
+      this.playerRotY = gkSnap.rotationY;
+      this.animState = 'kart';
+      this.localAvatar.group.visible = false;
+      if (emitHud) {
+        for (const l of this.hudListeners) l.onGoKartHud?.(gkSnap);
+      }
+    } else if (active3D === 'iceskating' && this.iceSkating) {
+      const iceSnap = this.iceSkating.update(dt);
+      const tel = this.iceSkating.getTelemetry();
+      this.playerPos.set(tel.x, tel.y, tel.z);
+      this.playerRotY = tel.rotY;
+      this.animState = 'skate';
+      this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
+      this.localAvatar.setAnimation('skate');
+      this.localAvatar.update(dt, nowPerf * 0.001, tel.speed);
+      this.localNametag.update(dt);
+      if (emitHud) {
+        for (const l of this.hudListeners) l.onIceHud?.(iceSnap);
+      }
+    } else if (active3D === 'boxing' && this.boxing) {
+      this.boxing.update(dt, this.engine.camera);
+      const ft = this.boxing.getLocalFighterWorldTransform();
+      if (ft) {
+        this.playerPos.set(ft.x, ft.y, ft.z);
+        this.playerRotY = ft.rotationY;
+      }
+      this.animState = 'boxing';
+      this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
+      this.localAvatar.group.position.copy(this.playerPos);
+      this.localAvatar.group.rotation.y = this.playerRotY;
+      this.localAvatar.setAnimation('boxing');
+      this.localAvatar.update(dt, nowPerf * 0.001, 0);
+      this.localNametag.update(dt);
+    } else {
+      this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
+      this.updateLocalPlayer(dt, nowPerf);
+      if (active3D === 'snowball' && this.snowball) {
+        this.snowball.update(
+          dt,
+          serverNowMs,
+          { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+          this.lookYaw,
+          Math.max(-0.2, 0.28 - this.lookPitch * 0.65)
+        );
+        if (emitHud) {
+          const sbSnap = this.snowball.getHudSnapshot();
+          for (const l of this.hudListeners) l.onSnowballHud?.(sbSnap);
+        }
+      }
+    }
 
     // Update remote avatars + pets
     this.updateRemotePlayers(dt);
@@ -993,12 +1457,15 @@ export class WorldOrchestrator {
       z: this.playerPos.z,
     });
 
-    // Camera positioning (third-person orbit vs Handheld POV / Vlog / Tripod)
+    // Camera positioning (GoKart chase camera vs third-person orbit vs Handheld POV / Vlog / Tripod)
     const camMode = store.cameraMode;
-    if (camMode === 'third_person') {
-      const targetX = this.playerPos.x;
-      const targetY = this.playerPos.y + 1.45;
-      const targetZ = this.playerPos.z;
+    if (camMode === 'third_person' && active3D === 'gokart' && this.goKart) {
+      this.goKart.updateCamera(this.engine.camera, dt);
+    } else if (camMode === 'third_person') {
+      const shake = active3D === 'boxing' && this.boxing ? this.boxing.getCameraShakeOffset() : null;
+      const targetX = this.playerPos.x + (shake ? shake.x : 0);
+      const targetY = this.playerPos.y + 1.45 + (shake ? shake.y : 0);
+      const targetZ = this.playerPos.z + (shake ? shake.z : 0);
       const cosP = Math.cos(this.lookPitch);
       const sinP = Math.sin(this.lookPitch);
       const cx = targetX - Math.sin(this.lookYaw) * cosP * this.orbitDistance;
@@ -1033,6 +1500,13 @@ export class WorldOrchestrator {
         equippedItemId: activeItemId,
         onScooter: Boolean(this.activeScooterId),
       });
+      if (active3D === 'snowball' && this.snowball) {
+        this.sendGameAction('snowball', 'snowball_main', {
+          type: 'move',
+          position: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+          rotationY: this.playerRotY,
+        });
+      }
     }
 
     this.uiSyncTimer += dt;
@@ -1272,6 +1746,7 @@ export class WorldOrchestrator {
     window.removeEventListener('pointerup', this.onPointerUpBound);
     canvas.removeEventListener('wheel', this.onWheelBound);
 
+    this.leave3DGame(false);
     for (const id of Array.from(this.remoteAvatars.keys())) {
       this.disposeRemoteAvatar(id);
     }
@@ -1289,6 +1764,7 @@ export class WorldOrchestrator {
     this.tower.dispose();
     this.terrain.dispose();
     this.sky.dispose();
+    this.sound.dispose();
     this.network.disconnect();
     this.engine.dispose();
   }

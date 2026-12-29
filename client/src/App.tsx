@@ -19,8 +19,44 @@ import { FairgroundGames } from '@/games/fairground/FairgroundGames';
 import { AirHockeyGame } from '@/games/arcade/AirHockeyGame';
 import { FoosballGame } from '@/games/arcade/FoosballGame';
 import { DJBoothPanel } from '@/games/dj/DJBoothPanel';
+import { GoKartHUD, type GoKartServerStateView } from '@/games/gokart/GoKartHUD';
+import type { GoKartHudSnapshot } from '@/games/gokart/GoKartController';
+import { IceSkatingHUD, type IceSkatingServerView } from '@/games/iceskating/IceSkatingHUD';
+import type { SkatingHudSnapshot } from '@/games/iceskating/IceSkatingController';
+import { BoxingHUD } from '@/games/boxing/BoxingHUD';
+import type { BoxingController } from '@/games/boxing/BoxingController';
+import { SnowballHUD } from '@/games/snowball/SnowballHUD';
+import type { SnowballHudSnapshot, SnowballServerState } from '@/games/snowball/SnowballController';
 
 type KahvehaneGameType = 'okey' | 'tavla' | 'pisti' | 'batak';
+
+const DEFAULT_ICE_HUD: SkatingHudSnapshot = {
+  speedKmh: 0,
+  speedMps: 0,
+  isGrounded: true,
+  isCarving: false,
+  isSpinning: false,
+  stridePhase: 0,
+  comboMultiplier: 0,
+  comboPoints: 0,
+  comboProgress: 0,
+  styleScore: 0,
+  lastTrickName: null,
+  lastTrickFlash: 0,
+  bailFlash: 0,
+  gatesPassedLocal: 0,
+  nextGateIndex: 0,
+  distanceToNextGate: 0,
+};
+
+const DEFAULT_SNOWBALL_HUD: SnowballHudSnapshot = {
+  charge: 0,
+  isCharging: false,
+  cooldownRatio: 1,
+  practiceScore: 0,
+  practiceHits: 0,
+  isInsideArena: true,
+};
 
 export const App: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -28,10 +64,13 @@ export const App: React.FC = () => {
 
   const isAuthenticated = useGameStore((s) => s.isAuthenticated);
   const activeGameModal = useGameStore((s) => s.activeGameModal);
+  const active3DGame = useGameStore((s) => s.active3DGame);
   const isDjPanelOpen = useGameStore((s) => s.isDjPanelOpen);
   const playerId = useGameStore((s) => s.playerId);
   const nickname = useGameStore((s) => s.nickname);
   const inventory = useGameStore((s) => s.inventory);
+  const isMobile = useGameStore((s) => s.isMobile);
+  const serverOffsetMs = useGameStore((s) => s.serverOffsetMs);
   const setActiveGameModal = useGameStore((s) => s.setActiveGameModal);
   const setIsDjPanelOpen = useGameStore((s) => s.setIsDjPanelOpen);
   const addItem = useGameStore((s) => s.addItem);
@@ -44,6 +83,15 @@ export const App: React.FC = () => {
   } | null>(null);
   const [kahveState, setKahveState] = useState<Record<string, unknown> | null>(null);
   const [kahveError, setKahveError] = useState<string | null>(null);
+
+  // 3D Minigame HUD States
+  const [goKartState, setGoKartState] = useState<GoKartServerStateView | null>(null);
+  const [goKartHud, setGoKartHud] = useState<GoKartHudSnapshot | null>(null);
+  const [iceState, setIceState] = useState<IceSkatingServerView | null>(null);
+  const [iceHud, setIceHud] = useState<SkatingHudSnapshot>(DEFAULT_ICE_HUD);
+  const [boxingController, setBoxingController] = useState<BoxingController | null>(null);
+  const [snowballState, setSnowballState] = useState<SnowballServerState | null>(null);
+  const [snowballHud, setSnowballHud] = useState<SnowballHudSnapshot>(DEFAULT_SNOWBALL_HUD);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -58,6 +106,12 @@ export const App: React.FC = () => {
           setKahveTable({ gameType, tableId });
           setKahveState(state);
           setKahveError(null);
+        } else if (gameType === 'gokart') {
+          setGoKartState(state as unknown as GoKartServerStateView);
+        } else if (gameType === 'iceskating') {
+          setIceState(state as unknown as IceSkatingServerView);
+        } else if (gameType === 'snowball') {
+          setSnowballState(state as unknown as SnowballServerState);
         }
       },
       onGameError: (gameType, _tableId, message) => {
@@ -65,6 +119,13 @@ export const App: React.FC = () => {
           setKahveError(message);
         }
       },
+    });
+
+    const unsubHud = orch.addMinigameHudListener({
+      onGoKartHud: (snap) => setGoKartHud(snap),
+      onIceHud: (snap) => setIceHud(snap),
+      onSnowballHud: (snap) => setSnowballHud(snap),
+      onBoxingController: (ctrl) => setBoxingController(ctrl),
     });
 
     registerGameActions({
@@ -92,21 +153,11 @@ export const App: React.FC = () => {
       onMobileLook: (dx, dy) => orch.applyMobileLook(dx, dy),
       onMobileJump: () => orch.triggerJump(),
       onOpenVenueModal: (venue) => orch.openVenue(venue),
-      onRedeemItem: (itemId, cost) => {
-        const s = useGameStore.getState();
-        const tickets = getTicketBalance(s.inventory);
-        if (tickets < cost) {
-          s.showToast('Yeterli panayır biletin yok.');
-          return;
-        }
-        s.consumeItem('panayir_bileti', cost);
-        s.addItem(itemId, 1);
-        s.showToast('Özel eşya envanterine eklendi!');
-      },
     });
 
     return () => {
       unsubGames();
+      unsubHud();
       orch.dispose();
       orchestratorRef.current = null;
     };
@@ -145,6 +196,18 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleLeave3DGame = () => {
+    orchestratorRef.current?.leave3DGame(true);
+    setGoKartState(null);
+    setGoKartHud(null);
+    setIceState(null);
+    setIceHud(DEFAULT_ICE_HUD);
+    setSnowballState(null);
+    setSnowballHud(DEFAULT_SNOWBALL_HUD);
+  };
+
+  const hasHandWarmer = (inventory.find((s) => s.itemId === 'el_isiticisi')?.qty ?? 0) > 0;
+
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100dvh', overflow: 'hidden', background: '#14171C' }}>
       {/* Live 3D NilfCon Meydanı Canvas */}
@@ -168,6 +231,98 @@ export const App: React.FC = () => {
         </>
       )}
 
+      {/* Active 3D Minigame HUDs */}
+      {isAuthenticated && active3DGame === 'gokart' && goKartState && (
+        <GoKartHUD
+          serverState={goKartState}
+          hudSnapshot={goKartHud}
+          serverOffsetMs={serverOffsetMs}
+          isMobile={isMobile}
+          onAction={(payload) => orchestratorRef.current?.sendGameAction('gokart', 'gokart-1', payload)}
+          onLeave={handleLeave3DGame}
+          onTouchInputChange={(patch) => orchestratorRef.current?.setGoKartTouchInput(patch)}
+          onRespawn={() => orchestratorRef.current?.respawnGoKart()}
+        />
+      )}
+
+      {isAuthenticated && active3DGame === 'iceskating' && (
+        <IceSkatingHUD
+          serverState={iceState}
+          localHud={iceHud}
+          isMobile={isMobile}
+          onSelectMode={(mode) => orchestratorRef.current?.selectIceMode(mode)}
+          onStartRace={() =>
+            orchestratorRef.current?.sendGameAction('iceskating', 'iceskating-1', {
+              type: 'start_race',
+            })
+          }
+          onToggleReady={() =>
+            orchestratorRef.current?.sendGameAction('iceskating', 'iceskating-1', {
+              type: 'ready',
+            })
+          }
+          onResetRun={() =>
+            orchestratorRef.current?.sendGameAction('iceskating', 'iceskating-1', {
+              type: 'reset_run',
+            })
+          }
+          onLeave={handleLeave3DGame}
+          onTouchSteer={(steer) => orchestratorRef.current?.setIceTouchSteer(steer)}
+          onTouchThrottle={(throttle) => orchestratorRef.current?.setIceTouchThrottle(throttle)}
+          onTouchCarve={(active) => orchestratorRef.current?.setIceTouchCarve(active)}
+          onTouchPush={() => orchestratorRef.current?.triggerIcePush()}
+          onTouchSpinDown={() => orchestratorRef.current?.setIceSpinHeld(true)}
+          onTouchSpinUp={() => orchestratorRef.current?.setIceSpinHeld(false)}
+        />
+      )}
+
+      {isAuthenticated && active3DGame === 'boxing' && boxingController && (
+        <BoxingHUD
+          controller={boxingController}
+          onExit={handleLeave3DGame}
+        />
+      )}
+
+      {isAuthenticated && active3DGame === 'snowball' && (
+        <SnowballHUD
+          state={snowballState}
+          playerId={playerId}
+          charge={snowballHud.charge}
+          isCharging={snowballHud.isCharging}
+          cooldownRatio={snowballHud.cooldownRatio}
+          practiceScore={snowballHud.practiceScore}
+          practiceHits={snowballHud.practiceHits}
+          hasHandWarmer={hasHandWarmer}
+          onChargeStart={() => orchestratorRef.current?.startSnowballCharge()}
+          onChargeRelease={() => orchestratorRef.current?.releaseSnowballCharge()}
+          onChargeCancel={() => orchestratorRef.current?.cancelSnowballCharge()}
+          onStartMatch={() =>
+            orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', {
+              type: 'start_match',
+            })
+          }
+          onRestartMatch={() =>
+            orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', {
+              type: 'restart_match',
+            })
+          }
+          onSetMode={(mode) =>
+            orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', {
+              type: 'set_mode',
+              mode,
+            })
+          }
+          onSetTeam={(team) =>
+            orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', {
+              type: 'set_team',
+              team,
+            })
+          }
+          onUseHandWarmer={() => orchestratorRef.current?.useItem('el_isiticisi')}
+          onLeave={handleLeave3DGame}
+        />
+      )}
+
       {/* Avatar Customizer can also open from Lobby before joining */}
       <AvatarCustomizerModal />
 
@@ -183,8 +338,6 @@ export const App: React.FC = () => {
         gameError={kahveError}
         onOrderTea={() => {
           orchestratorRef.current?.sound.playSip();
-          addItem('cay', 1);
-          showToast('Taze ince belli çay envanterine geldi!');
         }}
       />
 
