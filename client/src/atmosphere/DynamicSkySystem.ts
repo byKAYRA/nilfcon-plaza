@@ -1,0 +1,375 @@
+import * as THREE from 'three';
+import { computeSolarState, type SolarState } from './SolarEphemeris';
+
+const SKY_VERT = /* glsl */ `
+varying vec3 vWorldDir;
+
+void main() {
+  vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  vWorldDir = normalize(position);
+  gl_Position = projectionMatrix * viewMatrix * worldPos;
+}
+`;
+
+const SKY_FRAG = /* glsl */ `
+uniform vec3 uSunDir;
+uniform vec3 uMoonDir;
+uniform float uMoonPhase;
+uniform float uNightFactor;
+uniform float uSunsetFactor;
+uniform float uTime;
+uniform vec3 uTopColor;
+uniform vec3 uHorizonColor;
+uniform vec3 uSunColor;
+uniform vec3 uFogColor;
+
+varying vec3 vWorldDir;
+
+float hash31(vec3 p) {
+  p = fract(p * vec3(443.8975, 397.2973, 491.1871));
+  p += dot(p.zxy, p.yxz + 19.19);
+  return fract(p.x * p.y * p.z);
+}
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float noise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(vec2 p) {
+  float value = 0.0;
+  float amp = 0.5;
+  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 4; i++) {
+    value += amp * noise2(p);
+    p = rot * p * 2.03;
+    amp *= 0.5;
+  }
+  return value;
+}
+
+void main() {
+  vec3 dir = normalize(vWorldDir);
+  float elev = clamp(dir.y, -0.25, 1.0);
+  float hFactor = pow(max(0.0, elev), 0.52);
+
+  // Rayleigh base zenith-to-horizon scatter gradient
+  vec3 sky = mix(uHorizonColor, uTopColor, hFactor);
+
+  // Atmospheric Mie forward scattering around the sun direction
+  float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);
+  float mieGlow = pow(sunCos, 6.0) * (0.28 + 0.55 * uSunsetFactor) * (1.0 - 0.85 * uNightFactor);
+  float mieHalo = pow(sunCos, 42.0) * 0.48 * (1.0 - 0.9 * uNightFactor);
+  sky += uSunColor * (mieGlow + mieHalo);
+
+  // Warm horizon band near dusk/dawn facing sun side
+  float horizonBelt = exp(-abs(elev) * 9.5);
+  float sunAzimuthGlow = pow(sunCos, 2.5);
+  sky = mix(sky, uSunColor * vec3(1.05, 0.72, 0.52), horizonBelt * sunAzimuthGlow * uSunsetFactor * 0.62);
+
+  // Solar disc & crisp corona
+  float sunVis = smoothstep(-0.08, 0.04, uSunDir.y);
+  float sunDisc = smoothstep(0.99935, 0.99972, dot(dir, normalize(uSunDir)));
+  float sunCorona = pow(sunCos, 480.0) * 0.9;
+  sky += uSunColor * (sunDisc * 2.6 + sunCorona) * sunVis;
+
+  // Starfield fading smoothly in at twilight/night
+  float starMask = smoothstep(0.02, 0.25, elev) * smoothstep(0.18, 0.78, uNightFactor);
+  if (starMask > 0.005) {
+    vec3 starGrid = dir * 185.0;
+    vec3 cell = floor(starGrid);
+    vec3 f = fract(starGrid) - 0.5;
+    float rnd = hash31(cell);
+    if (rnd > 0.974) {
+      vec3 jitter = vec3(hash31(cell + 11.3), hash31(cell + 27.1), hash31(cell + 41.7)) - 0.5;
+      float dist = length(f - jitter * 0.48);
+      float twinkle = 0.65 + 0.35 * sin(uTime * (1.6 + rnd * 3.8) + rnd * 62.0);
+      float brightness = smoothstep(0.16, 0.015, dist) * twinkle;
+      vec3 starCol = mix(vec3(0.76, 0.86, 1.0), vec3(1.0, 0.92, 0.76), fract(rnd * 97.13));
+      sky += starCol * brightness * starMask * 1.45;
+    }
+    // Second finer layer of dim winter background stars
+    vec3 cell2 = floor(dir * 320.0);
+    float rnd2 = hash31(cell2 + 7.7);
+    if (rnd2 > 0.985) {
+      float twinkle2 = 0.72 + 0.28 * sin(uTime * 2.4 + rnd2 * 91.0);
+      sky += vec3(0.84, 0.90, 1.0) * 0.38 * twinkle2 * starMask;
+    }
+  }
+
+  // Moon disc with phase-accurate shadow terminator + cool halo
+  vec3 moonDir = normalize(uMoonDir);
+  float moonVis = smoothstep(-0.06, 0.06, moonDir.y);
+  float moonCos = dot(dir, moonDir);
+  float moonHalo = pow(max(moonCos, 0.0), 95.0) * 0.34 * moonVis * (0.4 + 0.6 * uNightFactor);
+  sky += vec3(0.68, 0.80, 1.0) * moonHalo;
+
+  float moonAngularR = 0.026;
+  float moonAng = acos(clamp(moonCos, -1.0, 1.0));
+  if (moonAng < moonAngularR && moonVis > 0.001) {
+    // Tangent basis around moonDir for 3D spherical lighting
+    vec3 upRef = abs(moonDir.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 tangentX = normalize(cross(upRef, moonDir));
+    vec3 tangentY = cross(moonDir, tangentX);
+    float nx = dot(dir - moonDir, tangentX) / moonAngularR;
+    float ny = dot(dir - moonDir, tangentY) / moonAngularR;
+    float nz = sqrt(max(0.0, 1.0 - nx * nx - ny * ny));
+    vec3 moonNormal = normalize(vec3(nx, ny, nz));
+
+    // Phase angle (0 = new, 0.5 = full, 1 = new)
+    float phaseRad = uMoonPhase * 6.283185307;
+    vec3 localSun = normalize(vec3(sin(phaseRad), 0.14, -cos(phaseRad)));
+    float lit = smoothstep(-0.08, 0.18, dot(moonNormal, localSun));
+    float maria = 0.82 + 0.18 * noise2(vec2(nx * 3.5 + 1.2, ny * 3.5 + 2.4));
+    vec3 litCol = vec3(0.96, 0.97, 1.0) * maria;
+    vec3 earthshine = vec3(0.14, 0.19, 0.28) * maria;
+    float edge = smoothstep(moonAngularR, moonAngularR * 0.86, moonAng);
+    vec3 finalMoon = mix(earthshine, litCol, lit) * edge * moonVis;
+    sky = mix(sky, finalMoon * (0.75 + 0.55 * uNightFactor), edge * moonVis * (0.35 + 0.65 * uNightFactor));
+  }
+
+  // Soft drifting winter cloud veil above horizon
+  if (elev > 0.025) {
+    vec2 cloudUv = dir.xz / (elev + 0.24) * 1.45;
+    vec2 drift1 = cloudUv + vec2(uTime * 0.008, uTime * 0.003);
+    vec2 drift2 = cloudUv * 1.8 - vec2(uTime * 0.005, -uTime * 0.004);
+    float c1 = fbm(drift1);
+    float c2 = fbm(drift2);
+    float density = smoothstep(0.50, 0.82, c1 * 0.68 + c2 * 0.32);
+    float horizonFade = smoothstep(0.025, 0.22, elev) * (1.0 - smoothstep(0.85, 1.0, elev) * 0.25);
+    vec3 cloudBase = mix(vec3(0.84, 0.88, 0.94), vec3(0.14, 0.19, 0.29), uNightFactor);
+    vec3 cloudLit = mix(cloudBase, uSunColor * 1.08, uSunsetFactor * 0.72 + pow(sunCos, 4.0) * 0.25 * (1.0 - uNightFactor));
+    sky = mix(sky, cloudLit, density * horizonFade * (0.36 - 0.10 * uNightFactor));
+  }
+
+  // Ground / below-horizon soft mist blend into scene fog
+  float belowFade = smoothstep(0.04, -0.14, elev);
+  sky = mix(sky, uFogColor, belowFade);
+
+  gl_FragColor = vec4(sky, 1.0);
+}
+`;
+
+export class DynamicSkySystem {
+  public readonly sunLight: THREE.DirectionalLight;
+  public readonly hemiLight: THREE.HemisphereLight;
+  public readonly fillLight: THREE.DirectionalLight;
+
+  private readonly scene: THREE.Scene;
+  private readonly dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+  private readonly uniforms: {
+    uSunDir: { value: THREE.Vector3 };
+    uMoonDir: { value: THREE.Vector3 };
+    uMoonPhase: { value: number };
+    uNightFactor: { value: number };
+    uSunsetFactor: { value: number };
+    uTime: { value: number };
+    uTopColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uSunColor: { value: THREE.Color };
+    uFogColor: { value: THREE.Color };
+  };
+
+  private readonly targetTop = new THREE.Color();
+  private readonly targetHorizon = new THREE.Color();
+  private readonly targetSun = new THREE.Color();
+  private readonly targetAmbient = new THREE.Color();
+  private readonly targetFog = new THREE.Color();
+  private readonly groundBounceDay = new THREE.Color('#6E7C8C');
+  private readonly groundBounceNight = new THREE.Color('#1B2433');
+  private readonly targetGroundBounce = new THREE.Color();
+  private readonly fillDayColor = new THREE.Color('#B5CAE6');
+  private readonly fillNightColor = new THREE.Color('#4A6894');
+  private readonly targetFillColor = new THREE.Color();
+
+  private elapsed = 0;
+  private initialized = false;
+  private lastState: SolarState | null = null;
+
+  constructor(scene: THREE.Scene) {
+    this.scene = scene;
+
+    this.uniforms = {
+      uSunDir: { value: new THREE.Vector3(0.4, 0.5, -0.6).normalize() },
+      uMoonDir: { value: new THREE.Vector3(-0.4, 0.6, 0.5).normalize() },
+      uMoonPhase: { value: 0.5 },
+      uNightFactor: { value: 0.5 },
+      uSunsetFactor: { value: 0.0 },
+      uTime: { value: 0 },
+      uTopColor: { value: new THREE.Color('#0C152B') },
+      uHorizonColor: { value: new THREE.Color('#1C2D47') },
+      uSunColor: { value: new THREE.Color('#FFD9A8') },
+      uFogColor: { value: new THREE.Color('#182436') },
+    };
+
+    const domeGeo = new THREE.SphereGeometry(280, 48, 32);
+    const domeMat = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_FRAG,
+      uniforms: this.uniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+
+    this.dome = new THREE.Mesh(domeGeo, domeMat);
+    this.dome.name = 'nilfcon_dynamic_sky_dome';
+    this.dome.frustumCulled = false;
+    this.dome.renderOrder = -100;
+    this.scene.add(this.dome);
+
+    // Primary directional light (true solar direction by day, moonlight at night)
+    this.sunLight = new THREE.DirectionalLight('#FFF1D8', 1.6);
+    this.sunLight.name = 'nilfcon_sun_light';
+    this.sunLight.position.set(28, 42, 24);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 4;
+    this.sunLight.shadow.camera.far = 180;
+    const shadowExtent = 62;
+    this.sunLight.shadow.camera.left = -shadowExtent;
+    this.sunLight.shadow.camera.right = shadowExtent;
+    this.sunLight.shadow.camera.top = shadowExtent;
+    this.sunLight.shadow.camera.bottom = -shadowExtent;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.035;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Hemisphere ambient sky / snow-ground bounce light
+    this.hemiLight = new THREE.HemisphereLight('#8DAAC8', '#445368', 0.72);
+    this.hemiLight.name = 'nilfcon_hemi_light';
+    this.scene.add(this.hemiLight);
+
+    // Subtle cool/warm opposite fill light so shadows stay sculptural
+    this.fillLight = new THREE.DirectionalLight('#6B88B4', 0.4);
+    this.fillLight.name = 'nilfcon_fill_light';
+    this.fillLight.position.set(-34, 24, -26);
+    this.scene.add(this.fillLight);
+  }
+
+  public update(serverNowMs: number, dt: number, hourOverride?: number | null): SolarState {
+    const safeDt = Math.max(0, Math.min(dt, 0.25));
+    this.elapsed += safeDt;
+
+    const state = computeSolarState(serverNowMs, hourOverride);
+    this.lastState = state;
+
+    // Snap immediately on first update; smoothly damp thereafter
+    const lerpAlpha = this.initialized ? 1 - Math.exp(-safeDt * 4.5) : 1;
+    this.initialized = true;
+
+    this.uniforms.uTime.value = this.elapsed;
+    this.uniforms.uSunDir.value.lerp(
+      new THREE.Vector3(state.direction.x, state.direction.y, state.direction.z),
+      lerpAlpha
+    ).normalize();
+    this.uniforms.uMoonDir.value.lerp(
+      new THREE.Vector3(state.moonDirection.x, state.moonDirection.y, state.moonDirection.z),
+      lerpAlpha
+    ).normalize();
+    this.uniforms.uMoonPhase.value = state.moonPhase;
+    this.uniforms.uNightFactor.value += (state.nightFactor - this.uniforms.uNightFactor.value) * lerpAlpha;
+    this.uniforms.uSunsetFactor.value += (state.sunsetFactor - this.uniforms.uSunsetFactor.value) * lerpAlpha;
+
+    this.targetTop.set(state.skyTopColor);
+    this.targetHorizon.set(state.skyHorizonColor);
+    this.targetSun.set(state.sunColor);
+    this.targetAmbient.set(state.ambientColor);
+    this.targetFog.set(state.fogColor);
+
+    this.uniforms.uTopColor.value.lerp(this.targetTop, lerpAlpha);
+    this.uniforms.uHorizonColor.value.lerp(this.targetHorizon, lerpAlpha);
+    this.uniforms.uSunColor.value.lerp(this.targetSun, lerpAlpha);
+    this.uniforms.uFogColor.value.lerp(this.targetFog, lerpAlpha);
+
+    // Choose primary shadow-casting light vector: sun when daylight, moon when night
+    const useMoonAsKey = state.altitudeDeg < -2.5;
+    const keyDir = useMoonAsKey
+      ? state.moonDirection.y > 0.14
+        ? state.moonDirection
+        : { x: -0.35, y: 0.72, z: 0.58 }
+      : {
+          x: state.direction.x,
+          y: Math.max(0.18, state.direction.y),
+          z: state.direction.z,
+        };
+
+    const keyLen = Math.hypot(keyDir.x, keyDir.y, keyDir.z) || 1;
+    const dist = 78;
+    this.sunLight.position.set(
+      (keyDir.x / keyLen) * dist,
+      (keyDir.y / keyLen) * dist,
+      (keyDir.z / keyLen) * dist
+    );
+    this.sunLight.target.position.set(0, 0, 0);
+    this.sunLight.target.updateMatrixWorld();
+
+    const dayIntensity = 0.55 + Math.max(0, Math.sin(Math.max(0, state.altitudeDeg) * (Math.PI / 180))) * 1.95;
+    const nightMoonIntensity = 0.42 + (1 - Math.abs(state.moonPhase - 0.5) * 2) * 0.24;
+    const targetSunIntensity = THREE.MathUtils.lerp(dayIntensity, nightMoonIntensity, state.nightFactor);
+
+    this.sunLight.color.lerp(this.targetSun, lerpAlpha);
+    this.sunLight.intensity += (targetSunIntensity - this.sunLight.intensity) * lerpAlpha;
+
+    // Hemisphere ambient balance
+    this.targetGroundBounce.copy(this.groundBounceDay).lerp(this.groundBounceNight, state.nightFactor);
+    this.hemiLight.color.lerp(this.targetAmbient, lerpAlpha);
+    this.hemiLight.groundColor.lerp(this.targetGroundBounce, lerpAlpha);
+    const targetHemiIntensity = THREE.MathUtils.lerp(0.88, 0.46, state.nightFactor) + state.sunsetFactor * 0.12;
+    this.hemiLight.intensity += (targetHemiIntensity - this.hemiLight.intensity) * lerpAlpha;
+
+    // Opposite fill light
+    this.fillLight.position.set(-this.sunLight.position.x * 0.65, 22, -this.sunLight.position.z * 0.65);
+    this.targetFillColor.copy(this.fillDayColor).lerp(this.fillNightColor, state.nightFactor);
+    this.fillLight.color.lerp(this.targetFillColor, lerpAlpha);
+    const targetFillIntensity = THREE.MathUtils.lerp(0.42, 0.28, state.nightFactor);
+    this.fillLight.intensity += (targetFillIntensity - this.fillLight.intensity) * lerpAlpha;
+
+    // Sync scene background & fog smoothly
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.lerp(this.targetFog, lerpAlpha);
+    } else {
+      this.scene.background = this.targetFog.clone();
+    }
+
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.lerp(this.targetFog, lerpAlpha);
+      const targetDensity = 0.0062 + state.nightFactor * 0.0024 + state.sunsetFactor * 0.0012;
+      this.scene.fog.density += (targetDensity - this.scene.fog.density) * lerpAlpha;
+    } else if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.lerp(this.targetFog, lerpAlpha);
+    }
+
+    return state;
+  }
+
+  public getLastState(): SolarState | null {
+    return this.lastState;
+  }
+
+  public dispose(): void {
+    this.scene.remove(this.dome);
+    this.dome.geometry.dispose();
+    this.dome.material.dispose();
+
+    this.scene.remove(this.sunLight.target);
+    this.scene.remove(this.sunLight);
+    this.sunLight.shadow.map?.dispose();
+
+    this.scene.remove(this.hemiLight);
+    this.scene.remove(this.fillLight);
+  }
+}

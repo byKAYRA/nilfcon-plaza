@@ -1,0 +1,879 @@
+import crypto from 'node:crypto';
+import {
+  DEFAULT_AVATAR_CONFIG,
+  DEFAULT_DJ_STATE,
+  NEW_YEAR_TARGET_MS,
+  PLAZA_HALF,
+  POND_POSITION,
+  type AnimationState,
+  type AvatarConfig,
+  type ChatMessage,
+  type DJState,
+  type GameTableSummary,
+  type LensFilter,
+  type MiniGameType,
+  type PlacedCamera,
+  type PlayerSeatInfo,
+  type PlayerState,
+  type Vec3,
+} from '@nilfcon/shared';
+
+export const DISCONNECT_GRACE_MS = 90_000;
+export const MAX_CHAT_HISTORY = 80;
+export const MAX_CAMERAS = 6;
+export const MAX_NAME_LENGTH = 24;
+export const MAX_CHAT_LENGTH = 300;
+export const MAX_CAMERA_NAME_LENGTH = 32;
+
+const ALLOWED_LENS_FILTERS: ReadonlySet<LensFilter> = new Set<LensFilter>([
+  'natural',
+  'cinema',
+  'vhs',
+  'night',
+]);
+
+const ALLOWED_TRACK_IDS: ReadonlySet<string> = new Set<string>([
+  'nilfcon_synthwave',
+  'winter_lofi',
+  'bosphorus_disco',
+  'midnight_techno',
+]);
+
+const GAME_TYPE_DEFAULTS: Record<MiniGameType, { maxPlayers: number; labelPrefix: string }> = {
+  okey: { maxPlayers: 4, labelPrefix: 'Okey Masası' },
+  tavla: { maxPlayers: 2, labelPrefix: 'Tavla Masası' },
+  pisti: { maxPlayers: 4, labelPrefix: 'Pişti Masası' },
+  batak: { maxPlayers: 4, labelPrefix: 'Batak Masası' },
+  gokart: { maxPlayers: 6, labelPrefix: 'Karting GP' },
+  iceskating: { maxPlayers: 6, labelPrefix: 'Buz Pisti' },
+  boxing: { maxPlayers: 2, labelPrefix: 'Boks Ringi' },
+  snowball: { maxPlayers: 8, labelPrefix: 'Kartopu Arenası' },
+  airhockey: { maxPlayers: 2, labelPrefix: 'Hava Hokeyi' },
+  foosball: { maxPlayers: 4, labelPrefix: 'Langırt Masası' },
+};
+
+export interface JoinParams {
+  name: string;
+  avatar: AvatarConfig;
+  sessionToken?: string;
+  nowMs?: number;
+}
+
+export interface JoinResult {
+  player: PlayerState;
+  sessionToken: string;
+  reconnected: boolean;
+  restoreSeat: PlayerSeatInfo | null;
+  systemMessage: ChatMessage;
+}
+
+export interface DisconnectResult {
+  player: PlayerState;
+  graceExpiresAt: number;
+  temporary: true;
+}
+
+export interface RoomSnapshot {
+  serverNowMs: number;
+  players: PlayerState[];
+  cameras: PlacedCamera[];
+  dj: DJState;
+  chatHistory: ChatMessage[];
+  tables: GameTableSummary[];
+  isNewYearReached: boolean;
+}
+
+export interface FinalLeaveInfo {
+  playerId: string;
+  name: string;
+  previousSeat: PlayerSeatInfo | null;
+  systemMessage: ChatMessage;
+  djReleased: boolean;
+  tablesChanged: boolean;
+}
+
+export interface PlaceCameraInput {
+  name: string;
+  position: Vec3;
+  yaw: number;
+  pitch: number;
+  fov: number;
+  filter: LensFilter;
+  isRecording: boolean;
+}
+
+export interface UpdateCameraPatch {
+  yaw?: number;
+  pitch?: number;
+  fov?: number;
+  filter?: LensFilter;
+  isRecording?: boolean;
+  name?: string;
+}
+
+export interface MovePlayerInput {
+  position: Vec3;
+  rotationY: number;
+  velocity: Vec3;
+  animState: AnimationState;
+  equippedItemId: string | null;
+  onScooter: boolean;
+}
+
+function hashSecret(value: string): Buffer {
+  return crypto.createHash('sha256').update(value, 'utf8').digest();
+}
+
+function clamp(v: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return min;
+  return Math.max(min, Math.min(max, v));
+}
+
+function sanitizeText(raw: unknown, maxLen: number, fallback = ''): string {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return fallback;
+  return cleaned.slice(0, maxLen);
+}
+
+function sanitizeVec3(v: Partial<Vec3> | undefined, limit: number): Vec3 {
+  return {
+    x: clamp(v?.x ?? 0, -limit, limit),
+    y: clamp(v?.y ?? 0, -5, 40),
+    z: clamp(v?.z ?? 0, -limit, limit),
+  };
+}
+
+function sanitizeAvatar(raw: Partial<AvatarConfig> | undefined): AvatarConfig {
+  const base: AvatarConfig = { ...DEFAULT_AVATAR_CONFIG };
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    skinTone: typeof raw.skinTone === 'string' ? raw.skinTone.slice(0, 16) : base.skinTone,
+    hairStyle: Math.floor(clamp(raw.hairStyle ?? base.hairStyle, 0, 15)),
+    hairColor: typeof raw.hairColor === 'string' ? raw.hairColor.slice(0, 16) : base.hairColor,
+    eyeStyle: Math.floor(clamp(raw.eyeStyle ?? base.eyeStyle, 0, 7)),
+    eyeColor: typeof raw.eyeColor === 'string' ? raw.eyeColor.slice(0, 16) : base.eyeColor,
+    eyebrowStyle: Math.floor(clamp(raw.eyebrowStyle ?? base.eyebrowStyle, 0, 5)),
+    beardStyle: Math.floor(clamp(raw.beardStyle ?? base.beardStyle, 0, 5)),
+    glassesStyle: Math.floor(clamp(raw.glassesStyle ?? base.glassesStyle, 0, 6)),
+    blush: typeof raw.blush === 'boolean' ? raw.blush : base.blush,
+    hatStyle: Math.floor(clamp(raw.hatStyle ?? base.hatStyle, 0, 15)),
+    hatColor: typeof raw.hatColor === 'string' ? raw.hatColor.slice(0, 16) : base.hatColor,
+    topStyle: Math.floor(clamp(raw.topStyle ?? base.topStyle, 0, 13)),
+    topColor: typeof raw.topColor === 'string' ? raw.topColor.slice(0, 16) : base.topColor,
+    topAccent: typeof raw.topAccent === 'string' ? raw.topAccent.slice(0, 16) : base.topAccent,
+    bottomStyle: Math.floor(clamp(raw.bottomStyle ?? base.bottomStyle, 0, 9)),
+    bottomColor: typeof raw.bottomColor === 'string' ? raw.bottomColor.slice(0, 16) : base.bottomColor,
+    shoeColor: typeof raw.shoeColor === 'string' ? raw.shoeColor.slice(0, 16) : base.shoeColor,
+    scarfStyle: Math.floor(clamp(raw.scarfStyle ?? base.scarfStyle, 0, 6)),
+    scarfColor: typeof raw.scarfColor === 'string' ? raw.scarfColor.slice(0, 16) : base.scarfColor,
+    backAccessory: Math.floor(clamp(raw.backAccessory ?? base.backAccessory, 0, 8)),
+    pet:
+      raw.pet === 'none' ||
+      raw.pet === 'tekir' ||
+      raw.pet === 'sarman' ||
+      raw.pet === 'golden' ||
+      raw.pet === 'husky' ||
+      raw.pet === 'fox' ||
+      raw.pet === 'penguin'
+        ? raw.pet
+        : base.pet,
+    petName: sanitizeText(raw.petName, 20, base.petName),
+    nametagColor: typeof raw.nametagColor === 'string' ? raw.nametagColor.slice(0, 16) : base.nametagColor,
+    title: sanitizeText(raw.title, 28, base.title),
+    chibiScale: clamp(raw.chibiScale ?? base.chibiScale, 0.92, 1.08),
+  };
+}
+
+interface DisconnectedEntry {
+  playerId: string;
+  sessionToken: string;
+  expiresAt: number;
+  onFinalLeave?: (info: FinalLeaveInfo) => void;
+}
+
+export class RoomManager {
+  private readonly passwordHash: Buffer;
+  private readonly playersById = new Map<string, PlayerState>();
+  private readonly tokenToPlayerId = new Map<string, string>();
+  private readonly playerIdToToken = new Map<string, string>();
+  private readonly disconnected = new Map<string, DisconnectedEntry>();
+  private readonly chatHistory: ChatMessage[] = [];
+  private readonly cameras = new Map<string, PlacedCamera>();
+  private readonly tables = new Map<string, GameTableSummary>();
+  private djState: DJState;
+
+  constructor(password?: string) {
+    const resolved = password ?? (process.env.NILFCON_PASSWORD || 'nilfcon2027');
+    this.passwordHash = hashSecret(resolved);
+    this.djState = {
+      ...DEFAULT_DJ_STATE,
+      updatedAt: Date.now(),
+    };
+    this.seedDefaultTables();
+    this.addSystemMessage('NilfCon Yılbaşı Meydanı açıldı. Hoş geldiniz!', Date.now());
+  }
+
+  private seedDefaultTables(): void {
+    const defaults: Array<{ tableId: string; gameType: MiniGameType; label: string; maxPlayers: number }> = [
+      { tableId: 'okey-1', gameType: 'okey', label: 'Okey Masası 1', maxPlayers: 4 },
+      { tableId: 'okey-2', gameType: 'okey', label: 'Okey Masası 2', maxPlayers: 4 },
+      { tableId: 'tavla-1', gameType: 'tavla', label: 'Tavla Masası 1', maxPlayers: 2 },
+      { tableId: 'tavla-2', gameType: 'tavla', label: 'Tavla Masası 2', maxPlayers: 2 },
+      { tableId: 'pisti-1', gameType: 'pisti', label: 'Pişti Masası', maxPlayers: 4 },
+      { tableId: 'batak-1', gameType: 'batak', label: 'Batak Masası', maxPlayers: 4 },
+      { tableId: 'gokart-1', gameType: 'gokart', label: 'NilfCon Karting GP', maxPlayers: 6 },
+      { tableId: 'iceskating-1', gameType: 'iceskating', label: 'Buz Pisti Yarışı', maxPlayers: 6 },
+      { tableId: 'boxing-1', gameType: 'boxing', label: 'Boks Ringi', maxPlayers: 2 },
+      { tableId: 'snowball-1', gameType: 'snowball', label: 'Kartopu Arenası', maxPlayers: 8 },
+      { tableId: 'airhockey-1', gameType: 'airhockey', label: 'Hava Hokeyi', maxPlayers: 2 },
+      { tableId: 'foosball-1', gameType: 'foosball', label: 'Langırt Masası', maxPlayers: 4 },
+    ];
+    for (const def of defaults) {
+      this.tables.set(def.tableId, {
+        tableId: def.tableId,
+        gameType: def.gameType,
+        label: def.label,
+        maxPlayers: def.maxPlayers,
+        players: [],
+        status: 'waiting',
+      });
+    }
+  }
+
+  private randomSpawn(): { position: Vec3; rotationY: number } {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 9.8 + Math.random() * 2.8;
+    const x = POND_POSITION.x + Math.cos(angle) * radius;
+    const z = POND_POSITION.z + Math.sin(angle) * radius;
+    const rotationY = Math.atan2(POND_POSITION.x - x, POND_POSITION.z - z);
+    return { position: { x, y: 0, z }, rotationY };
+  }
+
+  private addSystemMessage(text: string, timestamp: number): ChatMessage {
+    const msg: ChatMessage = {
+      id: crypto.randomUUID(),
+      senderId: 'system',
+      senderName: 'NilfCon',
+      senderColor: '#D4A259',
+      text,
+      megaphone: false,
+      isSystem: true,
+      timestamp,
+    };
+    this.chatHistory.push(msg);
+    if (this.chatHistory.length > MAX_CHAT_HISTORY) {
+      this.chatHistory.splice(0, this.chatHistory.length - MAX_CHAT_HISTORY);
+    }
+    return msg;
+  }
+
+  verifyPassword(pw: unknown): boolean {
+    if (typeof pw !== 'string') return false;
+    const candidateHash = hashSecret(pw);
+    return crypto.timingSafeEqual(this.passwordHash, candidateHash);
+  }
+
+  join(params: JoinParams): JoinResult {
+    const nowMs = params.nowMs ?? Date.now();
+    const playerId = crypto.randomUUID();
+    const sessionToken = crypto.randomUUID();
+    const name = sanitizeText(params.name, MAX_NAME_LENGTH, 'Misafir');
+    const avatar = sanitizeAvatar(params.avatar);
+    const spawn = this.randomSpawn();
+
+    const player: PlayerState = {
+      id: playerId,
+      name,
+      avatar,
+      position: spawn.position,
+      rotationY: spawn.rotationY,
+      velocity: { x: 0, y: 0, z: 0 },
+      animState: 'idle',
+      equippedItemId: null,
+      onScooter: false,
+      isFrozen: false,
+      seatInfo: null,
+      lastActiveMs: nowMs,
+      connected: true,
+    };
+
+    this.playersById.set(playerId, player);
+    this.tokenToPlayerId.set(sessionToken, playerId);
+    this.playerIdToToken.set(playerId, sessionToken);
+
+    const systemMessage = this.addSystemMessage(`${name} meydana katıldı.`, nowMs);
+    return {
+      player: this.clonePlayer(player),
+      sessionToken,
+      reconnected: false,
+      restoreSeat: null,
+      systemMessage,
+    };
+  }
+
+  reconnectOrJoin(params: JoinParams): JoinResult {
+    const nowMs = params.nowMs ?? Date.now();
+    this.expireDisconnected(nowMs);
+
+    const token = typeof params.sessionToken === 'string' ? params.sessionToken.trim() : '';
+    if (token) {
+      const existingId = this.tokenToPlayerId.get(token);
+      if (existingId) {
+        const existing = this.playersById.get(existingId);
+        if (existing) {
+          this.disconnected.delete(existingId);
+          existing.connected = true;
+          existing.lastActiveMs = nowMs;
+          if (params.name) {
+            existing.name = sanitizeText(params.name, MAX_NAME_LENGTH, existing.name);
+          }
+          if (params.avatar) {
+            existing.avatar = sanitizeAvatar(params.avatar);
+          }
+          this.syncPlayerInTables(existing);
+          const systemMessage = this.addSystemMessage(`${existing.name} yeniden bağlandı.`, nowMs);
+          return {
+            player: this.clonePlayer(existing),
+            sessionToken: token,
+            reconnected: true,
+            restoreSeat: existing.seatInfo ? { ...existing.seatInfo } : null,
+            systemMessage,
+          };
+        }
+      }
+    }
+
+    return this.join({ ...params, nowMs });
+  }
+
+  disconnect(
+    playerId: string,
+    onFinalLeave?: (info: FinalLeaveInfo) => void,
+    nowMs: number = Date.now()
+  ): DisconnectResult | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+
+    const sessionToken = this.playerIdToToken.get(playerId);
+    if (!sessionToken) return null;
+
+    player.connected = false;
+    player.velocity = { x: 0, y: 0, z: 0 };
+    player.lastActiveMs = nowMs;
+    this.syncPlayerInTables(player);
+
+    const graceExpiresAt = nowMs + DISCONNECT_GRACE_MS;
+    this.disconnected.set(playerId, {
+      playerId,
+      sessionToken,
+      expiresAt: graceExpiresAt,
+      onFinalLeave,
+    });
+
+    return {
+      player: this.clonePlayer(player),
+      graceExpiresAt,
+      temporary: true,
+    };
+  }
+
+  expireDisconnected(
+    nowMs: number = Date.now(),
+    globalOnFinalLeave?: (info: FinalLeaveInfo) => void
+  ): FinalLeaveInfo[] {
+    const expired: FinalLeaveInfo[] = [];
+
+    for (const [playerId, entry] of this.disconnected.entries()) {
+      if (nowMs < entry.expiresAt) continue;
+      this.disconnected.delete(playerId);
+
+      const player = this.playersById.get(playerId);
+      this.tokenToPlayerId.delete(entry.sessionToken);
+      this.playerIdToToken.delete(playerId);
+      this.playersById.delete(playerId);
+
+      if (!player) continue;
+
+      const previousSeat = player.seatInfo ? { ...player.seatInfo } : null;
+      const tablesChanged = this.removePlayerFromAllTables(playerId);
+
+      let djReleased = false;
+      if (this.djState.activeDjId === playerId) {
+        this.djState = {
+          ...this.djState,
+          activeDjId: null,
+          activeDjName: null,
+          mode: 'preset',
+          updatedAt: nowMs,
+        };
+        djReleased = true;
+      }
+
+      const systemMessage = this.addSystemMessage(`${player.name} meydandan ayrıldı.`, nowMs);
+      const info: FinalLeaveInfo = {
+        playerId,
+        name: player.name,
+        previousSeat,
+        systemMessage,
+        djReleased,
+        tablesChanged,
+      };
+      expired.push(info);
+      entry.onFinalLeave?.(info);
+      globalOnFinalLeave?.(info);
+    }
+
+    return expired;
+  }
+
+  movePlayer(playerId: string, input: MovePlayerInput, nowMs: number = Date.now()): PlayerState | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+
+    player.position = sanitizeVec3(input.position, PLAZA_HALF - 0.5);
+    player.rotationY = Number.isFinite(input.rotationY) ? input.rotationY : player.rotationY;
+    player.velocity = sanitizeVec3(input.velocity, 40);
+    player.animState = input.animState;
+    player.equippedItemId =
+      typeof input.equippedItemId === 'string' && input.equippedItemId.length > 0
+        ? input.equippedItemId.slice(0, 40)
+        : null;
+    player.onScooter = Boolean(input.onScooter);
+    player.lastActiveMs = nowMs;
+
+    return this.clonePlayer(player);
+  }
+
+  updateAvatar(
+    playerId: string,
+    avatar: AvatarConfig,
+    name?: string,
+    nowMs: number = Date.now()
+  ): PlayerState | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+
+    player.avatar = sanitizeAvatar(avatar);
+    if (name) {
+      player.name = sanitizeText(name, MAX_NAME_LENGTH, player.name);
+      this.syncPlayerInTables(player);
+      if (this.djState.activeDjId === playerId) {
+        this.djState = { ...this.djState, activeDjName: player.name, updatedAt: nowMs };
+      }
+    }
+    player.lastActiveMs = nowMs;
+    return this.clonePlayer(player);
+  }
+
+  setPlayerFrozen(playerId: string, isFrozen: boolean): PlayerState | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+    player.isFrozen = isFrozen;
+    return this.clonePlayer(player);
+  }
+
+  addChat(
+    playerId: string,
+    text: string,
+    megaphone = false,
+    nowMs: number = Date.now()
+  ): ChatMessage | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+
+    const clean = sanitizeText(text, MAX_CHAT_LENGTH, '');
+    if (!clean) return null;
+
+    const msg: ChatMessage = {
+      id: crypto.randomUUID(),
+      senderId: player.id,
+      senderName: player.name,
+      senderColor: player.avatar.nametagColor || '#D4A259',
+      text: clean,
+      megaphone: Boolean(megaphone),
+      isSystem: false,
+      timestamp: nowMs,
+    };
+
+    this.chatHistory.push(msg);
+    if (this.chatHistory.length > MAX_CHAT_HISTORY) {
+      this.chatHistory.splice(0, this.chatHistory.length - MAX_CHAT_HISTORY);
+    }
+
+    player.bubbleText = clean;
+    player.bubbleMegaphone = Boolean(megaphone);
+    player.bubbleExpiresAt = nowMs + (megaphone ? 9_000 : 6_000);
+    player.lastActiveMs = nowMs;
+
+    return { ...msg };
+  }
+
+  placeCamera(
+    ownerId: string,
+    data: PlaceCameraInput,
+    nowMs: number = Date.now()
+  ): { ok: true; camera: PlacedCamera; cameras: PlacedCamera[] } | { ok: false; error: string } {
+    const owner = this.playersById.get(ownerId);
+    if (!owner) return { ok: false, error: 'Oyuncu bulunamadı.' };
+
+    if (this.cameras.size >= MAX_CAMERAS) {
+      return { ok: false, error: `Meydanda en fazla ${MAX_CAMERAS} tripod kamera bulunabilir.` };
+    }
+
+    const filter: LensFilter = ALLOWED_LENS_FILTERS.has(data.filter) ? data.filter : 'natural';
+    const camera: PlacedCamera = {
+      id: crypto.randomUUID(),
+      name: sanitizeText(data.name, MAX_CAMERA_NAME_LENGTH, `Tripod ${this.cameras.size + 1}`),
+      ownerId: owner.id,
+      ownerName: owner.name,
+      position: sanitizeVec3(data.position, PLAZA_HALF - 1),
+      yaw: Number.isFinite(data.yaw) ? data.yaw : 0,
+      pitch: clamp(data.pitch ?? 0, -1.2, 1.2),
+      fov: clamp(data.fov ?? 52, 20, 95),
+      filter,
+      isRecording: Boolean(data.isRecording),
+      createdAt: nowMs,
+    };
+
+    this.cameras.set(camera.id, camera);
+    return { ok: true, camera: this.cloneCamera(camera), cameras: this.getCameras() };
+  }
+
+  updateCamera(
+    playerId: string,
+    cameraId: string,
+    patch: UpdateCameraPatch
+  ): { ok: true; camera: PlacedCamera; cameras: PlacedCamera[] } | { ok: false; error: string } {
+    if (!this.playersById.has(playerId)) return { ok: false, error: 'Oyuncu bulunamadı.' };
+    const cam = this.cameras.get(cameraId);
+    if (!cam) return { ok: false, error: 'Kamera bulunamadı.' };
+
+    if (typeof patch.yaw === 'number' && Number.isFinite(patch.yaw)) {
+      cam.yaw = patch.yaw;
+    }
+    if (typeof patch.pitch === 'number' && Number.isFinite(patch.pitch)) {
+      cam.pitch = clamp(patch.pitch, -1.2, 1.2);
+    }
+    if (typeof patch.fov === 'number' && Number.isFinite(patch.fov)) {
+      cam.fov = clamp(patch.fov, 20, 95);
+    }
+    if (patch.filter && ALLOWED_LENS_FILTERS.has(patch.filter)) {
+      cam.filter = patch.filter;
+    }
+    if (typeof patch.isRecording === 'boolean') {
+      cam.isRecording = patch.isRecording;
+    }
+    if (typeof patch.name === 'string') {
+      cam.name = sanitizeText(patch.name, MAX_CAMERA_NAME_LENGTH, cam.name);
+    }
+
+    return { ok: true, camera: this.cloneCamera(cam), cameras: this.getCameras() };
+  }
+
+  removeCamera(
+    playerId: string,
+    cameraId: string
+  ): { ok: true; cameras: PlacedCamera[] } | { ok: false; error: string } {
+    const cam = this.cameras.get(cameraId);
+    if (!cam) return { ok: false, error: 'Kamera bulunamadı.' };
+
+    const owner = this.playersById.get(cam.ownerId);
+    if (cam.ownerId !== playerId && owner && owner.connected) {
+      return { ok: false, error: 'Bu tripod kamerayı sadece sahibi kaldırabilir.' };
+    }
+
+    this.cameras.delete(cameraId);
+    return { ok: true, cameras: this.getCameras() };
+  }
+
+  claimDj(
+    playerId: string,
+    nowMs: number = Date.now()
+  ): { ok: true; dj: DJState } | { ok: false; error: string; dj: DJState } {
+    const player = this.playersById.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu bulunamadı.', dj: this.getDjState() };
+
+    const currentDj = this.djState.activeDjId ? this.playersById.get(this.djState.activeDjId) : null;
+    if (currentDj && currentDj.connected && currentDj.id !== playerId) {
+      return {
+        ok: false,
+        error: `DJ kabini şu anda ${currentDj.name} tarafından kullanılıyor.`,
+        dj: this.getDjState(),
+      };
+    }
+
+    this.djState = {
+      ...this.djState,
+      activeDjId: player.id,
+      activeDjName: player.name,
+      mode: 'live',
+      updatedAt: nowMs,
+    };
+    return { ok: true, dj: this.getDjState() };
+  }
+
+  releaseDj(
+    playerId: string,
+    nowMs: number = Date.now()
+  ): { ok: true; dj: DJState } | { ok: false; error: string; dj: DJState } {
+    if (this.djState.activeDjId && this.djState.activeDjId !== playerId) {
+      return { ok: false, error: 'DJ kabini sende değil.', dj: this.getDjState() };
+    }
+
+    this.djState = {
+      ...this.djState,
+      activeDjId: null,
+      activeDjName: null,
+      mode: 'preset',
+      updatedAt: nowMs,
+    };
+    return { ok: true, dj: this.getDjState() };
+  }
+
+  updateDj(
+    playerId: string,
+    patch: Partial<Omit<DJState, 'activeDjId' | 'activeDjName' | 'updatedAt'>>,
+    nowMs: number = Date.now()
+  ): { ok: true; dj: DJState } | { ok: false; error: string; dj: DJState } {
+    if (this.djState.activeDjId !== playerId) {
+      return {
+        ok: false,
+        error: 'Müzik kontrollerini değiştirmek için önce DJ kabinine geçmelisin.',
+        dj: this.getDjState(),
+      };
+    }
+
+    const next: DJState = { ...this.djState, updatedAt: nowMs };
+    if (patch.mode === 'preset' || patch.mode === 'live') {
+      next.mode = patch.mode;
+    }
+    if (typeof patch.trackId === 'string' && ALLOWED_TRACK_IDS.has(patch.trackId)) {
+      next.trackId = patch.trackId;
+    }
+    if (typeof patch.bpm === 'number' && Number.isFinite(patch.bpm)) {
+      next.bpm = Math.round(clamp(patch.bpm, 60, 180));
+    }
+    if (typeof patch.crossfader === 'number' && Number.isFinite(patch.crossfader)) {
+      next.crossfader = clamp(patch.crossfader, -1, 1);
+    }
+    if (typeof patch.lowPassHz === 'number' && Number.isFinite(patch.lowPassHz)) {
+      next.lowPassHz = clamp(patch.lowPassHz, 250, 18000);
+    }
+    if (typeof patch.highPassHz === 'number' && Number.isFinite(patch.highPassHz)) {
+      next.highPassHz = clamp(patch.highPassHz, 20, 2500);
+    }
+    if (typeof patch.volume === 'number' && Number.isFinite(patch.volume)) {
+      next.volume = clamp(patch.volume, 0, 1);
+    }
+    if (typeof patch.isPlaying === 'boolean') {
+      next.isPlaying = patch.isPlaying;
+    }
+    if (typeof patch.strobeActive === 'boolean') {
+      next.strobeActive = patch.strobeActive;
+    }
+    if (typeof patch.fogActive === 'boolean') {
+      next.fogActive = patch.fogActive;
+    }
+
+    this.djState = next;
+    return { ok: true, dj: this.getDjState() };
+  }
+
+  triggerPad(
+    playerId: string,
+    padIndex: number
+  ): { ok: true; padIndex: number } | { ok: false; error: string } {
+    if (this.djState.activeDjId !== playerId) {
+      return { ok: false, error: 'Ped çalmak için DJ kabininde olmalısın.' };
+    }
+    const idx = Math.floor(padIndex);
+    if (!Number.isFinite(idx) || idx < 0 || idx > 15) {
+      return { ok: false, error: 'Geçersiz DJ ped indeksi.' };
+    }
+    return { ok: true, padIndex: idx };
+  }
+
+  setPlayerSeat(playerId: string, seat: PlayerSeatInfo | null): GameTableSummary[] {
+    const player = this.playersById.get(playerId);
+    if (!player) return this.getTableSummaries();
+
+    this.removePlayerFromAllTables(playerId);
+    player.seatInfo = seat ? { ...seat } : null;
+
+    if (seat) {
+      let table = this.tables.get(seat.tableId);
+      if (!table) {
+        const meta = GAME_TYPE_DEFAULTS[seat.gameType];
+        table = {
+          tableId: seat.tableId,
+          gameType: seat.gameType,
+          label: `${meta.labelPrefix} (${seat.tableId})`,
+          maxPlayers: meta.maxPlayers,
+          players: [],
+          status: 'waiting',
+        };
+        this.tables.set(seat.tableId, table);
+      }
+
+      const existingSlot = table.players.findIndex((p) => p.seatIndex === seat.seatIndex);
+      if (existingSlot !== -1 && table.players[existingSlot].playerId !== playerId) {
+        table.players.splice(existingSlot, 1);
+      }
+
+      table.players.push({
+        playerId: player.id,
+        name: player.name,
+        seatIndex: seat.seatIndex,
+        connected: player.connected,
+      });
+      table.players.sort((a, b) => a.seatIndex - b.seatIndex);
+    }
+
+    return this.getTableSummaries();
+  }
+
+  findAvailableSeat(gameType: MiniGameType, tableId: string, preferredSeat?: number): number | null {
+    let table = this.tables.get(tableId);
+    if (!table) {
+      const meta = GAME_TYPE_DEFAULTS[gameType];
+      table = {
+        tableId,
+        gameType,
+        label: `${meta.labelPrefix} (${tableId})`,
+        maxPlayers: meta.maxPlayers,
+        players: [],
+        status: 'waiting',
+      };
+      this.tables.set(tableId, table);
+    }
+
+    const occupied = new Set(table.players.map((p) => p.seatIndex));
+    if (
+      typeof preferredSeat === 'number' &&
+      preferredSeat >= 0 &&
+      preferredSeat < table.maxPlayers &&
+      !occupied.has(preferredSeat)
+    ) {
+      return preferredSeat;
+    }
+
+    for (let i = 0; i < table.maxPlayers; i++) {
+      if (!occupied.has(i)) return i;
+    }
+    return null;
+  }
+
+  setTableStatus(tableId: string, status: GameTableSummary['status']): GameTableSummary[] {
+    const table = this.tables.get(tableId);
+    if (table) {
+      table.status = status;
+    }
+    return this.getTableSummaries();
+  }
+
+  getPlayer(playerId: string): PlayerState | null {
+    const p = this.playersById.get(playerId);
+    return p ? this.clonePlayer(p) : null;
+  }
+
+  getPlayers(nowMs: number = Date.now()): PlayerState[] {
+    const result: PlayerState[] = [];
+    for (const p of this.playersById.values()) {
+      const clone = this.clonePlayer(p);
+      if (clone.bubbleExpiresAt && nowMs > clone.bubbleExpiresAt) {
+        clone.bubbleText = undefined;
+        clone.bubbleMegaphone = undefined;
+        clone.bubbleExpiresAt = undefined;
+      }
+      result.push(clone);
+    }
+    return result;
+  }
+
+  getOnlineCount(): number {
+    let count = 0;
+    for (const p of this.playersById.values()) {
+      if (p.connected) count++;
+    }
+    return count;
+  }
+
+  getCameras(): PlacedCamera[] {
+    return Array.from(this.cameras.values()).map((c) => this.cloneCamera(c));
+  }
+
+  getDjState(): DJState {
+    return { ...this.djState };
+  }
+
+  getChatHistory(): ChatMessage[] {
+    return this.chatHistory.map((m) => ({ ...m }));
+  }
+
+  getTableSummaries(): GameTableSummary[] {
+    return Array.from(this.tables.values()).map((t) => ({
+      tableId: t.tableId,
+      gameType: t.gameType,
+      label: t.label,
+      maxPlayers: t.maxPlayers,
+      status: t.status,
+      players: t.players.map((p) => ({ ...p })),
+    }));
+  }
+
+  getSnapshot(nowMs: number = Date.now()): RoomSnapshot {
+    return {
+      serverNowMs: nowMs,
+      players: this.getPlayers(nowMs),
+      cameras: this.getCameras(),
+      dj: this.getDjState(),
+      chatHistory: this.getChatHistory(),
+      tables: this.getTableSummaries(),
+      isNewYearReached: nowMs >= NEW_YEAR_TARGET_MS,
+    };
+  }
+
+  private removePlayerFromAllTables(playerId: string): boolean {
+    let changed = false;
+    for (const table of this.tables.values()) {
+      const before = table.players.length;
+      table.players = table.players.filter((p) => p.playerId !== playerId);
+      if (table.players.length !== before) {
+        changed = true;
+        if (table.players.length === 0 && table.status !== 'waiting') {
+          table.status = 'waiting';
+        }
+      }
+    }
+    return changed;
+  }
+
+  private syncPlayerInTables(player: PlayerState): void {
+    for (const table of this.tables.values()) {
+      for (const slot of table.players) {
+        if (slot.playerId === player.id) {
+          slot.name = player.name;
+          slot.connected = player.connected;
+        }
+      }
+    }
+  }
+
+  private clonePlayer(p: PlayerState): PlayerState {
+    return {
+      ...p,
+      avatar: { ...p.avatar },
+      position: { ...p.position },
+      velocity: { ...p.velocity },
+      seatInfo: p.seatInfo ? { ...p.seatInfo } : null,
+    };
+  }
+
+  private cloneCamera(c: PlacedCamera): PlacedCamera {
+    return {
+      ...c,
+      position: { ...c.position },
+    };
+  }
+}
