@@ -224,7 +224,9 @@ app.post('/api/auth', (req: Request, res: Response) => {
 const clientDistCandidates = [
   path.resolve(__dirname, '../../client/dist'),
   path.resolve(__dirname, '../../../client/dist'),
+  path.resolve(__dirname, '../../../../client/dist'),
   path.resolve(process.cwd(), 'client/dist'),
+  path.resolve(process.cwd(), '../client/dist'),
 ];
 const clientDist = clientDistCandidates.find((p) => fs.existsSync(path.join(p, 'index.html')));
 
