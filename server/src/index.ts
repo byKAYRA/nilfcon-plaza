@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  getNewlyEnteredCountries,
+  NEW_YEAR_COUNTRIES,
   NEW_YEAR_TARGET_MS,
   type ClientMessage,
   type ServerMessage,
@@ -249,6 +251,10 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 
 let midnightBroadcasted = Date.now() >= NEW_YEAR_TARGET_MS;
 let lastRehearsalMs = 0;
+// Seed countries already past 00:00 before server boot so restart never spams old announcements
+const announcedCountryCodes = new Set<string>(
+  NEW_YEAR_COUNTRIES.filter((c) => Date.now() >= c.targetMs).map((c) => c.code)
+);
 
 function parseClientMessage(raw: WebSocket.RawData): ClientMessage | null {
   try {
@@ -567,6 +573,21 @@ wss.on('connection', (ws: WebSocket) => {
         break;
       }
 
+      case 'bell_ring': {
+        const res = room.ringBell(playerId, nowMs);
+        if (res.ok) {
+          broadcast({ type: 'chaos_sync', chaos: res.chaos });
+          broadcast({ type: 'chat_message', message: res.systemMessage });
+        } else {
+          send(ws, {
+            type: 'bell_cooldown',
+            remainingMs: res.remainingMs,
+            message: res.message,
+          });
+        }
+        break;
+      }
+
       case 'passport_stamp': {
         room.stampPassport(playerId, msg.stampId);
         break;
@@ -645,6 +666,19 @@ const clockCheckTimer = setInterval(() => {
       serverNowMs: nowMs,
       isRehearsal: false,
     });
+  }
+
+  // Announce each of the 19 specific countries the exact moment it enters 2027 (UTC)
+  const newlyEntered = getNewlyEnteredCountries(nowMs, announcedCountryCodes);
+  for (const c of newlyEntered) {
+    const msg = room.addCountryNewYearAnnouncement(c.flag, c.name, nowMs);
+    broadcast({ type: 'chat_message', message: msg });
+  }
+
+  // Auto-expire 25-second New Year Bell chaos mode
+  const expiredChaos = room.expireChaos(nowMs);
+  if (expiredChaos) {
+    broadcast({ type: 'chaos_sync', chaos: expiredChaos });
   }
 }, CLOCK_CHECK_INTERVAL_MS);
 

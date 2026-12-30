@@ -69,3 +69,48 @@ export function getTurkeyHoursDecimal(serverNowMs: number): number {
     shifted.getUTCMilliseconds() / 3_600_000
   );
 }
+
+export interface CountryNewYearDef {
+  code: string;
+  name: string;
+  flag: string;
+  isoTarget: string;
+  targetMs: number;
+}
+
+export const NEW_YEAR_COUNTRIES: readonly CountryNewYearDef[] = [
+  { code: 'KI', name: 'Kiribati', flag: '🇰🇮', isoTarget: '2027-01-01T00:00:00+14:00', targetMs: Date.parse('2027-01-01T00:00:00+14:00') },
+  { code: 'NZ', name: 'Yeni Zelanda', flag: '🇳🇿', isoTarget: '2027-01-01T00:00:00+13:00', targetMs: Date.parse('2027-01-01T00:00:00+13:00') },
+  { code: 'AU', name: 'Avustralya', flag: '🇦🇺', isoTarget: '2027-01-01T00:00:00+11:00', targetMs: Date.parse('2027-01-01T00:00:00+11:00') },
+  { code: 'JP', name: 'Japonya', flag: '🇯🇵', isoTarget: '2027-01-01T00:00:00+09:00', targetMs: Date.parse('2027-01-01T00:00:00+09:00') },
+  { code: 'KR', name: 'Güney Kore', flag: '🇰🇷', isoTarget: '2027-01-01T00:00:00+09:00', targetMs: Date.parse('2027-01-01T00:00:00+09:00') },
+  { code: 'CN', name: 'Çin', flag: '🇨🇳', isoTarget: '2027-01-01T00:00:00+08:00', targetMs: Date.parse('2027-01-01T00:00:00+08:00') },
+  { code: 'TH', name: 'Tayland', flag: '🇹🇭', isoTarget: '2027-01-01T00:00:00+07:00', targetMs: Date.parse('2027-01-01T00:00:00+07:00') },
+  { code: 'IN', name: 'Hindistan', flag: '🇮🇳', isoTarget: '2027-01-01T00:00:00+05:30', targetMs: Date.parse('2027-01-01T00:00:00+05:30') },
+  { code: 'AE', name: 'BAE', flag: '🇦🇪', isoTarget: '2027-01-01T00:00:00+04:00', targetMs: Date.parse('2027-01-01T00:00:00+04:00') },
+  { code: 'AZ', name: 'Azerbaycan', flag: '🇦🇿', isoTarget: '2027-01-01T00:00:00+04:00', targetMs: Date.parse('2027-01-01T00:00:00+04:00') },
+  { code: 'TR', name: 'Türkiye', flag: '🇹🇷', isoTarget: '2027-01-01T00:00:00+03:00', targetMs: Date.parse('2027-01-01T00:00:00+03:00') },
+  { code: 'GR', name: 'Yunanistan', flag: '🇬🇷', isoTarget: '2027-01-01T00:00:00+02:00', targetMs: Date.parse('2027-01-01T00:00:00+02:00') },
+  { code: 'DE', name: 'Almanya', flag: '🇩🇪', isoTarget: '2027-01-01T00:00:00+01:00', targetMs: Date.parse('2027-01-01T00:00:00+01:00') },
+  { code: 'FR', name: 'Fransa', flag: '🇫🇷', isoTarget: '2027-01-01T00:00:00+01:00', targetMs: Date.parse('2027-01-01T00:00:00+01:00') },
+  { code: 'GB', name: 'Birleşik Krallık', flag: '🇬🇧', isoTarget: '2027-01-01T00:00:00+00:00', targetMs: Date.parse('2027-01-01T00:00:00+00:00') },
+  { code: 'BR', name: 'Brezilya', flag: '🇧🇷', isoTarget: '2027-01-01T00:00:00-03:00', targetMs: Date.parse('2027-01-01T00:00:00-03:00') },
+  { code: 'US_NY', name: 'ABD (New York)', flag: '🇺🇸', isoTarget: '2027-01-01T00:00:00-05:00', targetMs: Date.parse('2027-01-01T00:00:00-05:00') },
+  { code: 'MX', name: 'Meksika', flag: '🇲🇽', isoTarget: '2027-01-01T00:00:00-06:00', targetMs: Date.parse('2027-01-01T00:00:00-06:00') },
+  { code: 'US_LA', name: 'ABD (Los Angeles)', flag: '🇺🇸', isoTarget: '2027-01-01T00:00:00-08:00', targetMs: Date.parse('2027-01-01T00:00:00-08:00') },
+];
+
+export function getNewlyEnteredCountries(
+  nowMs: number,
+  announcedCodes: Set<string>
+): CountryNewYearDef[] {
+  const newly: CountryNewYearDef[] = [];
+  for (const c of NEW_YEAR_COUNTRIES) {
+    if (announcedCodes.has(c.code)) continue;
+    if (nowMs >= c.targetMs) {
+      announcedCodes.add(c.code);
+      newly.push(c);
+    }
+  }
+  return newly;
+}

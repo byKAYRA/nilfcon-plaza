@@ -230,6 +230,25 @@ export interface PlazaMiniEventState {
   endsAtMs: number;
 }
 
+export type ChaosMode =
+  | 'low_gravity'
+  | 'big_head'
+  | 'super_speed'
+  | 'slippery_plaza'
+  | 'confetti_storm';
+
+export interface ChaosState {
+  active: boolean;
+  mode: ChaosMode | null;
+  title: string;
+  triggeredBy: string | null;
+  startedAtMs: number;
+  endsAtMs: number;
+}
+
+export const BELL_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes per player
+export const CHAOS_DURATION_MS = 25 * 1000; // 25 seconds
+
 export type DanceType = 'halay' | 'breakdance' | 'robot' | 'disco' | 'kolbasti' | 'clap';
 
 export function extractYouTubeVideoId(url: string): string | null {

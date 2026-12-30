@@ -4,6 +4,7 @@ import {
   DEFAULT_DJ_STATE,
   DEFAULT_HOTBAR,
   INVENTORY_CATALOG,
+  NEW_YEAR_COUNTRIES,
   NEW_YEAR_TARGET_ISO,
   NEW_YEAR_TARGET_MS,
   PLAZA_SIZE,
@@ -13,6 +14,7 @@ import {
   createDefaultInventory,
   extractYouTubeVideoId,
   getCountdownSnapshot,
+  getNewlyEnteredCountries,
   getTurkeyHoursDecimal,
   spendTickets,
 } from '@nilfcon/shared';
@@ -445,5 +447,41 @@ describe('Regression Fixes (Tickets, GameRegistry, Arcade, Tavla, IceSkating, Bo
     rm.joinRaffle(p1.player.id, 300);
     const draw = rm.drawRaffle(400);
     expect(draw?.winnerName).toBe('Ece');
+  });
+
+  it('announces 19 world countries as each enters 2027 and enforces 5-min bell cooldown + 25s chaos duration', () => {
+    expect(NEW_YEAR_COUNTRIES.length).toBe(19);
+    const announced = new Set<string>();
+    const jpTarget = NEW_YEAR_COUNTRIES.find((c) => c.code === 'JP')!.targetMs;
+    const hit = getNewlyEnteredCountries(jpTarget, announced);
+    expect(hit.some((c) => c.code === 'JP' && c.flag === '🇯🇵')).toBe(true);
+    // Calling again at same timestamp does not duplicate
+    expect(getNewlyEnteredCountries(jpTarget, announced).length).toBe(0);
+
+    const rm = new RoomManager('nilfcon2027');
+    const p1 = rm.join({ name: 'Kayra', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 10_000 });
+    const p2 = rm.join({ name: 'Enes', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 10_000 });
+
+    const r1 = rm.ringBell(p1.player.id, 10_000);
+    expect(r1.ok).toBe(true);
+    if (r1.ok) {
+      expect(r1.chaos.active).toBe(true);
+      expect(r1.chaos.endsAtMs - r1.chaos.startedAtMs).toBe(25_000);
+    }
+
+    // Same player blocked for 5 minutes (300_000ms)
+    const r1Again = rm.ringBell(p1.player.id, 60_000);
+    expect(r1Again.ok).toBe(false);
+
+    // Different player can still ring!
+    const r2 = rm.ringBell(p2.player.id, 60_000);
+    expect(r2.ok).toBe(true);
+
+    // Auto-expires after 25s
+    expect(rm.expireChaos(86_000)?.active).toBe(false);
+
+    // Original player can ring again after 5 minutes
+    const r1Later = rm.ringBell(p1.player.id, 315_000);
+    expect(r1Later.ok).toBe(true);
   });
 });

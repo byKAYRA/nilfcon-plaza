@@ -6,6 +6,7 @@ import {
   type AnimationState,
   type AvatarConfig,
   type CameraMode,
+  type ChaosState,
   type DanceType,
   type LensFilter,
   type MiniGameType,
@@ -46,6 +47,8 @@ import { NewYearRaffle } from '@/festive/NewYearRaffle';
 import { MemoryPhotoBoard } from '@/festive/MemoryPhotoBoard';
 import { AcousticFireJam } from '@/festive/AcousticFireJam';
 import { VenuePropInteractions } from '@/festive/VenuePropInteractions';
+import { NewYearBellChaos } from '@/festive/NewYearBellChaos';
+import { PeeStreamEffect } from '@/festive/PeeStreamEffect';
 import {
   LiveScoreboardsAndPassport,
   grantPassportStamp,
@@ -129,6 +132,8 @@ export class WorldOrchestrator {
   public readonly fireJam: AcousticFireJam;
   public readonly venueProps: VenuePropInteractions;
   public readonly scoreboards: LiveScoreboardsAndPassport;
+  public readonly newYearBell: NewYearBellChaos;
+  public readonly peeStream: PeeStreamEffect;
 
   private readonly terrain: PlazaTerrain;
   private readonly tower: CountdownTower;
@@ -185,6 +190,18 @@ export class WorldOrchestrator {
   private lastPointerX = 0;
   private lastPointerY = 0;
   private pointerLocked = false;
+  private isPeeing = false;
+  private peeEmitTimer = 0;
+  private peeNetTimer = 0;
+  private chaosState: ChaosState = {
+    active: false,
+    mode: null,
+    title: '',
+    triggeredBy: null,
+    startedAtMs: 0,
+    endsAtMs: 0,
+  };
+  private chaosConfettiTimer = 0;
   private currentAnchors: WorldLabelAnchor[] = [];
   private closestAnchorId: string | null = null;
 
@@ -212,6 +229,7 @@ export class WorldOrchestrator {
   private readonly onPointerLockChangeBound: () => void;
   private readonly onDanceEventBound: (e: Event) => void;
   private readonly onTakeoverEventBound: () => void;
+  private readonly onPeeEventBound: (e: Event) => void;
 
   constructor(container: HTMLElement) {
     const store = useGameStore.getState();
@@ -392,6 +410,8 @@ export class WorldOrchestrator {
     this.fireJam = new AcousticFireJam();
     this.venueProps = new VenuePropInteractions(this.engine.scene, this.engine.collision);
     this.scoreboards = new LiveScoreboardsAndPassport(this.engine.scene, this.engine.collision);
+    this.newYearBell = new NewYearBellChaos(this.engine.scene, this.engine.collision);
+    this.peeStream = new PeeStreamEffect(this.engine.scene);
 
     // Local Chibi Avatar + Nametag
     this.localAvatar = new ChibiAvatarMesh(store.avatar);
@@ -449,6 +469,10 @@ export class WorldOrchestrator {
       this.startDance(detail?.dance ?? null);
     };
     this.onTakeoverEventBound = () => this.requestDjTakeover();
+    this.onPeeEventBound = (e: Event) => {
+      const active = Boolean((e as CustomEvent<{ active?: boolean }>).detail?.active);
+      this.isPeeing = active;
+    };
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
@@ -458,6 +482,7 @@ export class WorldOrchestrator {
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     window.addEventListener('nilfcon:dance', this.onDanceEventBound);
     window.addEventListener('nilfcon:dj-takeover', this.onTakeoverEventBound);
+    window.addEventListener('nilfcon:pee', this.onPeeEventBound);
 
     const canvas = this.engine.getCanvas();
     canvas.addEventListener('pointerdown', this.onPointerDownBound);
@@ -584,6 +609,8 @@ export class WorldOrchestrator {
     }
     const sbA = this.scoreboards.getAnchor();
     anchors.push({ id: 'scoreboard', label: sbA.label, keyHint: 'E', position: new THREE.Vector3(sbA.position.x, 2.6, sbA.position.z), accent: '#D4A259' });
+    const bellA = this.newYearBell.getAnchor();
+    anchors.push({ id: 'new_year_bell', label: bellA.label, keyHint: 'E', position: bellA.position, accent: '#E07A5F' });
 
     this.currentAnchors = anchors;
     this.labels.setAnchors(anchors);
@@ -686,6 +713,10 @@ export class WorldOrchestrator {
 
     this.network.on('item_effect', (msg) => {
       if (msg.event.playerId === useGameStore.getState().playerId) return;
+      if (msg.event.action === 'pee_stream') {
+        this.peeStream.emit(msg.event.position, msg.event.direction ?? { x: 0, y: 0, z: 1 });
+        return;
+      }
       this.itemEffects.trigger(
         msg.event.action as Parameters<ItemEffects['trigger']>[0],
         msg.event.position,
@@ -751,6 +782,26 @@ export class WorldOrchestrator {
         this.fireworks.launchFirework({ x: 0, y: 2, z: -24 }, 'gold');
         useGameStore.getState().showToast(`📣 ${msg.event.title}`, 5000);
       }
+    });
+
+    this.network.on('chaos_sync', (msg) => {
+      this.chaosState = msg.chaos;
+      this.newYearBell.syncChaos(msg.chaos);
+      const isBigHead = msg.chaos.active && msg.chaos.mode === 'big_head';
+      this.localAvatar.setBigHead(isBigHead);
+      for (const entry of this.remoteAvatars.values()) {
+        entry.mesh.setBigHead(isBigHead);
+      }
+      if (msg.chaos.active) {
+        this.sound.playBoxingBell();
+        useGameStore.getState().showToast(`🔔 KAOS (25 sn): ${msg.chaos.title}`, 5000);
+      } else {
+        useGameStore.getState().showToast('Kaos modu sona erdi!', 2500);
+      }
+    });
+
+    this.network.on('bell_cooldown', (msg) => {
+      useGameStore.getState().showToast(msg.message, 4000);
     });
 
     this.network.on('leaderboard_sync', (msg) => {
@@ -1385,6 +1436,11 @@ export class WorldOrchestrator {
       window.dispatchEvent(new CustomEvent('nilfcon:open-passport'));
       return;
     }
+    if (id === 'new_year_bell') {
+      this.newYearBell.triggerRingAnimation();
+      this.network.send({ type: 'bell_ring' });
+      return;
+    }
     if (id.includes('gong')) {
       this.venueProps.hitGong();
       this.sound.playBoxingBell();
@@ -1823,11 +1879,16 @@ export class WorldOrchestrator {
     } else if (code === 'KeyB' && !e.repeat) {
       if (document.pointerLockElement) document.exitPointerLock();
       window.dispatchEvent(new CustomEvent('nilfcon:open-emotes'));
+    } else if (code === 'KeyU') {
+      this.isPeeing = true;
     }
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
     this.keys.delete(e.code);
+    if (e.code === 'KeyU') {
+      this.isPeeing = false;
+    }
     if (e.code === 'KeyF' && useGameStore.getState().active3DGame === 'snowball') {
       this.snowball?.releaseCharge();
     }
@@ -2005,7 +2066,44 @@ export class WorldOrchestrator {
     this.memoryBoard.update(dt, this.elapsedTime);
     this.venueProps.update(dt, this.elapsedTime);
     this.scoreboards.update(dt, this.elapsedTime);
+    this.newYearBell.update(dt, this.elapsedTime);
+    this.peeStream.update(dt, getTerrainHeight);
     this.fireJam.update(dt, serverNowMs, 1, this.sound);
+
+    // Hold-to-pee stream emission + network broadcast
+    if (this.isPeeing && store.isAuthenticated && this.getInputOwner() === 'world') {
+      this.peeEmitTimer += dt;
+      if (this.peeEmitTimer >= 0.045) {
+        this.peeEmitTimer = 0;
+        const fwd = { x: Math.sin(this.playerRotY), y: 0, z: Math.cos(this.playerRotY) };
+        const origin = { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z };
+        this.peeStream.emit(origin, fwd);
+      }
+      this.peeNetTimer += dt;
+      if (this.peeNetTimer >= 0.14) {
+        this.peeNetTimer = 0;
+        this.network.send({
+          type: 'item_effect',
+          itemId: 'pee',
+          action: 'pee_stream',
+          position: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+          direction: { x: Math.sin(this.playerRotY), y: 0, z: Math.cos(this.playerRotY) },
+        });
+      }
+    }
+
+    // Active Chaos Mode confetti storm
+    if (this.chaosState.active && this.chaosState.mode === 'confetti_storm') {
+      this.chaosConfettiTimer += dt;
+      if (this.chaosConfettiTimer >= 0.85) {
+        this.chaosConfettiTimer = 0;
+        this.fireworks.spawnConfetti({
+          x: this.playerPos.x + (Math.random() - 0.5) * 14,
+          y: this.playerPos.y + 4.5,
+          z: this.playerPos.z + (Math.random() - 0.5) * 14,
+        });
+      }
+    }
 
     if (!store.isAuthenticated) {
       this.labels.setVisible(false);
@@ -2208,7 +2306,11 @@ export class WorldOrchestrator {
     }
 
     const inputLen = Math.hypot(moveX, moveZ);
-    const maxSpeed = this.activeScooterId ? 13.5 : sprint ? 9.2 : 6.0;
+    const speedMult = this.chaosState.active && this.chaosState.mode === 'super_speed' ? 1.85 : 1.0;
+    const isSlippery = this.chaosState.active && this.chaosState.mode === 'slippery_plaza';
+    const maxSpeed = (this.activeScooterId ? 13.5 : sprint ? 9.2 : 6.0) * speedMult;
+    const accelLerp = isSlippery ? dt * 1.8 : dt * 10;
+    const stopLerp = isSlippery ? dt * 0.65 : dt * 12;
 
     if (inputLen > 0.05) {
       this.activeDance = null;
@@ -2228,8 +2330,8 @@ export class WorldOrchestrator {
       while (diff < -Math.PI) diff += Math.PI * 2;
       this.playerRotY += diff * Math.min(1, dt * 11);
 
-      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, wx * maxSpeed, dt * 10);
-      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, wz * maxSpeed, dt * 10);
+      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, wx * maxSpeed, accelLerp);
+      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, wz * maxSpeed, accelLerp);
       this.sittingBenchId = null;
 
       if (this.grounded && !this.activeScooterId) {
@@ -2240,11 +2342,12 @@ export class WorldOrchestrator {
         }
       }
     } else {
-      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, 0, dt * 12);
-      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, dt * 12);
+      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, 0, stopLerp);
+      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, stopLerp);
     }
 
-    this.playerVel.y -= 18 * dt;
+    const gravity = this.chaosState.active && this.chaosState.mode === 'low_gravity' ? 6.5 : 18;
+    this.playerVel.y -= gravity * dt;
     this.playerPos.x += this.playerVel.x * dt;
     this.playerPos.y += this.playerVel.y * dt;
     this.playerPos.z += this.playerVel.z * dt;
@@ -2345,6 +2448,7 @@ export class WorldOrchestrator {
       entry.mesh.setOnScooter(p.onScooter);
       entry.mesh.setDjMode(store.djState.activeDjId === p.id);
       entry.mesh.setCrown(Boolean(p.crownCategory));
+      entry.mesh.setBigHead(this.chaosState.active && this.chaosState.mode === 'big_head');
       entry.mesh.setDanceStyle((p.activeDance as DanceType | null) ?? null);
       entry.mesh.setFrozen(p.isFrozen);
       entry.mesh.update(dt, this.elapsedTime, Math.hypot(p.velocity.x, p.velocity.z));
@@ -2385,6 +2489,7 @@ export class WorldOrchestrator {
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     window.removeEventListener('nilfcon:dance', this.onDanceEventBound);
     window.removeEventListener('nilfcon:dj-takeover', this.onTakeoverEventBound);
+    window.removeEventListener('nilfcon:pee', this.onPeeEventBound);
     const canvas = this.engine.getCanvas();
     canvas.removeEventListener('pointerdown', this.onPointerDownBound);
     canvas.removeEventListener('wheel', this.onWheelBound);
@@ -2394,6 +2499,8 @@ export class WorldOrchestrator {
     for (const id of Array.from(this.remoteAvatars.keys())) this.disposeRemoteAvatar(id);
     this.labels.dispose();
     this.scoreboards.dispose();
+    this.newYearBell.dispose();
+    this.peeStream.dispose();
     this.venueProps.dispose();
     this.memoryBoard.dispose();
     this.raffle.dispose();

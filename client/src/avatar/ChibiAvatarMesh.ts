@@ -638,6 +638,11 @@ export class ChibiAvatarMesh {
     this.crownGroup.visible = active;
   }
 
+  public setBigHead(active: boolean): void {
+    const s = active ? 1.85 : 1.0;
+    this.headPivot.scale.set(s, s, s);
+  }
+
   public setDanceStyle(dance: DanceType | null): void {
     const hadDance =
       this.danceStyle !== null ||

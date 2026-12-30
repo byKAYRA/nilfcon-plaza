@@ -1,6 +1,7 @@
 import type {
   AnimationState,
   AvatarConfig,
+  ChaosState,
   ChatMessage,
   DanceType,
   DJState,
@@ -83,6 +84,7 @@ export type ClientMessage =
   | { type: 'raffle_draw' }
   | { type: 'memory_photo_pin'; dataUrl: string; caption?: string }
   | { type: 'mini_event_start'; kind: Exclude<PlazaMiniEventState['kind'], null> }
+  | { type: 'bell_ring' }
   | { type: 'passport_stamp'; stampId: string }
   | { type: 'midnight_rehearsal' }
   | { type: 'game_join'; gameType: MiniGameType; tableId: string; preferredSeat?: number }
@@ -118,6 +120,8 @@ export type ServerMessage =
   | { type: 'memory_photos_sync'; photos: MemoryPhoto[] }
   | { type: 'raffle_sync'; raffle: RaffleState }
   | { type: 'mini_event_sync'; event: PlazaMiniEventState }
+  | { type: 'chaos_sync'; chaos: ChaosState }
+  | { type: 'bell_cooldown'; remainingMs: number; message: string }
   | { type: 'leaderboard_sync'; entries: Record<string, LeaderboardEntry[]> }
   | { type: 'midnight_trigger'; serverNowMs: number; isRehearsal: boolean }
   | { type: 'tables_sync'; tables: GameTableSummary[] }

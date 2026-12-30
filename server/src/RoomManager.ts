@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import {
+  BELL_COOLDOWN_MS,
+  CHAOS_DURATION_MS,
   DEFAULT_AVATAR_CONFIG,
   DEFAULT_DJ_STATE,
   extractYouTubeVideoId,
@@ -8,6 +10,8 @@ import {
   POND_POSITION,
   type AnimationState,
   type AvatarConfig,
+  type ChaosMode,
+  type ChaosState,
   type ChatMessage,
   type DanceType,
   type DJState,
@@ -229,6 +233,15 @@ export class RoomManager {
   };
   private readonly leaderboards: Record<string, LeaderboardEntry[]> = {};
   private readonly passportStamps = new Map<string, Set<string>>();
+  private readonly lastBellRingByPlayer = new Map<string, number>();
+  private chaosState: ChaosState = {
+    active: false,
+    mode: null,
+    title: '',
+    triggeredBy: null,
+    startedAtMs: 0,
+    endsAtMs: 0,
+  };
 
   constructor(password?: string) {
     const resolved = password ?? (process.env.NILFCON_PASSWORD || 'nilfcon2027');
@@ -891,6 +904,76 @@ export class RoomManager {
 
   getLeaderboards(): Record<string, LeaderboardEntry[]> {
     return this.leaderboards;
+  }
+
+  addCountryNewYearAnnouncement(flag: string, countryName: string, nowMs: number = Date.now()): ChatMessage {
+    return this.addSystemMessage(`${flag} ${countryName} yeni yıla girdi! 🎉`, nowMs);
+  }
+
+  ringBell(
+    playerId: string,
+    nowMs: number = Date.now()
+  ):
+    | { ok: true; chaos: ChaosState; systemMessage: ChatMessage }
+    | { ok: false; remainingMs: number; message: string } {
+    const player = this.playersById.get(playerId);
+    if (!player) return { ok: false, remainingMs: 0, message: 'Oyuncu bulunamadı.' };
+
+    const lastRing = this.lastBellRingByPlayer.get(playerId) ?? 0;
+    const elapsed = nowMs - lastRing;
+    if (lastRing > 0 && elapsed < BELL_COOLDOWN_MS) {
+      const remainingMs = BELL_COOLDOWN_MS - elapsed;
+      const mins = Math.floor(remainingMs / 60_000);
+      const secs = Math.ceil((remainingMs % 60_000) / 1000);
+      const timeLabel = mins > 0 ? `${mins}dk ${secs}sn` : `${secs}sn`;
+      return {
+        ok: false,
+        remainingMs,
+        message: `Yılbaşı Çanını tekrar çalmak için ${timeLabel} beklemelisin.`,
+      };
+    }
+
+    const modes: Array<{ mode: ChaosMode; title: string }> = [
+      { mode: 'low_gravity', title: 'Düşük Yerçekimi!' },
+      { mode: 'big_head', title: 'Dev Kafa Modu!' },
+      { mode: 'super_speed', title: 'Turbo Hız!' },
+      { mode: 'slippery_plaza', title: 'Buz Gibi Kaygan Meydan!' },
+      { mode: 'confetti_storm', title: 'Konfeti & Fişek Fırtınası!' },
+    ];
+    const picked = modes[crypto.randomInt(0, modes.length)];
+    this.lastBellRingByPlayer.set(playerId, nowMs);
+    this.chaosState = {
+      active: true,
+      mode: picked.mode,
+      title: picked.title,
+      triggeredBy: player.name,
+      startedAtMs: nowMs,
+      endsAtMs: nowMs + CHAOS_DURATION_MS,
+    };
+    const systemMessage = this.addSystemMessage(
+      `🔔 ${player.name} Yılbaşı Çanını çaldı: ${picked.title} (25 sn)`,
+      nowMs
+    );
+    return { ok: true, chaos: { ...this.chaosState }, systemMessage };
+  }
+
+  expireChaos(nowMs: number = Date.now()): ChaosState | null {
+    if (this.chaosState.active && nowMs >= this.chaosState.endsAtMs) {
+      this.chaosState = {
+        active: false,
+        mode: null,
+        title: '',
+        triggeredBy: null,
+        startedAtMs: 0,
+        endsAtMs: 0,
+      };
+      return { ...this.chaosState };
+    }
+    return null;
+  }
+
+  getChaosState(): ChaosState {
+    return { ...this.chaosState };
   }
 
   releaseDj(
