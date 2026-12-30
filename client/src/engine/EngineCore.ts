@@ -167,9 +167,14 @@ export class EngineCore {
   private bloomEffect: BloomEffect | null = null;
   private quality: QualityPreset;
   private container: HTMLElement;
-  private fpsSamples: number[] = [];
+  private smoothedFps = 60;
   private currentFps = 60;
-  private autoScaleTimer = 0;
+  private fpsWarmupFrames = 0;
+  private scaleDownHold = 0;
+  private scaleUpHold = 0;
+  private scaleCooldown = 0;
+  private maxDprCap = 2;
+  private minDprCap = 0.85;
   private dprCap = 2;
 
   constructor(container: HTMLElement, initialQuality?: QualityPreset) {
@@ -196,6 +201,7 @@ export class EngineCore {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = true;
+    this.renderer.info.autoReset = true;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     PBRTextureFactory.setMaxAnisotropy(maxAniso);
@@ -228,7 +234,9 @@ export class EngineCore {
       if (useBloom) {
         this.bloomEffect = new BloomEffect({
           mipmapBlur: true,
+          resolutionScale: 0.5,
           luminanceThreshold: 1.05,
+          luminanceSmoothing: 0.12,
           intensity: 0.42,
         });
         effects.push(this.bloomEffect);
@@ -252,25 +260,34 @@ export class EngineCore {
     const isMobile = detectIsMobile();
 
     if (preset === 'ultra') {
-      this.dprCap = Math.min(window.devicePixelRatio || 1, 2);
+      this.maxDprCap = Math.min(window.devicePixelRatio || 1, 2);
+      this.minDprCap = Math.min(this.maxDprCap, 1.0);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.setupPostProcessing(true, true);
     } else if (preset === 'high') {
-      this.dprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 1.75);
+      this.maxDprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 1.75);
+      this.minDprCap = Math.min(this.maxDprCap, 0.9);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.setupPostProcessing(true, !isMobile);
     } else if (preset === 'balanced') {
-      this.dprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5);
+      this.maxDprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5);
+      this.minDprCap = Math.min(this.maxDprCap, 0.85);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.setupPostProcessing(!isMobile, false);
     } else {
-      this.dprCap = 1.0;
+      this.maxDprCap = 1.0;
+      this.minDprCap = 0.75;
       this.renderer.shadowMap.enabled = false;
       this.setupPostProcessing(false, false);
     }
+
+    this.dprCap = this.maxDprCap;
+    this.scaleDownHold = 0;
+    this.scaleUpHold = 0;
+    this.scaleCooldown = 2.0;
 
     this.renderer.setPixelRatio(this.dprCap);
     this.resize();
@@ -284,6 +301,10 @@ export class EngineCore {
     return this.currentFps;
   }
 
+  getDrawCalls(): number {
+    return this.renderer.info.render.calls;
+  }
+
   resize(): void {
     const w = this.container.clientWidth || window.innerWidth;
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
@@ -294,25 +315,53 @@ export class EngineCore {
   }
 
   render(dt: number): void {
-    if (dt > 0) {
-      const fps = 1 / dt;
-      this.fpsSamples.push(fps);
-      if (this.fpsSamples.length > 30) this.fpsSamples.shift();
-      if (this.fpsSamples.length >= 10) {
-        this.currentFps = Math.round(
-          this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length
-        );
-      }
-      // Gentle dynamic resolution drop if sustained low FPS
-      this.autoScaleTimer += dt;
-      if (this.autoScaleTimer > 5 && this.currentFps < 26 && this.dprCap > 1.0) {
-        this.autoScaleTimer = 0;
-        this.dprCap = Math.max(0.85, this.dprCap - 0.15);
-        this.renderer.setPixelRatio(this.dprCap);
-        this.composer?.setSize(
-          this.container.clientWidth || window.innerWidth,
-          Math.max(1, this.container.clientHeight || window.innerHeight)
-        );
+    if (dt > 0 && dt < 0.5) {
+      const instantFps = Math.min(144, 1 / dt);
+      // Smooth EMA (zero per-frame array allocation)
+      const alpha = Math.min(1, dt * 3.5);
+      this.smoothedFps =
+        this.fpsWarmupFrames < 6
+          ? instantFps
+          : this.smoothedFps + (instantFps - this.smoothedFps) * alpha;
+      this.fpsWarmupFrames++;
+      this.currentFps = Math.round(this.smoothedFps);
+
+      // Hysteresis-based dynamic resolution scaling targeting smooth 60 FPS
+      // Deadband [48..57] FPS prevents oscillation between resolution steps.
+      if (this.scaleCooldown > 0) {
+        this.scaleCooldown = Math.max(0, this.scaleCooldown - dt);
+      } else if (this.fpsWarmupFrames >= 20) {
+        let nextDpr = this.dprCap;
+        if (this.smoothedFps < 48 && this.dprCap > this.minDprCap + 0.005) {
+          this.scaleDownHold += dt;
+          this.scaleUpHold = 0;
+          if (this.scaleDownHold >= 2.0) {
+            const step = this.smoothedFps < 34 ? 0.15 : 0.08;
+            nextDpr = Math.max(this.minDprCap, Math.round((this.dprCap - step) * 100) / 100);
+            this.scaleDownHold = 0;
+            this.scaleCooldown = 2.5;
+          }
+        } else if (this.smoothedFps >= 57 && this.dprCap < this.maxDprCap - 0.005) {
+          this.scaleUpHold += dt;
+          this.scaleDownHold = 0;
+          if (this.scaleUpHold >= 4.0) {
+            nextDpr = Math.min(this.maxDprCap, Math.round((this.dprCap + 0.05) * 100) / 100);
+            this.scaleUpHold = 0;
+            this.scaleCooldown = 3.5;
+          }
+        } else {
+          this.scaleDownHold = Math.max(0, this.scaleDownHold - dt * 0.5);
+          this.scaleUpHold = Math.max(0, this.scaleUpHold - dt * 0.5);
+        }
+
+        if (nextDpr !== this.dprCap) {
+          this.dprCap = nextDpr;
+          this.renderer.setPixelRatio(this.dprCap);
+          this.composer?.setSize(
+            this.container.clientWidth || window.innerWidth,
+            Math.max(1, this.container.clientHeight || window.innerHeight)
+          );
+        }
       }
     }
 

@@ -4,14 +4,25 @@ import type { PetType, Vec3 } from '@nilfcon/shared';
 interface PetRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
+  chestMesh: THREE.Object3D;
   headGroup: THREE.Group;
   tailGroup: THREE.Group;
   earL: THREE.Object3D | null;
   earR: THREE.Object3D | null;
+  earBaseZ: number;
+  baseBodyY: number;
+  baseHeadPos: THREE.Vector3;
   legs: THREE.Object3D[];
   isPenguin: boolean;
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
+}
+
+interface EarTwitchState {
+  cooldown: number;
+  age: number;
+  duration: number;
+  side: -1 | 0 | 1; // -1 left, 1 right, 0 both
 }
 
 interface OwnerPetEntry {
@@ -26,7 +37,10 @@ interface OwnerPetEntry {
   targetPos: THREE.Vector3;
   targetOwnerYaw: number;
   sitBlend: number;
+  runBlend: number;
   walkPhase: number;
+  breathPhase: number;
+  earTwitch: EarTwitchState;
   loveTimer: number;
   lastSeenAt: number;
 }
@@ -41,45 +55,69 @@ interface PlazaCatEntry {
   stateTimer: number;
   walkPhase: number;
   sitBlend: number;
+  sleepBlend: number;
   purrPhase: number;
+  earTwitch: EarTwitchState;
 }
 
 interface HeartParticle {
   active: boolean;
+  kind: 0 | 1; // 0 = floating heart, 1 = golden sparkle star
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   age: number;
   maxAge: number;
   phase: number;
+  size: number;
 }
 
-const MAX_HEARTS = 96;
+const MAX_HEARTS = 140;
 
 const HEART_VERT = /* glsl */ `
 attribute float aAlpha;
+attribute float aKind;
+attribute float aSize;
 varying float vAlpha;
+varying float vKind;
 
 void main() {
   vAlpha = aAlpha;
+  vKind = aKind;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = clamp(240.0 / max(1.5, -mv.z), 8.0, 28.0);
+  gl_PointSize = clamp(aSize * (250.0 / max(1.5, -mv.z)), 7.0, 34.0);
   gl_Position = projectionMatrix * mv;
 }
 `;
 
 const HEART_FRAG = /* glsl */ `
 varying float vAlpha;
+varying float vKind;
 
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
+
+  if (vKind > 0.5) {
+    // 4-point Editorial Craft golden sparkle star (#D4A259 -> #FFF4D2)
+    vec2 ap = abs(p);
+    float star = exp(-ap.x * 8.5) * exp(-ap.y * 2.2) + exp(-ap.y * 8.5) * exp(-ap.x * 2.2);
+    float core = exp(-dot(p, p) * 9.0);
+    float mask = clamp(star * 0.95 + core, 0.0, 1.0);
+    if (mask < 0.06) discard;
+    vec3 col = mix(vec3(0.83, 0.64, 0.35), vec3(1.0, 0.96, 0.84), clamp(core + star * 0.45, 0.0, 1.0));
+    gl_FragColor = vec4(col, mask * vAlpha);
+    return;
+  }
+
+  // Crisp SDF heart with warm crimson-rose editorial gradient & soft sheen
   p.y = -p.y;
   p.y += 0.16;
-  p.x *= 1.15;
-  // Crisp SDF heart equation
+  p.x *= 1.14;
   float a = p.x * p.x + pow(p.y - sqrt(max(0.0, abs(p.x)) * 0.85), 2.0);
-  if (a > 0.42) discard;
-  float edge = smoothstep(0.42, 0.24, a);
-  vec3 col = mix(vec3(0.95, 0.24, 0.36), vec3(1.0, 0.62, 0.72), clamp(p.y + 0.5, 0.0, 1.0));
+  if (a > 0.44) discard;
+  float edge = smoothstep(0.44, 0.22, a);
+  float sheen = exp(-dot(p - vec2(-0.18, 0.14), p - vec2(-0.18, 0.14)) * 18.0) * 0.45;
+  vec3 col = mix(vec3(0.76, 0.25, 0.21), vec3(1.0, 0.58, 0.66), clamp(p.y + 0.55, 0.0, 1.0));
+  col += vec3(1.0, 0.92, 0.88) * sheen;
   gl_FragColor = vec4(col, edge * vAlpha);
 }
 `;
@@ -102,6 +140,15 @@ const SPECIES_PALETTES: Record<Exclude<PetType, 'none'>, SpeciesPalette> = {
   fox: { body: 0xc85828, belly: 0xf4ede4, accent: 0x2b2421, nose: 0x1c1816, earInner: 0x332924, scarf: 0xd4a259, scale: 0.98 },
   penguin: { body: 0x26313d, belly: 0xf2f5f8, accent: 0x181f28, nose: 0xe89b32, earInner: 0xf5cf6b, scarf: 0xc24136, scale: 0.96 },
 };
+
+function makeEarTwitchState(): EarTwitchState {
+  return {
+    cooldown: 1.4 + Math.random() * 3.2,
+    age: 0,
+    duration: 0.24,
+    side: 1,
+  };
+}
 
 function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
   const pal = SPECIES_PALETTES[petType];
@@ -131,6 +178,10 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
   const legs: THREE.Object3D[] = [];
   let earL: THREE.Object3D | null = null;
   let earR: THREE.Object3D | null = null;
+  let earBaseZ = 0.22;
+  let chestMesh: THREE.Object3D;
+  let baseBodyY = 0.28;
+  const baseHeadPos = new THREE.Vector3();
 
   const isPenguin = petType === 'penguin';
 
@@ -147,7 +198,8 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
     const scarfGeo = new THREE.TorusGeometry(0.145, 0.036, 8, 16);
     geometries.push(torsoGeo, bellyGeo, headGeo, beakGeo, flipperGeo, footGeo, eyeGeo, scarfGeo);
 
-    bodyGroup.position.y = 0.28;
+    baseBodyY = 0.28;
+    bodyGroup.position.y = baseBodyY;
     const torso = new THREE.Mesh(torsoGeo, bodyMat);
     torso.castShadow = true;
     bodyGroup.add(torso);
@@ -156,13 +208,15 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
     belly.scale.set(0.86, 1.15, 0.72);
     belly.position.set(0, -0.02, 0.11);
     bodyGroup.add(belly);
+    chestMesh = belly;
 
     const scarf = new THREE.Mesh(scarfGeo, scarfMat);
     scarf.rotation.x = Math.PI * 0.5;
     scarf.position.y = 0.19;
     bodyGroup.add(scarf);
 
-    headGroup.position.set(0, 0.29, 0.01);
+    baseHeadPos.set(0, 0.29, 0.01);
+    headGroup.position.copy(baseHeadPos);
     const head = new THREE.Mesh(headGeo, bodyMat);
     head.castShadow = true;
     headGroup.add(head);
@@ -215,7 +269,8 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
 
     geometries.push(torsoGeo, chestGeo, headGeo, snoutGeo, noseGeo, eyeGeo, legGeo, scarfGeo, tailGeo);
 
-    bodyGroup.position.y = isCat ? 0.26 : 0.31;
+    baseBodyY = isCat ? 0.26 : 0.31;
+    bodyGroup.position.y = baseBodyY;
 
     const torso = new THREE.Mesh(torsoGeo, bodyMat);
     torso.castShadow = true;
@@ -224,6 +279,7 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
     const chest = new THREE.Mesh(chestGeo, bellyMat);
     chest.position.set(0, -0.02, isCat ? 0.14 : 0.16);
     bodyGroup.add(chest);
+    chestMesh = chest;
 
     // Tabby stripes for tekir & sarman
     if (isCat) {
@@ -243,7 +299,8 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
     bodyGroup.add(scarf);
 
     // Head
-    headGroup.position.set(0, 0.14, isCat ? 0.23 : 0.26);
+    baseHeadPos.set(0, 0.14, isCat ? 0.23 : 0.26);
+    headGroup.position.copy(baseHeadPos);
     const head = new THREE.Mesh(headGeo, bodyMat);
     head.castShadow = true;
     headGroup.add(head);
@@ -265,27 +322,29 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
     // Ears
     if (isGolden) {
       // Floppy golden retriever ears
+      earBaseZ = 0.25;
       const floppyGeo = new THREE.BoxGeometry(0.06, 0.14, 0.09);
       geometries.push(floppyGeo);
       const l = new THREE.Mesh(floppyGeo, accentMat);
       l.position.set(0.14, -0.01, 0.01);
-      l.rotation.z = -0.25;
+      l.rotation.z = -earBaseZ;
       const r = new THREE.Mesh(floppyGeo, accentMat);
       r.position.set(-0.14, -0.01, 0.01);
-      r.rotation.z = 0.25;
+      r.rotation.z = earBaseZ;
       headGroup.add(l, r);
       earL = l;
       earR = r;
     } else {
       // Pointed alert ears (cats, husky, fox)
+      earBaseZ = 0.22;
       const earGeo = new THREE.ConeGeometry(isFox ? 0.062 : 0.052, isFox ? 0.14 : 0.11, 4);
       geometries.push(earGeo);
       const l = new THREE.Mesh(earGeo, isFox ? accentMat : bodyMat);
       l.position.set(0.088, 0.135, 0.01);
-      l.rotation.z = -0.22;
+      l.rotation.z = -earBaseZ;
       const r = new THREE.Mesh(earGeo, isFox ? accentMat : bodyMat);
       r.position.set(-0.088, 0.135, 0.01);
-      r.rotation.z = 0.22;
+      r.rotation.z = earBaseZ;
       headGroup.add(l, r);
       earL = l;
       earR = r;
@@ -329,10 +388,14 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
   return {
     root,
     bodyGroup,
+    chestMesh,
     headGroup,
     tailGroup,
     earL,
     earR,
+    earBaseZ,
+    baseBodyY,
+    baseHeadPos,
     legs,
     isPenguin,
     geometries,
@@ -357,16 +420,16 @@ function makePetLabelTexture(name: string): THREE.CanvasTexture {
   const w = Math.min(240, Math.max(88, ctx.measureText(text).width + 32));
   const x = (canvas.width - w) * 0.5;
 
-  ctx.fillStyle = 'rgba(18, 22, 30, 0.72)';
+  ctx.fillStyle = 'rgba(20, 23, 28, 0.78)';
   ctx.beginPath();
   ctx.roundRect(x, 12, w, 40, 20);
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(212, 162, 89, 0.75)';
+  ctx.strokeStyle = 'rgba(212, 162, 89, 0.78)';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  ctx.fillStyle = '#F7EFE0';
+  ctx.fillStyle = '#F4EFE6';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, canvas.width * 0.5, 32);
@@ -383,10 +446,12 @@ export class PetsAndCats {
   private readonly ownerPets = new Map<string, OwnerPetEntry>();
   private readonly plazaCats: PlazaCatEntry[] = [];
 
-  // Love / heart burst particle pool
+  // Love heart & golden sparkle particle pool
   private readonly heartPoints: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly heartPosArr: Float32Array;
   private readonly heartAlphaArr: Float32Array;
+  private readonly heartKindArr: Float32Array;
+  private readonly heartSizeArr: Float32Array;
   private readonly hearts: HeartParticle[] = [];
   private heartCursor = 0;
 
@@ -396,23 +461,29 @@ export class PetsAndCats {
     this.group.name = 'nilfcon_pets_and_cats';
     this.scene.add(this.group);
 
-    // Heart burst points
+    // Heart & sparkle burst points
     this.heartPosArr = new Float32Array(MAX_HEARTS * 3);
     this.heartAlphaArr = new Float32Array(MAX_HEARTS);
+    this.heartKindArr = new Float32Array(MAX_HEARTS);
+    this.heartSizeArr = new Float32Array(MAX_HEARTS);
     for (let i = 0; i < MAX_HEARTS; i++) {
       this.heartPosArr[i * 3 + 1] = -999;
       this.hearts.push({
         active: false,
+        kind: 0,
         pos: new THREE.Vector3(0, -999, 0),
         vel: new THREE.Vector3(),
         age: 0,
         maxAge: 1.4,
         phase: Math.random() * Math.PI * 2,
+        size: 1.0,
       });
     }
     const heartGeo = new THREE.BufferGeometry();
     heartGeo.setAttribute('position', new THREE.BufferAttribute(this.heartPosArr, 3));
     heartGeo.setAttribute('aAlpha', new THREE.BufferAttribute(this.heartAlphaArr, 1));
+    heartGeo.setAttribute('aKind', new THREE.BufferAttribute(this.heartKindArr, 1));
+    heartGeo.setAttribute('aSize', new THREE.BufferAttribute(this.heartSizeArr, 1));
     const heartMat = new THREE.ShaderMaterial({
       vertexShader: HEART_VERT,
       fragmentShader: HEART_FRAG,
@@ -449,8 +520,10 @@ export class PetsAndCats {
         state: s.state,
         stateTimer: 4 + Math.random() * 8,
         walkPhase: Math.random() * Math.PI * 2,
-        sitBlend: s.state === 'walk' ? 0 : 1,
+        sitBlend: s.state === 'sit' ? 1 : 0,
+        sleepBlend: s.state === 'sleep' ? 1 : 0,
         purrPhase: Math.random() * Math.PI * 2,
+        earTwitch: makeEarTwitchState(),
       });
     }
   }
@@ -523,7 +596,10 @@ export class PetsAndCats {
       targetPos: new THREE.Vector3(desiredX, ownerPos.y, desiredZ),
       targetOwnerYaw: ownerRotY,
       sitBlend: 0,
+      runBlend: 0,
       walkPhase: Math.random() * Math.PI * 2,
+      breathPhase: Math.random() * Math.PI * 2,
+      earTwitch: makeEarTwitchState(),
       loveTimer: 0,
       lastSeenAt: performance.now(),
     });
@@ -542,89 +618,198 @@ export class PetsAndCats {
   public triggerLoveBurst(ownerId: string): void {
     const entry = this.ownerPets.get(ownerId);
     if (!entry) return;
-    entry.loveTimer = 1.6;
-    this.spawnHearts(entry.pos.x, entry.pos.y + 0.72, entry.pos.z, 10);
+    entry.loveTimer = 1.85;
+    this.spawnHearts(entry.pos.x, entry.pos.y + 0.72, entry.pos.z, 10, 10);
   }
 
-  private spawnHearts(x: number, y: number, z: number, count: number): void {
-    for (let i = 0; i < count; i++) {
+  private spawnHearts(x: number, y: number, z: number, heartCount: number, sparkleCount = 8): void {
+    const total = heartCount + sparkleCount;
+    for (let i = 0; i < total; i++) {
+      const isSparkle = i >= heartCount;
       const idx = this.heartCursor;
       this.heartCursor = (this.heartCursor + 1) % MAX_HEARTS;
       const h = this.hearts[idx];
       h.active = true;
+      h.kind = isSparkle ? 1 : 0;
+
+      const angle = (i / Math.max(1, total)) * Math.PI * 2 + Math.random() * 0.6;
+      const radius = isSparkle ? 0.25 + Math.random() * 0.45 : 0.14 + Math.random() * 0.34;
       h.pos.set(
-        x + (Math.random() - 0.5) * 0.65,
-        y + Math.random() * 0.25,
-        z + (Math.random() - 0.5) * 0.65
+        x + Math.cos(angle) * radius,
+        y + Math.random() * 0.28,
+        z + Math.sin(angle) * radius
       );
-      h.vel.set((Math.random() - 0.5) * 0.9, 1.15 + Math.random() * 0.9, (Math.random() - 0.5) * 0.9);
+      const radialSpeed = isSparkle ? 0.55 + Math.random() * 0.55 : 0.35 + Math.random() * 0.45;
+      h.vel.set(
+        Math.cos(angle) * radialSpeed,
+        isSparkle ? 1.3 + Math.random() * 0.95 : 1.05 + Math.random() * 0.85,
+        Math.sin(angle) * radialSpeed
+      );
       h.age = 0;
-      h.maxAge = 1.2 + Math.random() * 0.55;
+      h.maxAge = isSparkle ? 0.95 + Math.random() * 0.55 : 1.35 + Math.random() * 0.6;
       h.phase = Math.random() * Math.PI * 2;
+      h.size = isSparkle ? 0.78 + Math.random() * 0.5 : 0.92 + Math.random() * 0.42;
     }
+  }
+
+  private stepEarTwitch(state: EarTwitchState, dt: number, excited: boolean): { left: number; right: number } {
+    if (state.cooldown > 0) {
+      state.cooldown -= dt * (excited ? 1.8 : 1.0);
+      if (state.cooldown <= 0) {
+        state.age = 0;
+        state.duration = 0.22 + Math.random() * 0.14;
+        const r = Math.random();
+        state.side = r < 0.42 ? -1 : r < 0.84 ? 1 : 0;
+      }
+      return { left: 0, right: 0 };
+    }
+
+    state.age += dt;
+    if (state.age >= state.duration) {
+      state.cooldown = 1.6 + Math.random() * 3.8;
+      return { left: 0, right: 0 };
+    }
+
+    // Quick double-flick envelope: sharp flick back then springy settle
+    const u = state.age / state.duration;
+    const flick = Math.sin(u * Math.PI) * (1 + 0.35 * Math.sin(u * Math.PI * 3));
+    return {
+      left: state.side <= 0 ? flick : 0,
+      right: state.side >= 0 ? flick : 0,
+    };
   }
 
   private animateRig(
     rig: PetRig,
     speed: number,
     sitBlend: number,
+    runBlend: number,
+    sleepBlend: number,
     walkPhase: number,
     time: number,
-    isExcited: boolean,
-    isSleeping: boolean
+    dt: number,
+    earTwitch: EarTwitchState,
+    isExcited: boolean
   ): void {
-    const baseBodyY = rig.isPenguin ? 0.28 : rig.root.scale.y < 0.95 ? 0.26 : 0.31;
-    const bounce = speed > 0.2 ? Math.abs(Math.sin(walkPhase)) * (rig.isPenguin ? 0.045 : 0.055) : 0;
-    const exciteHop = isExcited ? Math.abs(Math.sin(time * 12)) * 0.14 : 0;
-    const sleepDrop = isSleeping ? 0.09 : 0;
+    const awakeFactor = 1 - sleepBlend;
 
-    rig.bodyGroup.position.y = baseBodyY - sitBlend * 0.055 - sleepDrop + bounce + exciteHop;
-    rig.bodyGroup.rotation.x = isSleeping ? 0 : -sitBlend * 0.24;
+    // 1. Lively breathing chest bob (awake rhythmic breath + deeper cozy sleeping purr)
+    const breathRate = THREE.MathUtils.lerp(3.2 + runBlend * 2.4, 1.9, sleepBlend);
+    const breathWave = Math.sin(time * breathRate);
+    const breathAmp = THREE.MathUtils.lerp(0.024 + runBlend * 0.012, 0.044, sleepBlend);
+    const chestBreathY = breathWave * breathAmp;
 
+    // 2. Walk bounce + happy hop-bounce when owner runs + love burst joy hop
+    const walkBounce = speed > 0.2 ? Math.abs(Math.sin(walkPhase)) * (rig.isPenguin ? 0.045 : 0.05) * awakeFactor : 0;
+    const happyRunHop =
+      runBlend > 0.02
+        ? Math.pow(Math.abs(Math.sin(walkPhase * 0.95)), 0.85) * (rig.isPenguin ? 0.095 : 0.125) * runBlend * awakeFactor
+        : 0;
+    const exciteHop = isExcited ? Math.abs(Math.sin(time * 12.5)) * 0.15 : 0;
+
+    // 3. Body vertical placement & posture (curled-up cozy drop for sleeping cats)
+    const sleepDrop = sleepBlend * 0.115;
+    const sitDrop = sitBlend * 0.055 * awakeFactor;
+    const breathBobY = breathWave * (0.008 + sleepBlend * 0.006);
+
+    rig.bodyGroup.position.y = rig.baseBodyY - sitDrop - sleepDrop + walkBounce + happyRunHop + exciteHop + breathBobY;
+
+    // Pitch rock during happy running gallop, gentle sit lean, curled flat when sleeping
+    const runPitch = Math.cos(walkPhase * 0.95) * 0.13 * runBlend * awakeFactor;
+    rig.bodyGroup.rotation.x = -sitBlend * 0.24 * awakeFactor + runPitch;
+
+    // Breathing scale on body & chest (cozy wider curl when sleeping)
+    rig.bodyGroup.scale.set(
+      1 + chestBreathY * 0.45 + sleepBlend * 0.09,
+      1 + chestBreathY - sleepBlend * 0.08,
+      1 + chestBreathY * 0.35 - sleepBlend * 0.10
+    );
     if (rig.isPenguin) {
-      rig.bodyGroup.rotation.z = speed > 0.2 ? Math.sin(walkPhase) * 0.16 : 0;
+      rig.chestMesh.scale.set(0.86 * (1 + chestBreathY * 1.1), 1.15 * (1 + chestBreathY * 0.8), 0.72 * (1 + chestBreathY * 1.4));
+    } else {
+      rig.chestMesh.scale.set(1 + chestBreathY * 1.2, 1 + chestBreathY * 1.4, 1 + chestBreathY * 1.4);
+    }
+
+    // 4. Legs / flippers animation (with cozy tucked paws when sleeping)
+    if (rig.isPenguin) {
+      const waddleAmp = 0.16 + runBlend * 0.11;
+      rig.bodyGroup.rotation.z = speed > 0.2 ? Math.sin(walkPhase) * waddleAmp : 0;
       if (rig.legs.length >= 4) {
-        rig.legs[0].rotation.x = Math.sin(walkPhase) * 0.4 * Math.min(1, speed);
-        rig.legs[1].rotation.x = -Math.sin(walkPhase) * 0.4 * Math.min(1, speed);
-        rig.legs[2].rotation.z = -0.22 - (isExcited ? 0.45 + Math.sin(time * 16) * 0.2 : Math.abs(Math.sin(walkPhase)) * 0.18);
-        rig.legs[3].rotation.z = 0.22 + (isExcited ? 0.45 + Math.sin(time * 16) * 0.2 : Math.abs(Math.sin(walkPhase)) * 0.18);
+        const stride = Math.sin(walkPhase) * (0.4 + runBlend * 0.25) * Math.min(1, speed);
+        rig.legs[0].rotation.x = stride;
+        rig.legs[1].rotation.x = -stride;
+        const flapBonus = isExcited
+          ? 0.48 + Math.sin(time * 16) * 0.22
+          : runBlend * (0.28 + Math.abs(Math.sin(walkPhase)) * 0.24) + Math.abs(Math.sin(walkPhase)) * 0.16;
+        rig.legs[2].rotation.z = -0.22 - flapBonus;
+        rig.legs[3].rotation.z = 0.22 + flapBonus;
       }
     } else {
-      rig.bodyGroup.rotation.z = 0;
-      const swing = Math.sin(walkPhase) * 0.58 * Math.min(1, speed / 2.2) * (1 - sitBlend);
+      // Gentle curled side lean when sleeping
+      rig.bodyGroup.rotation.z = sleepBlend * 0.14;
+      const moveAmp = (0.58 + runBlend * 0.26) * Math.min(1, speed / 2.2) * (1 - sitBlend) * awakeFactor;
+      // Blend from diagonal trot to playful bounding gallop when running fast
+      const swingA = Math.sin(walkPhase) * moveAmp;
+      const gallopFront = Math.sin(walkPhase) * moveAmp;
+      const gallopBack = Math.sin(walkPhase + Math.PI * 0.85) * moveAmp;
       if (rig.legs.length === 4) {
-        rig.legs[0].rotation.x = swing;
-        rig.legs[1].rotation.x = -swing;
-        rig.legs[2].rotation.x = -swing;
-        rig.legs[3].rotation.x = swing;
+        const fL = THREE.MathUtils.lerp(swingA, gallopFront, runBlend * 0.7);
+        const fR = THREE.MathUtils.lerp(-swingA, gallopFront * 0.9, runBlend * 0.7);
+        const bL = THREE.MathUtils.lerp(-swingA, gallopBack, runBlend * 0.7);
+        const bR = THREE.MathUtils.lerp(swingA, gallopBack * 0.9, runBlend * 0.7);
+
+        // Tuck legs snugly underneath torso when curled up asleep
+        rig.legs[0].rotation.x = THREE.MathUtils.lerp(fL, -1.25, sleepBlend);
+        rig.legs[1].rotation.x = THREE.MathUtils.lerp(fR, -1.25, sleepBlend);
+        rig.legs[2].rotation.x = THREE.MathUtils.lerp(bL, 1.18, sleepBlend);
+        rig.legs[3].rotation.x = THREE.MathUtils.lerp(bR, 1.18, sleepBlend);
       }
     }
 
-    // Wagging tail
-    const wagSpeed = isExcited ? 16 : speed > 0.2 ? 10 : isSleeping ? 1.5 : 4.2;
-    const wagAmp = isExcited ? 0.52 : speed > 0.2 ? 0.34 : isSleeping ? 0.08 : 0.22;
-    rig.tailGroup.rotation.y = Math.sin(time * wagSpeed) * wagAmp;
+    // 5. Articulated tail: joyful high wag when running/excited, wrapped cozily around flank when sleeping
+    const wagSpeed = isExcited ? 16.5 : runBlend > 0.2 ? 13.5 : speed > 0.2 ? 9.5 : 4.2;
+    const wagAmp = isExcited ? 0.56 : runBlend > 0.2 ? 0.44 : speed > 0.2 ? 0.34 : 0.22;
+    const awakeTailY = Math.sin(time * wagSpeed) * wagAmp;
+    const sleepTailWrapY = 1.32 + Math.sin(time * 1.3) * 0.06;
+    rig.tailGroup.rotation.y = THREE.MathUtils.lerp(awakeTailY, sleepTailWrapY, sleepBlend);
+    rig.tailGroup.rotation.x = THREE.MathUtils.lerp(runBlend * 0.28 + (isExcited ? 0.25 : 0), -0.45, sleepBlend);
 
-    // Head tilt & subtle breathing
-    if (isSleeping) {
-      rig.headGroup.rotation.set(0.32, Math.sin(time * 0.8) * 0.08, 0.25);
-      rig.bodyGroup.scale.y = 1 + Math.sin(time * 2.1) * 0.025;
-    } else {
-      rig.headGroup.rotation.x = sitBlend * 0.16 + Math.sin(time * 1.4) * 0.04;
-      rig.headGroup.rotation.z = Math.sin(time * 0.9 + walkPhase * 0.1) * 0.09;
-      rig.bodyGroup.scale.y = 1;
-    }
+    // 6. Head posture: alert breathing bob when awake, curled warmly onto front paws when sleeping
+    const awakeHeadX = sitBlend * 0.14 + Math.sin(time * 1.4) * 0.04 - runBlend * 0.12 - breathWave * 0.025;
+    const awakeHeadY = Math.sin(time * 0.75) * 0.08 * sitBlend;
+    const awakeHeadZ = Math.sin(time * 0.9 + walkPhase * 0.1) * 0.085;
 
-    // Cute occasional ear twitch
+    const sleepHeadX = 0.44 + breathWave * 0.035;
+    const sleepHeadY = -0.68 + Math.sin(time * 0.7) * 0.04;
+    const sleepHeadZ = 0.38;
+
+    rig.headGroup.rotation.set(
+      THREE.MathUtils.lerp(awakeHeadX, sleepHeadX, sleepBlend),
+      THREE.MathUtils.lerp(awakeHeadY, sleepHeadY, sleepBlend),
+      THREE.MathUtils.lerp(awakeHeadZ, sleepHeadZ, sleepBlend)
+    );
+    rig.headGroup.position.set(
+      rig.baseHeadPos.x + sleepBlend * 0.055,
+      rig.baseHeadPos.y - sleepBlend * 0.085 + breathWave * 0.007,
+      rig.baseHeadPos.z - sleepBlend * 0.065
+    );
+
+    // 7. Playful independent ear twitches & emotive ear posture
     if (rig.earL && rig.earR) {
-      const twitch = Math.sin(time * 2.7) > 0.96 ? 0.24 : 0;
-      rig.earL.rotation.x = twitch;
-      rig.earR.rotation.x = Math.sin(time * 3.1 + 1.4) > 0.97 ? 0.22 : 0;
+      const twitch = this.stepEarTwitch(earTwitch, dt, isExcited || runBlend > 0.3);
+      const earBounce = runBlend * Math.sin(walkPhase * 1.9) * 0.11;
+      const sleepFold = sleepBlend * 0.26;
+      const perkForward = (isExcited ? -0.14 : 0) - runBlend * 0.08;
+
+      rig.earL.rotation.x = perkForward + sleepFold + twitch.left * 0.34 * awakeFactor + earBounce;
+      rig.earR.rotation.x = perkForward + sleepFold + twitch.right * 0.34 * awakeFactor - earBounce * 0.6;
+      rig.earL.rotation.z = -rig.earBaseZ - twitch.left * 0.18 * awakeFactor - sleepBlend * 0.18;
+      rig.earR.rotation.z = rig.earBaseZ + twitch.right * 0.18 * awakeFactor + sleepBlend * 0.18;
     }
   }
 
   public update(dt: number, time: number, localPlayerPos: Vec3): void {
-    const safeDt = Math.max(0, Math.min(dt, 0.05));
+    const safeDt = Math.max(0.0001, Math.min(dt, 0.05));
 
     // --- 1. Owner Follow Pets ---
     for (const entry of this.ownerPets.values()) {
@@ -643,7 +828,7 @@ export class PetsAndCats {
         entry.pos.x += stepX;
         entry.pos.z += stepZ;
         entry.pos.y = THREE.MathUtils.lerp(entry.pos.y, entry.targetPos.y, moveFactor);
-        speed = Math.hypot(stepX, stepZ) / Math.max(0.001, safeDt);
+        speed = Math.hypot(stepX, stepZ) / safeDt;
         const desiredYaw = Math.atan2(dx, dz);
         let diff = desiredYaw - entry.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -658,8 +843,13 @@ export class PetsAndCats {
 
       const isMoving = speed > 0.35;
       entry.sitBlend = THREE.MathUtils.lerp(entry.sitBlend, isMoving ? 0 : 1, safeDt * 4.5);
+
+      // Smoothly ramp runBlend when owner sprints/runs so pet does a joyful hop-bounce
+      const targetRun = THREE.MathUtils.clamp((speed - 2.3) / 2.6, 0, 1);
+      entry.runBlend = THREE.MathUtils.lerp(entry.runBlend, targetRun, 1 - Math.exp(-safeDt * 5.5));
+
       if (isMoving) {
-        entry.walkPhase += safeDt * Math.min(18, 6 + speed * 3.2);
+        entry.walkPhase += safeDt * Math.min(19, 6 + speed * 3.2);
       }
       entry.loveTimer = Math.max(0, entry.loveTimer - safeDt);
 
@@ -669,10 +859,13 @@ export class PetsAndCats {
         entry.rig,
         speed,
         entry.sitBlend,
+        entry.runBlend,
+        0,
         entry.walkPhase,
-        time,
-        entry.loveTimer > 0,
-        false
+        time + entry.breathPhase,
+        safeDt,
+        entry.earTwitch,
+        entry.loveTimer > 0
       );
     }
 
@@ -681,10 +874,10 @@ export class PetsAndCats {
       cat.stateTimer -= safeDt;
       if (cat.stateTimer <= 0) {
         const r = Math.random();
-        if (r < 0.42) {
+        if (r < 0.45) {
           cat.state = 'sleep';
-          cat.stateTimer = 7 + Math.random() * 9;
-        } else if (r < 0.72) {
+          cat.stateTimer = 8 + Math.random() * 10;
+        } else if (r < 0.74) {
           cat.state = 'sit';
           cat.stateTimer = 4 + Math.random() * 6;
         } else {
@@ -730,21 +923,27 @@ export class PetsAndCats {
       }
 
       const targetSit = cat.state === 'sit' ? 1 : 0;
-      cat.sitBlend = THREE.MathUtils.lerp(cat.sitBlend, targetSit, safeDt * 3.5);
+      const targetSleep = cat.state === 'sleep' ? 1 : 0;
+      cat.sitBlend = THREE.MathUtils.lerp(cat.sitBlend, targetSit, 1 - Math.exp(-safeDt * 3.5));
+      cat.sleepBlend = THREE.MathUtils.lerp(cat.sleepBlend, targetSleep, 1 - Math.exp(-safeDt * 2.4));
+
       cat.rig.root.position.copy(cat.pos);
       cat.rig.root.rotation.y = cat.yaw;
       this.animateRig(
         cat.rig,
         speed,
         cat.sitBlend,
+        0,
+        cat.sleepBlend,
         cat.walkPhase,
         time + cat.purrPhase,
-        false,
-        cat.state === 'sleep'
+        safeDt,
+        cat.earTwitch,
+        false
       );
     }
 
-    // --- 3. Love Heart Particle Burst ---
+    // --- 3. Love Heart & Golden Sparkle Float Pool ---
     let heartDirty = false;
     for (let i = 0; i < MAX_HEARTS; i++) {
       const h = this.hearts[i];
@@ -766,21 +965,34 @@ export class PetsAndCats {
         continue;
       }
 
-      h.pos.x += (h.vel.x + Math.sin(time * 4.5 + h.phase) * 0.45) * safeDt;
-      h.pos.y += h.vel.y * safeDt;
-      h.pos.z += h.vel.z * safeDt;
-      h.vel.y *= Math.pow(0.96, safeDt * 60);
-
       const t = h.age / h.maxAge;
+      const swirlAmp = h.kind === 1 ? 0.65 : 0.42;
+      h.pos.x += (h.vel.x + Math.sin(time * 4.2 + h.phase) * swirlAmp) * safeDt;
+      h.pos.y += h.vel.y * safeDt;
+      h.pos.z += (h.vel.z + Math.cos(time * 3.8 + h.phase) * swirlAmp) * safeDt;
+      h.vel.x *= Math.pow(0.95, safeDt * 60);
+      h.vel.z *= Math.pow(0.95, safeDt * 60);
+      h.vel.y *= Math.pow(0.965, safeDt * 60);
+
+      // Smooth pop-in scale & dreamy twinkle fade-out
+      const popIn = Math.min(1, t * 6.5);
+      const scaleCurve = popIn * (1.08 - t * 0.32);
+      const twinkle = h.kind === 1 ? 0.72 + 0.28 * Math.sin(time * 18 + h.phase * 3) : 1.0;
+      const fadeOut = Math.pow(1 - t, 1.4);
+
       this.heartPosArr[i3] = h.pos.x;
       this.heartPosArr[i3 + 1] = h.pos.y;
       this.heartPosArr[i3 + 2] = h.pos.z;
-      this.heartAlphaArr[i] = (1 - t) * Math.min(1, t * 5);
+      this.heartKindArr[i] = h.kind;
+      this.heartSizeArr[i] = h.size * scaleCurve;
+      this.heartAlphaArr[i] = popIn * fadeOut * twinkle;
     }
 
     if (heartDirty) {
       this.heartPoints.geometry.attributes.position.needsUpdate = true;
       this.heartPoints.geometry.attributes.aAlpha.needsUpdate = true;
+      this.heartPoints.geometry.attributes.aKind.needsUpdate = true;
+      this.heartPoints.geometry.attributes.aSize.needsUpdate = true;
     }
   }
 

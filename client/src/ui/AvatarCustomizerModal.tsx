@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Shuffle, X } from 'lucide-react';
 import type { AvatarConfig, PetType } from '@nilfcon/shared';
+import {
+  BACK_ACCESSORIES,
+  GLASSES_STYLES,
+  HAT_STYLES,
+} from '@/avatar/AvatarCatalog';
 import { getGameActions, useGameStore } from '@/store/useGameStore';
 
 type StudioTab = 'face' | 'hat' | 'outfit' | 'accessory' | 'pet' | 'nametag';
@@ -35,13 +40,8 @@ export const AVATAR_STUDIO_CATALOG = {
   ],
   eyebrowStyles: ['Doğal', 'Kalın', 'Kavisli', 'Düz', 'İnce', 'Neşeli'],
   beardStyles: ['Yok', 'Kirli Sakal', 'Klasik Bıyık', 'Top Sakal', 'Kış Sakalı', 'Uzun Sakal'],
-  glassesStyles: ['Yok', 'Yuvarlak Pirinç', 'Kare Kemik', 'Güneş Gözlüğü', 'Pilot', 'Kar Gözlüğü', 'Monokl'],
-  hatStyles: [
-    'Yok', 'Yılbaşı Şapkası', 'Ponponlu Bere', 'Boğaz Kasket',
-    'Fötr Şapka', 'Peluş Kulaklık', 'Örgü Bere', 'Baskı Şapka',
-    'Geyik Boynuzu', 'Kral Tacı', 'Pilot Şapkası', 'Chef Şapkası',
-    'Bando Şapkası', 'Pirinç Kask', 'Kar Şapkası', 'Klasik Silindir',
-  ],
+  glassesStyles: GLASSES_STYLES.map((item) => item.label),
+  hatStyles: HAT_STYLES.map((item) => item.label),
   topStyles: [
     'Boğazlı Kazak', 'NilfCon Mont', 'Ekose Gömlek', 'Kapüşonlu',
     'Yün Palto', 'Kadife Ceket', 'Noel Kazak', 'Deri Ceket',
@@ -54,10 +54,7 @@ export const AVATAR_STUDIO_CATALOG = {
     'Deri Pantolon', 'Krem Chino',
   ],
   scarfStyles: ['Yok', 'Uzun Yün Atkı', 'Boğazlık', 'Ekose Atkı', 'Pirinç İğneli Şal', 'Kalın Örgü', 'Kürk Yaka'],
-  backAccessories: [
-    'Yok', 'Sırt Çantası', 'Akustik Gitar', 'Kar Kayacı',
-    'Kırmızı Pelerin', 'Kamp Çantası', 'Hediye Çuvalı', 'Kış Feneri', 'Pirinç Kanat',
-  ],
+  backAccessories: BACK_ACCESSORIES.map((item) => item.label),
   pets: [
     { id: 'none' as PetType, icon: '∅', label: 'Yok' },
     { id: 'tekir' as PetType, icon: '🐱', label: 'Tekir Kedi' },
@@ -338,7 +335,7 @@ export const AvatarCustomizerModal: React.FC = () => {
           {tab === 'hat' && (
             <>
               <div>
-                <div className="nc-label">Şapka &amp; Başlık (16)</div>
+                <div className="nc-label">Şapka &amp; Başlık ({AVATAR_STUDIO_CATALOG.hatStyles.length})</div>
                 {renderStyleGrid(AVATAR_STUDIO_CATALOG.hatStyles, draft.hatStyle, (hatStyle) => patch({ hatStyle }))}
               </div>
               {renderSwatches('Şapka Rengi', AVATAR_STUDIO_CATALOG.clothingColors, draft.hatColor, (hatColor) => patch({ hatColor }))}
@@ -385,16 +382,16 @@ export const AvatarCustomizerModal: React.FC = () => {
           {tab === 'accessory' && (
             <>
               <div>
-                <div className="nc-label">Gözlük (7)</div>
+                <div className="nc-label">Gözlük ({AVATAR_STUDIO_CATALOG.glassesStyles.length})</div>
                 {renderStyleGrid(AVATAR_STUDIO_CATALOG.glassesStyles, draft.glassesStyle, (glassesStyle) => patch({ glassesStyle }))}
               </div>
               <div>
-                <div className="nc-label">Atkı &amp; Boyunluk (7)</div>
+                <div className="nc-label">Atkı &amp; Boyunluk ({AVATAR_STUDIO_CATALOG.scarfStyles.length})</div>
                 {renderStyleGrid(AVATAR_STUDIO_CATALOG.scarfStyles, draft.scarfStyle, (scarfStyle) => patch({ scarfStyle }))}
               </div>
               {renderSwatches('Atkı Rengi', AVATAR_STUDIO_CATALOG.clothingColors, draft.scarfColor, (scarfColor) => patch({ scarfColor }))}
               <div>
-                <div className="nc-label">Sırt Aksesuarı (9)</div>
+                <div className="nc-label">Sırt Aksesuarı ({AVATAR_STUDIO_CATALOG.backAccessories.length})</div>
                 {renderStyleGrid(AVATAR_STUDIO_CATALOG.backAccessories, draft.backAccessory, (backAccessory) => patch({ backAccessory }))}
               </div>
             </>

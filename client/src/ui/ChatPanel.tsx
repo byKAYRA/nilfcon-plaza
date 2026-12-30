@@ -69,36 +69,15 @@ export const ChatPanel: React.FC = () => {
       <div className="nc-chat-wrap">
         <button
           type="button"
-          className="nc-btn nc-btn-ghost"
-          style={{
-            position: 'relative',
-            borderRadius: 999,
-            padding: '0 14px',
-            minHeight: 38,
-            borderColor: unreadChatCount > 0 ? 'var(--nc-brass)' : 'var(--nc-border-strong)',
-          }}
+          className={`nc-chat-pill ${unreadChatCount > 0 ? 'has-unread' : ''}`}
           onClick={toggleChatOpen}
           aria-label="Sohbeti aç"
+          title="Meydan Sohbeti (Enter)"
         >
-          <MessageSquare size={15} color="var(--nc-brass)" />
-          <span>Sohbet</span>
+          <MessageSquare size={13} className="nc-chat-pill-icon" />
+          <span className="nc-chat-pill-label">Sohbet</span>
           {unreadChatCount > 0 && (
-            <span
-              className="nc-mono"
-              style={{
-                minWidth: 18,
-                height: 18,
-                padding: '0 5px',
-                borderRadius: 999,
-                background: 'var(--nc-crimson)',
-                color: '#f4efe6',
-                fontSize: 10.5,
-                fontWeight: 700,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
+            <span className="nc-chat-unread nc-mono">
               {unreadChatCount > 99 ? '99+' : unreadChatCount}
             </span>
           )}
@@ -111,35 +90,25 @@ export const ChatPanel: React.FC = () => {
     <div className="nc-chat-wrap">
       <section className="nc-chat-panel" aria-label="Genel Sohbet">
         <header className="nc-chat-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <MessageSquare size={13} color="var(--nc-brass)" />
+          <div className="nc-chat-header-title">
+            <MessageSquare size={12} color="var(--nc-brass)" />
             <span>Meydan Sohbeti</span>
           </div>
           <button
             type="button"
+            className="nc-chat-collapse-btn"
             aria-label="Sohbeti küçült"
+            title="Küçült"
             onClick={() => setChatOpen(false)}
-            style={{
-              width: 26,
-              height: 24,
-              border: 'none',
-              borderRadius: 5,
-              background: 'transparent',
-              color: 'var(--nc-text-muted)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-            }}
           >
-            <ChevronDown size={15} />
+            <ChevronDown size={14} />
           </button>
         </header>
 
         <div ref={listRef} className="nc-chat-messages nc-scroll">
           {chatMessages.length === 0 ? (
-            <div style={{ fontSize: 11.5, color: 'var(--nc-text-dim)', fontStyle: 'italic' }}>
-              NilfCon meydanına hoş geldiniz. İlk selamı sen ver!
+            <div className="nc-chat-empty">
+              Meydana hoş geldiniz. İlk selamı sen ver!
             </div>
           ) : (
             chatMessages.map((msg) => {
@@ -156,25 +125,18 @@ export const ChatPanel: React.FC = () => {
                   className={`nc-chat-msg ${msg.megaphone ? 'is-megaphone' : ''}`}
                 >
                   <span
-                    style={{
-                      display: 'inline-block',
-                      width: 7,
-                      height: 7,
-                      borderRadius: '50%',
-                      background: msg.senderColor || '#D4A259',
-                      marginRight: 5,
-                      verticalAlign: 'middle',
-                    }}
+                    className="nc-chat-sender-dot"
+                    style={{ background: msg.senderColor || '#D4A259' }}
                   />
                   <strong
+                    className="nc-chat-sender-name"
                     style={{
                       color: msg.megaphone ? 'var(--nc-brass-bright)' : msg.senderColor || '#F4EFE6',
-                      marginRight: 5,
                     }}
                   >
                     {msg.megaphone && (
                       <Megaphone
-                        size={11}
+                        size={10}
                         style={{ display: 'inline', marginRight: 3, verticalAlign: '-1px' }}
                       />
                     )}
@@ -204,22 +166,20 @@ export const ChatPanel: React.FC = () => {
         <form className="nc-chat-input-row" onSubmit={handleSubmit}>
           <button
             type="button"
-            className={`nc-btn nc-btn-sm ${megaphoneArmed ? 'nc-btn-primary' : 'nc-btn-ghost'}`}
-            style={{ minWidth: 32, padding: '0 7px', minHeight: 34 }}
+            className={`nc-chat-action-btn ${megaphoneArmed ? 'is-armed' : ''}`}
             title="Megafon duyuru modu"
             aria-label="Megafon duyuru modunu değiştir"
             aria-pressed={megaphoneArmed}
             onClick={() => setMegaphoneArmed(!megaphoneArmed)}
           >
-            <Megaphone size={13} />
+            <Megaphone size={12} />
           </button>
 
           <input
             ref={inputRef}
             type="text"
             maxLength={220}
-            className="nc-input"
-            style={{ minHeight: 34, padding: '5px 10px', fontSize: 12.5 }}
+            className="nc-input nc-chat-input"
             placeholder={megaphoneArmed ? 'Megafon duyurusu…' : 'Mesaj yaz… (Enter)'}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -232,11 +192,11 @@ export const ChatPanel: React.FC = () => {
 
           <button
             type="submit"
-            className="nc-btn nc-btn-primary nc-btn-sm"
-            style={{ minWidth: 34, padding: '0 9px', minHeight: 34 }}
+            className="nc-chat-send-btn"
             aria-label="Mesaj gönder"
+            title="Gönder"
           >
-            <Send size={13} />
+            <Send size={12} />
           </button>
         </form>
       </section>

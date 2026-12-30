@@ -1,16 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Backpack,
   BookOpen,
-  Camera,
   Crown,
   Download,
+  MoreHorizontal,
   MousePointer2,
   Settings,
   Sparkles,
   User,
   Users,
-  Video,
   Volume2,
   VolumeX,
   X,
@@ -84,6 +83,8 @@ export const HUD: React.FC = () => {
     typeof document !== 'undefined' ? Boolean(document.pointerLockElement) : false
   );
   const [selectedDance, setSelectedDance] = useState<DanceType | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setNowServerMs(Date.now() + serverOffsetMs);
@@ -96,10 +97,33 @@ export const HUD: React.FC = () => {
   useEffect(() => {
     const onPointerLockChange = () => {
       setIsPointerLocked(Boolean(document.pointerLockElement));
+      if (document.pointerLockElement) {
+        setMoreOpen(false);
+      }
     };
     document.addEventListener('pointerlockchange', onPointerLockChange);
     return () => document.removeEventListener('pointerlockchange', onPointerLockChange);
   }, []);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoreOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreOpen]);
 
   const countdown = getCountdownSnapshot(nowServerMs);
   const onlineCount = Math.max(
@@ -195,141 +219,189 @@ export const HUD: React.FC = () => {
 
       {/* Main Editorial HUD Layer (clean, breathable, >90% viewport open) */}
       <div className="nc-hud">
-        {/* Top-Left: Online count, Group Photo, Director Studio, Pointer Lock hint */}
+        {/* Top-Left: Minimal Online badge + Fotoğraf + Stüdyo */}
         <div className="nc-hud-top-left">
           <div className="nc-hud-top-row nc-hud-interactive">
             <div className="nc-badge" title="Çevrimiçi katılımcılar">
               <span className="nc-dot-online" />
-              <Users size={13} color="var(--nc-brass)" />
+              <Users size={12} color="var(--nc-brass)" />
               <span className="nc-mono">{onlineCount}</span>
             </div>
 
             <button
               type="button"
-              className="nc-btn nc-btn-primary nc-btn-sm"
+              className="nc-hud-pill-btn nc-hud-pill-brass"
               onClick={handleGroupPhoto}
               title="3-2-1 flaşlı toplu fotoğraf çek"
+              aria-label="Toplu Fotoğraf"
             >
-              <Camera size={14} />
-              <span className="nc-btn-label-hide-mobile">📸 Toplu Fotoğraf</span>
+              <span className="nc-hud-emoji" aria-hidden="true">📸</span>
+              <span className="nc-btn-label-hide-mobile">Fotoğraf</span>
             </button>
 
             <button
               type="button"
-              className={`nc-btn nc-btn-sm ${directorOpen ? 'nc-btn-active' : 'nc-btn-ghost'}`}
+              className={`nc-hud-pill-btn ${directorOpen ? 'is-active' : ''}`}
               onClick={() => setDirectorOpen(!directorOpen)}
               title="Yönetmen Stüdyosu & Kamera"
               aria-label="Yönetmen Stüdyosu"
+              aria-pressed={directorOpen}
             >
-              <Video size={14} />
+              <span className="nc-hud-emoji" aria-hidden="true">🎥</span>
+              <span className="nc-btn-label-hide-mobile">Stüdyo</span>
             </button>
           </div>
 
           {showPointerHint && (
             <div className="nc-pointer-hint" role="note">
-              <MousePointer2 size={12} color="var(--nc-brass)" />
+              <MousePointer2 size={11} color="var(--nc-brass)" />
               <span>Tıkla: Fare Kilitle · ESC: İmleç</span>
             </div>
           )}
 
           {isRecording && (
-            <div
-              className="nc-badge nc-hud-interactive"
-              style={{ borderColor: 'rgba(194, 65, 54, 0.7)', background: 'rgba(42, 16, 14, 0.9)' }}
-            >
+            <div className="nc-badge nc-badge-rec nc-hud-interactive">
               <span className="nc-rec-dot" />
-              <span className="nc-mono" style={{ fontSize: 11.5 }}>
+              <span className="nc-mono">
                 KAYIT {formatRecTime(recordingSec)} · {recordingFormatLabel}
               </span>
             </div>
           )}
         </div>
 
-        {/* Top-Center: Slim brass-accented UTC+3 2027 Countdown pill */}
+        {/* Top-Center: Ultra-slim crisp UTC+3 2027 Countdown pill */}
         <div className="nc-hud-top-center">
           <div className="nc-countdown-pill" aria-live="polite">
-            <span className="nc-eyebrow" style={{ fontSize: 10 }}>
+            <span className="nc-countdown-tag">
               {countdown.isNewYear ? '2027' : 'UTC+3'}
             </span>
             <span className={`nc-countdown-value ${countdown.isNewYear ? 'is-newyear' : ''}`}>
               {countdown.isNewYear ? 'MUTLU YILLAR 2027!' : countdown.formatted}
             </span>
-            <span className="nc-countdown-meta">
-              <span className="nc-mono">{clockShort}</span>
-            </span>
+            <span className="nc-countdown-meta nc-mono">{clockShort}</span>
           </div>
         </div>
 
-        {/* Top-Right: Minimap + Avatar, Pasaport, Mini-Etkinlik, Ses, Ayarlar */}
+        {/* Top-Right: 3 high-frequency actions (Emote, Pee, Ayarlar) + collapsible "Diğer" tray + Minimap */}
         <div className="nc-hud-top-right">
-          <div className="nc-hud-top-row nc-hud-interactive">
-            <button
-              type="button"
-              className="nc-btn nc-btn-ghost nc-btn-icon"
-              aria-label="İşeme (U tuşuna basılı tut)"
-              title="İşeme (Basılı Tut / U)"
-              onPointerDown={() => window.dispatchEvent(new CustomEvent('nilfcon:pee', { detail: { active: true } }))}
-              onPointerUp={() => window.dispatchEvent(new CustomEvent('nilfcon:pee', { detail: { active: false } }))}
-              onPointerLeave={() => window.dispatchEvent(new CustomEvent('nilfcon:pee', { detail: { active: false } }))}
-              onPointerCancel={() => window.dispatchEvent(new CustomEvent('nilfcon:pee', { detail: { active: false } }))}
-            >
-              <span style={{ fontSize: 15, lineHeight: 1 }}>💧</span>
-            </button>
-            <button
-              type="button"
-              className="nc-btn nc-btn-ghost nc-btn-icon"
-              aria-label="Animasyon Çarkı (B)"
-              title="Animasyon Çarkı (B)"
-              onClick={() => window.dispatchEvent(new CustomEvent('nilfcon:open-emotes'))}
-            >
-              <span style={{ fontSize: 15, lineHeight: 1 }}>🕺</span>
-            </button>
-            <button
-              type="button"
-              className="nc-btn nc-btn-ghost nc-btn-icon"
-              aria-label="Avatar Stüdyosu"
-              title="Avatar Stüdyosu"
-              onClick={() => setAvatarModalOpen(true)}
-            >
-              <User size={16} />
-            </button>
-            <button
-              type="button"
-              className="nc-btn nc-btn-ghost nc-btn-icon"
-              aria-label="Pasaport"
-              title="Pasaport"
-              onClick={handleOpenPassport}
-            >
-              <BookOpen size={16} />
-            </button>
-            <button
-              type="button"
-              className="nc-btn nc-btn-ghost nc-btn-icon"
-              aria-label="Mini-Etkinlik"
-              title="Mini-Etkinlik"
-              onClick={handleOpenMiniEvent}
-            >
-              <Sparkles size={16} />
-            </button>
-            <button
-              type="button"
-              className="nc-btn nc-btn-ghost nc-btn-icon"
-              aria-label={soundMuted ? 'Sesi aç' : 'Sesi kapat'}
-              title={soundMuted ? 'Sesi aç' : 'Sesi kapat'}
-              onClick={toggleSoundMuted}
-            >
-              {soundMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-            </button>
-            <button
-              type="button"
-              className="nc-btn nc-btn-ghost nc-btn-icon"
-              aria-label="Ayarlar"
-              title="Ayarlar"
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings size={16} />
-            </button>
+          <div className="nc-hud-top-right-anchor nc-hud-interactive" ref={moreRef}>
+            <div className="nc-hud-action-strip" role="toolbar" aria-label="Hızlı Araçlar">
+              <button
+                type="button"
+                className="nc-hud-icon-btn"
+                aria-label="Animasyon Çarkı (B)"
+                title="Emote Çarkı (B)"
+                onClick={() => {
+                  setMoreOpen(false);
+                  window.dispatchEvent(new CustomEvent('nilfcon:open-emotes'));
+                }}
+              >
+                <span className="nc-hud-emoji" aria-hidden="true">🕺</span>
+              </button>
+
+              <button
+                type="button"
+                className="nc-hud-icon-btn"
+                aria-label="İşeme (U tuşuna basılı tut)"
+                title="İşeme (Basılı Tut / U)"
+                onPointerDown={() => window.dispatchEvent(new CustomEvent('nilfcon:pee', { detail: { active: true } }))}
+                onPointerUp={() => window.dispatchEvent(new CustomEvent('nilfcon:pee', { detail: { active: false } }))}
+                onPointerLeave={() => window.dispatchEvent(new CustomEvent('nilfcon:pee', { detail: { active: false } }))}
+                onPointerCancel={() => window.dispatchEvent(new CustomEvent('nilfcon:pee', { detail: { active: false } }))}
+              >
+                <span className="nc-hud-emoji" aria-hidden="true">💧</span>
+              </button>
+
+              <button
+                type="button"
+                className={`nc-hud-icon-btn ${settingsOpen ? 'is-active' : ''}`}
+                aria-label="Menü ve Ayarlar"
+                title="Menü / Ayarlar"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setSettingsOpen(true);
+                }}
+              >
+                <Settings size={15} />
+              </button>
+
+              <span className="nc-hud-strip-sep" aria-hidden="true" />
+
+              <button
+                type="button"
+                className={`nc-hud-more-btn ${moreOpen ? 'is-open' : ''}`}
+                aria-label="Diğer araçlar"
+                aria-expanded={moreOpen}
+                aria-haspopup="menu"
+                title="Diğer (Avatar, Pasaport, Mini-Etkinlik, Ses)"
+                onClick={() => setMoreOpen((v) => !v)}
+              >
+                <MoreHorizontal size={15} />
+                <span className="nc-btn-label-hide-mobile">Diğer</span>
+                {soundMuted && <span className="nc-hud-muted-dot" title="Ses kapalı" />}
+              </button>
+            </div>
+
+            {moreOpen && (
+              <div className="nc-hud-more-popover" role="menu" aria-label="Diğer Araçlar">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="nc-hud-more-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setAvatarModalOpen(true);
+                  }}
+                >
+                  <User size={14} className="nc-hud-more-icon" />
+                  <span>Avatar</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="nc-hud-more-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    handleOpenPassport();
+                  }}
+                >
+                  <BookOpen size={14} className="nc-hud-more-icon" />
+                  <span>Pasaport</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="nc-hud-more-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    handleOpenMiniEvent();
+                  }}
+                >
+                  <Sparkles size={14} className="nc-hud-more-icon" />
+                  <span>Mini-Etkinlik</span>
+                </button>
+
+                <div className="nc-hud-more-divider" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`nc-hud-more-item ${soundMuted ? 'is-muted' : ''}`}
+                  onClick={toggleSoundMuted}
+                >
+                  {soundMuted ? (
+                    <VolumeX size={14} className="nc-hud-more-icon" />
+                  ) : (
+                    <Volume2 size={14} className="nc-hud-more-icon" />
+                  )}
+                  <span>{soundMuted ? 'Ses: Kapalı' : 'Ses: Açık'}</span>
+                </button>
+              </div>
+            )}
           </div>
+
           <Minimap onClick={() => setSettingsOpen(true)} />
         </div>
 

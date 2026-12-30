@@ -87,6 +87,7 @@ export class PlazaTerrain {
   private readonly walkways: WalkwaySegment[] = [];
   private readonly twinkleMat: THREE.MeshStandardMaterial;
   private readonly lanternGlassMat: THREE.MeshStandardMaterial;
+  private readonly tempBulbColor = new THREE.Color();
 
   constructor(collision?: SpatialCollision) {
     this.group.name = 'PlazaTerrain';
@@ -123,6 +124,19 @@ export class PlazaTerrain {
     this.buildOverheadStringLights(collision);
     this.buildSnowdriftsAndBoulders(collision);
     this.buildPineForest(collision);
+    this.freezeStaticMatrices();
+  }
+
+  /**
+   * All ground, road, balustrade, street lamp, festoon, boulder, and pine
+   * transforms are static after construction. Computing their world matrices
+   * once and disabling matrixAutoUpdate skips redundant per-frame matrix math.
+   */
+  private freezeStaticMatrices(): void {
+    this.group.updateMatrixWorld(true);
+    this.group.traverse((obj) => {
+      obj.matrixAutoUpdate = false;
+    });
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -822,16 +836,17 @@ export class PlazaTerrain {
     const snow2Geo = this.trackGeo(new THREE.ConeGeometry(1.52, 0.95, 7));
     const snow3Geo = this.trackGeo(new THREE.ConeGeometry(0.98, 0.92, 7));
 
-    const trunks = new THREE.InstancedMesh(trunkGeo, barkMat, maxTrees);
-    const tier1 = new THREE.InstancedMesh(tier1Geo, needleMat, maxTrees);
-    const tier2 = new THREE.InstancedMesh(tier2Geo, needleMat, maxTrees);
-    const tier3 = new THREE.InstancedMesh(tier3Geo, needleMat, maxTrees);
-    const snow1 = new THREE.InstancedMesh(snow1Geo, pineSnowMat, maxTrees);
-    const snow2 = new THREE.InstancedMesh(snow2Geo, pineSnowMat, maxTrees);
-    const snow3 = new THREE.InstancedMesh(snow3Geo, pineSnowMat, maxTrees);
-
-    const dummy = new THREE.Object3D();
-    const shadeColor = new THREE.Color();
+    const innerShadowRadius = 92;
+    interface PinePlacement {
+      x: number;
+      y: number;
+      z: number;
+      scale: number;
+      rotY: number;
+      tone: number;
+    }
+    const innerTrees: PinePlacement[] = [];
+    const outerTrees: PinePlacement[] = [];
 
     let count = 0;
     let attempts = 0;
@@ -851,44 +866,14 @@ export class PlazaTerrain {
       const y = getTerrainHeight(x, z);
       const scale = 0.85 + rand() * 1.1;
       const rotY = rand() * Math.PI * 2;
-
-      dummy.position.set(x, y + 1.0 * scale, z);
-      dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(scale, scale, scale);
-      dummy.updateMatrix();
-      trunks.setMatrixAt(count, dummy.matrix);
-
-      dummy.position.set(x, y + 2.85 * scale, z);
-      dummy.updateMatrix();
-      tier1.setMatrixAt(count, dummy.matrix);
-
-      dummy.position.set(x, y + 3.82 * scale, z);
-      dummy.updateMatrix();
-      snow1.setMatrixAt(count, dummy.matrix);
-
-      dummy.position.set(x, y + 4.45 * scale, z);
-      dummy.rotation.y = rotY + 0.45;
-      dummy.updateMatrix();
-      tier2.setMatrixAt(count, dummy.matrix);
-
-      dummy.position.set(x, y + 5.3 * scale, z);
-      dummy.updateMatrix();
-      snow2.setMatrixAt(count, dummy.matrix);
-
-      dummy.position.set(x, y + 5.95 * scale, z);
-      dummy.rotation.y = rotY + 0.9;
-      dummy.updateMatrix();
-      tier3.setMatrixAt(count, dummy.matrix);
-
-      dummy.position.set(x, y + 6.7 * scale, z);
-      dummy.updateMatrix();
-      snow3.setMatrixAt(count, dummy.matrix);
-
       const tone = 0.78 + rand() * 0.44;
-      shadeColor.setRGB(0.14 * tone, 0.30 * tone, 0.24 * tone);
-      tier1.setColorAt(count, shadeColor);
-      tier2.setColorAt(count, shadeColor);
-      tier3.setColorAt(count, shadeColor);
+
+      const placement: PinePlacement = { x, y, z, scale, rotY, tone };
+      if (dist <= innerShadowRadius) {
+        innerTrees.push(placement);
+      } else {
+        outerTrees.push(placement);
+      }
 
       if (Math.abs(x) < PLAZA_HALF - 4 && Math.abs(z) < PLAZA_HALF - 4) {
         collision?.addCircle({
@@ -902,17 +887,81 @@ export class PlazaTerrain {
       count++;
     }
 
-    const meshes = [trunks, tier1, tier2, tier3, snow1, snow2, snow3];
-    for (const m of meshes) {
-      m.count = count;
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-      m.receiveShadow = true;
-      this.group.add(m);
-    }
-    trunks.castShadow = true;
-    tier1.castShadow = true;
-    tier2.castShadow = true;
+    const dummy = new THREE.Object3D();
+    const shadeColor = new THREE.Color();
+
+    const populatePineRing = (trees: PinePlacement[], castShadows: boolean): void => {
+      if (trees.length === 0) return;
+
+      const trunks = new THREE.InstancedMesh(trunkGeo, barkMat, trees.length);
+      const tier1 = new THREE.InstancedMesh(tier1Geo, needleMat, trees.length);
+      const tier2 = new THREE.InstancedMesh(tier2Geo, needleMat, trees.length);
+      const tier3 = new THREE.InstancedMesh(tier3Geo, needleMat, trees.length);
+      const snow1 = new THREE.InstancedMesh(snow1Geo, pineSnowMat, trees.length);
+      const snow2 = new THREE.InstancedMesh(snow2Geo, pineSnowMat, trees.length);
+      const snow3 = new THREE.InstancedMesh(snow3Geo, pineSnowMat, trees.length);
+
+      for (let i = 0; i < trees.length; i++) {
+        const { x, y, z, scale, rotY, tone } = trees[i];
+
+        dummy.position.set(x, y + 1.0 * scale, z);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(scale, scale, scale);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(x, y + 2.85 * scale, z);
+        dummy.updateMatrix();
+        tier1.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(x, y + 3.82 * scale, z);
+        dummy.updateMatrix();
+        snow1.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(x, y + 4.45 * scale, z);
+        dummy.rotation.y = rotY + 0.45;
+        dummy.updateMatrix();
+        tier2.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(x, y + 5.3 * scale, z);
+        dummy.updateMatrix();
+        snow2.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(x, y + 5.95 * scale, z);
+        dummy.rotation.y = rotY + 0.9;
+        dummy.updateMatrix();
+        tier3.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(x, y + 6.7 * scale, z);
+        dummy.updateMatrix();
+        snow3.setMatrixAt(i, dummy.matrix);
+
+        shadeColor.setRGB(0.14 * tone, 0.30 * tone, 0.24 * tone);
+        tier1.setColorAt(i, shadeColor);
+        tier2.setColorAt(i, shadeColor);
+        tier3.setColorAt(i, shadeColor);
+      }
+
+      const meshes = [trunks, tier1, tier2, tier3, snow1, snow2, snow3];
+      for (const m of meshes) {
+        m.count = trees.length;
+        m.instanceMatrix.needsUpdate = true;
+        if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        m.castShadow = false;
+        m.receiveShadow = castShadows;
+        this.group.add(m);
+      }
+
+      if (castShadows) {
+        trunks.castShadow = true;
+        tier1.castShadow = true;
+        tier2.castShadow = true;
+      }
+    };
+
+    // Only inner visible ring casts shadows; distant outer-ring pines skip shadow pass
+    populatePineRing(innerTrees, true);
+    populatePineRing(outerTrees, false);
   }
 
   private isPointOnWalkway(x: number, z: number, extraPad = 0): boolean {
@@ -969,7 +1018,7 @@ export class PlazaTerrain {
 
     const inst = this.bulbMeshes[0];
     if (inst && inst.instanceColor) {
-      const c = new THREE.Color();
+      const c = this.tempBulbColor;
       const dimScale = 0.45 + nf * 0.72;
       for (let i = 0; i < this.bulbInfos.length; i++) {
         const info = this.bulbInfos[i];

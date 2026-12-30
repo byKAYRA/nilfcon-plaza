@@ -70,18 +70,35 @@ function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D]
   return [c, ctx];
 }
 
+function clampByte(v: number): number {
+  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function detectDefaultTextureSize(): number {
+  if (typeof window === 'undefined') return 512;
+  const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const mobileUA = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  return coarsePointer || mobileUA || window.innerWidth <= 900 ? 256 : 512;
+}
+
 function heightToNormal(height: Float32Array, size: number, strength: number): HTMLCanvasElement {
   const [canvas, ctx] = makeCanvas(size);
   const img = ctx.createImageData(size, size);
   const d = img.data;
+  const scaledStrength = strength * (size / 256);
   for (let y = 0; y < size; y++) {
     const ym = (y - 1 + size) % size;
     const yp = (y + 1) % size;
     for (let x = 0; x < size; x++) {
       const xm = (x - 1 + size) % size;
       const xp = (x + 1) % size;
-      const dx = (height[y * size + xp] - height[y * size + xm]) * strength;
-      const dy = (height[yp * size + x] - height[ym * size + x]) * strength;
+      const dx = (height[y * size + xp] - height[y * size + xm]) * scaledStrength;
+      const dy = (height[yp * size + x] - height[ym * size + x]) * scaledStrength;
       const dz = 1;
       const len = Math.hypot(dx, dy, dz);
       const i = (y * size + x) * 4;
@@ -108,6 +125,7 @@ function configureTexture(tex: THREE.CanvasTexture, repeatX: number, repeatY: nu
 class PBRTextureFactoryImpl {
   private cache = new Map<string, PBRMaterialSet>();
   private maxAnisotropy = 8;
+  private readonly defaultSize = detectDefaultTextureSize();
 
   setMaxAnisotropy(val: number): void {
     this.maxAnisotropy = Math.max(1, Math.min(16, val));
@@ -118,7 +136,7 @@ class PBRTextureFactoryImpl {
     }
   }
 
-  getSet(kind: TextureKind, repeatX = 1, repeatY = 1, size = 256): PBRMaterialSet {
+  getSet(kind: TextureKind, repeatX = 1, repeatY = 1, size = this.defaultSize): PBRMaterialSet {
     const key = `${kind}:${repeatX}:${repeatY}:${size}`;
     const hit = this.cache.get(key);
     if (hit) return hit;
@@ -149,119 +167,270 @@ class PBRTextureFactoryImpl {
             const rowIdx = Math.floor(v * rows);
             const uShift = (u * cols + (rowIdx % 2) * 0.5) % cols;
             const vShift = v * rows - rowIdx;
-            const fu = uShift - Math.floor(uShift);
-            const cellId = hash2d(Math.floor(uShift), rowIdx, 41);
+            const colIdx = Math.floor(uShift);
+            const fu = uShift - colIdx;
+            const cellId = hash2d(colIdx, rowIdx, 41);
+            const tempId = hash2d(colIdx, rowIdx, 97);
+            const n = fbm(u, v, 8, 4, 11);
+            const micro = fbm(u, v, 32, 2, 59);
             const edgeX = Math.min(fu, 1 - fu);
             const edgeY = Math.min(vShift, 1 - vShift);
-            const mortar = Math.min(edgeX * 1.15, edgeY);
-            const n = fbm(u, v, 8, 4, 11);
-            if (mortar < 0.09) {
-              // Snowy frost mortar
-              const snowMix = 0.55 + n * 0.35;
-              r = 185 + snowMix * 45;
-              g = 192 + snowMix * 45;
-              b = 200 + snowMix * 45;
-              rough = 225;
-              h = 0.12 + n * 0.08;
-            } else {
-              const bevel = Math.min(1, (mortar - 0.09) / 0.14);
-              const tone = 88 + cellId * 38 + (n - 0.5) * 28;
-              r = tone + 8;
-              g = tone + 5;
-              b = tone + 3;
-              // Occasional dusting of snow on stone tops
-              if (n > 0.67 && bevel > 0.6) {
-                const s = (n - 0.67) * 2.1;
-                r = r * (1 - s) + 230 * s;
-                g = g * (1 - s) + 236 * s;
-                b = b * (1 - s) + 244 * s;
-                rough = 210;
+            const chipJitter = (micro - 0.5) * 0.026;
+            const mortar = Math.min(edgeX * 1.15, edgeY) + chipJitter;
+
+            if (mortar < 0.092) {
+              // Deep crevice AO + winter frost & tucked emerald moss pockets
+              const creviceDepth = smoothstep(0.0, 0.092, Math.max(0, mortar));
+              const creviceAO = 0.42 + creviceDepth * 0.36;
+              const mossNoise = fbm(u, v, 10, 3, 137);
+              const frostNoise = fbm(u, v, 12, 3, 163);
+              if (mossNoise > 0.57 && frostNoise < 0.62) {
+                const m = smoothstep(0.57, 0.78, mossNoise);
+                r = (48 + n * 22 - m * 10) * creviceAO;
+                g = (84 + n * 30 + m * 14) * creviceAO;
+                b = (64 + n * 20) * creviceAO;
+                rough = 236;
+                h = 0.14 + m * 0.06 + micro * 0.05;
+              } else if (frostNoise > 0.46) {
+                const snowMix = 0.45 + frostNoise * 0.45;
+                const frostShade = 0.72 + creviceDepth * 0.28;
+                r = (176 + snowMix * 52) * frostShade;
+                g = (186 + snowMix * 50) * frostShade;
+                b = (198 + snowMix * 48) * frostShade;
+                rough = 218;
+                h = 0.13 + frostNoise * 0.09;
               } else {
-                rough = 140 + (1 - cellId) * 65;
+                r = (56 + n * 24) * creviceAO;
+                g = (58 + n * 24) * creviceAO;
+                b = (62 + n * 26) * creviceAO;
+                rough = 242;
+                h = 0.07 + micro * 0.05;
               }
-              h = 0.35 + bevel * 0.45 + n * 0.2;
+            } else {
+              const bevelLin = Math.min(1, (mortar - 0.092) / 0.13);
+              const bevel = Math.pow(bevelLin, 0.62);
+              // Baked crevice ambient occlusion along beveled stone skirt
+              const ao = 0.64 + 0.36 * smoothstep(0.0, 1.0, bevelLin);
+              // Subtle warm limestone vs cool basalt stone temperature shift
+              const warmCool = (tempId - 0.5) * 2.0; // -1 cool slate .. +1 warm sandstone
+              const tone = 84 + cellId * 42 + (n - 0.5) * 26 + (micro - 0.5) * 14;
+              r = (tone + 8 + warmCool * 12) * ao;
+              g = (tone + 5 + warmCool * 4) * ao;
+              b = (tone + 4 - warmCool * 10) * ao;
+
+              // Occasional wind-blown frost dusting on raised stone crowns
+              if (n > 0.66 && bevel > 0.62) {
+                const s = Math.min(0.75, (n - 0.66) * 2.2);
+                r = r * (1 - s) + 232 * s;
+                g = g * (1 - s) + 238 * s;
+                b = b * (1 - s) + 246 * s;
+                rough = 208;
+              } else {
+                // Worn smooth stone crowns vs rougher chiseled bevel edges
+                rough = 118 + (1 - bevel) * 52 + (1 - cellId) * 48 + (micro - 0.5) * 20;
+              }
+              h = 0.32 + bevel * 0.52 + n * 0.14 + (micro - 0.5) * 0.06;
             }
-            normalStrength = 4.6;
+            normalStrength = 5.4;
             break;
           }
           case 'snow': {
-            const n1 = fbm(u, v, 4, 4, 21);
-            const n2 = fbm(u, v, 16, 2, 77);
-            const sparkle = hash2d(x, y, 103) > 0.996 ? 1 : 0;
-            const lum = 226 + (n1 - 0.5) * 24 + (n2 - 0.5) * 12;
-            r = Math.min(255, lum - 4 + sparkle * 30);
-            g = Math.min(255, lum + sparkle * 30);
-            b = Math.min(255, lum + 11 + sparkle * 30);
-            rough = sparkle ? 25 : Math.round(180 + n1 * 45);
-            h = n1 * 0.75 + n2 * 0.25;
-            normalStrength = 1.8;
+            // Wind-sculpted sastrugi drift ripples + multi-scale crystalline glints
+            const driftWarp = fbm(u, v, 4, 4, 21);
+            const fineDrift = fbm(u, v, 16, 3, 77);
+            const windCoord = (u * 5.0 + v * 3.0) + driftWarp * 2.1;
+            const ripple1 = Math.sin(windCoord * Math.PI * 2.0) * 0.5 + 0.5;
+            const ripple2 = Math.sin(((u * 9.0 - v * 2.0) + fineDrift * 1.4) * Math.PI * 2.0) * 0.5 + 0.5;
+            const driftHeight = driftWarp * 0.52 + ripple1 * 0.30 + ripple2 * 0.10 + fineDrift * 0.08;
+
+            const pinpointGlint = hash2d(x, y, 103) > 0.992 ? 1 : 0;
+            const facetGlint = hash2d(x >> 1, y >> 1, 109) > 0.978 ? 1 : 0;
+            const troughShade = 1.0 - driftHeight;
+
+            const lum = 224 + (driftHeight - 0.5) * 28 + (fineDrift - 0.5) * 10;
+            // Subtle cool winter-sky shadow in drift troughs, warm cream highlight on crests
+            r = lum - 3 - troughShade * 12 + pinpointGlint * 32 + facetGlint * 10;
+            g = lum + 1 - troughShade * 6 + pinpointGlint * 30 + facetGlint * 10;
+            b = lum + 12 + troughShade * 4 + pinpointGlint * 28 + facetGlint * 12;
+
+            if (pinpointGlint) {
+              rough = 18;
+            } else if (facetGlint) {
+              rough = 62;
+            } else {
+              rough = Math.round(176 + driftWarp * 38 + (1 - ripple1) * 22);
+            }
+            h = driftHeight;
+            normalStrength = 2.4;
             break;
           }
           case 'wood_plank':
           case 'wood_dark': {
             const planks = 5;
-            const py = (v * planks) % 1;
-            const pid = Math.floor(v * planks);
-            const seam = py < 0.04 || py > 0.96;
-            const grain = Math.sin((v * 58 + fbm(u, v, 4, 3, pid * 7 + 3) * 4.5) * Math.PI) * 0.5 + 0.5;
-            const tone = hash2d(pid, 1, 55);
-            const base = kind === 'wood_dark' ? [68, 46, 34] : [138, 96, 64];
-            if (seam) {
-              r = base[0] * 0.35;
-              g = base[1] * 0.35;
-              b = base[2] * 0.35;
-              rough = 235;
-              h = 0.05;
+            const vPlank = v * planks;
+            const pid = Math.floor(vPlank);
+            const py = vPlank - pid;
+            const edgeDistY = Math.min(py, 1 - py);
+
+            // Staggered plank butt-joint along U
+            const jointU = (0.18 + hash2d(pid, 3, 71) * 0.64) % 1;
+            let duJoint = Math.abs(u - jointU);
+            if (duJoint > 0.5) duJoint = 1 - duJoint;
+            const seamY = edgeDistY < 0.032;
+            const seamEnd = duJoint < 0.008;
+            const plankSeg = u >= jointU ? 1 : 0;
+            const tone = hash2d(pid, plankSeg + 1, 55);
+
+            // Deterministic wood knot per plank
+            const knotU = (jointU + 0.28 + hash2d(pid, 7, 131) * 0.44) % 1;
+            const knotV = 0.28 + hash2d(pid, 9, 139) * 0.44;
+            let ku = u - knotU;
+            if (ku > 0.5) ku -= 1;
+            if (ku < -0.5) ku += 1;
+            const kv = (py - knotV) * 0.42;
+            const knotDist = Math.hypot(ku * 2.6, kv * 2.6);
+            const knotInfluence = Math.exp(-knotDist * knotDist * 26.0);
+            const knotCore = smoothstep(0.14, 0.035, knotDist);
+
+            // Nail heads paired on both sides of the butt joint
+            let duNail = u - jointU;
+            if (duNail > 0.5) duNail -= 1;
+            if (duNail < -0.5) duNail += 1;
+            const nailOffsetU = Math.abs(Math.abs(duNail) - 0.026);
+            const nailDistTop = Math.hypot(nailOffsetU * 5.0, (py - 0.24));
+            const nailDistBot = Math.hypot(nailOffsetU * 5.0, (py - 0.76));
+            const nailDist = Math.min(nailDistTop, nailDistBot);
+            const isNail = nailDist < 0.042;
+            const nailRing = smoothstep(0.085, 0.042, nailDist) * (1 - (isNail ? 1 : 0));
+
+            const base = kind === 'wood_dark' ? [66, 44, 32] : [136, 94, 62];
+
+            if (seamY || seamEnd) {
+              r = base[0] * 0.26;
+              g = base[1] * 0.26;
+              b = base[2] * 0.26;
+              rough = 242;
+              h = 0.04;
+            } else if (isNail) {
+              const nailDome = Math.max(0, 1 - nailDist / 0.042);
+              r = 34 + nailDome * 28;
+              g = 36 + nailDome * 28;
+              b = 42 + nailDome * 30;
+              rough = Math.round(72 + (1 - nailDome) * 45);
+              h = 0.34 + nailDome * 0.14;
             } else {
-              const f = 0.78 + grain * 0.28 + (tone - 0.5) * 0.2;
-              r = base[0] * f;
-              g = base[1] * f;
-              b = base[2] * f;
-              rough = Math.round(160 + (1 - grain) * 55);
-              h = 0.45 + grain * 0.35 + tone * 0.1;
+              const warp = fbm(u, v, 4, 3, pid * 7 + 3) * 4.2 + knotInfluence * 3.4;
+              const ringGrain = Math.sin((v * 62 + warp) * Math.PI) * 0.5 + 0.5;
+              const microFiber = valueNoise(u * 12, v * 128, 128, pid * 13 + 29);
+              const grain = ringGrain * 0.72 + microFiber * 0.28;
+
+              // Plank edge bevel & butt-joint AO
+              const bevelY = smoothstep(0.032, 0.095, edgeDistY);
+              const bevelEnd = smoothstep(0.008, 0.032, duJoint);
+              const edgeAO = (0.68 + 0.32 * bevelY) * (0.76 + 0.24 * bevelEnd);
+              const nailStain = 1.0 - nailRing * 0.22;
+
+              const f = (0.76 + grain * 0.28 + (tone - 0.5) * 0.22) * edgeAO * nailStain;
+              // Darken resinous knot heart
+              const knotShade = 1.0 - knotCore * 0.48;
+              r = base[0] * f * knotShade;
+              g = base[1] * f * (knotShade * 0.96);
+              b = base[2] * f * (knotShade * 0.90);
+
+              rough = Math.round(148 + (1 - grain) * 58 - knotCore * 34 + (1 - edgeAO) * 45);
+              h = 0.42 + grain * 0.28 + bevelY * 0.16 + bevelEnd * 0.06 - knotCore * 0.12 - nailRing * 0.05;
             }
-            normalStrength = 3.5;
+            normalStrength = 4.2;
             break;
           }
           case 'brick_plaster': {
             const n = fbm(u, v, 6, 4, 33);
-            const brickBand = Math.abs(Math.sin(v * Math.PI * 10));
-            const row = Math.floor(v * 10);
-            const col = Math.floor((u * 6 + (row % 2) * 0.5) % 6);
-            const bx = ((u * 6 + (row % 2) * 0.5) % 1);
-            const isBrick = v > 0.65 && brickBand > 0.16 && bx > 0.05 && bx < 0.95;
-            if (isBrick) {
-              const bid = hash2d(col, row, 19);
-              r = 135 + bid * 35 + (n - 0.5) * 18;
-              g = 72 + bid * 18 + (n - 0.5) * 12;
-              b = 58 + bid * 16 + (n - 0.5) * 12;
-              rough = 205;
-              h = 0.65 + n * 0.2;
-            } else if (v > 0.65) {
-              r = 192;
-              g = 186;
-              b = 176;
-              rough = 225;
-              h = 0.3;
+            const micro = fbm(u, v, 24, 2, 107);
+            // Organic weathered plaster break line over exposed lower brick/stone courses
+            const plasterEdge = 0.61 + (n - 0.5) * 0.09 + (micro - 0.5) * 0.03;
+
+            if (v > plasterEdge) {
+              const rows = 12;
+              const cols = 6;
+              const row = Math.floor(v * rows);
+              const uShift = (u * cols + (row % 2) * 0.5) % cols;
+              const col = Math.floor(uShift);
+              const bx = uShift - col;
+              const by = v * rows - row;
+              const edgeX = Math.min(bx, 1 - bx);
+              const edgeY = Math.min(by, 1 - by);
+              const mortarDist = Math.min(edgeX * 1.45, edgeY) + (micro - 0.5) * 0.03;
+
+              if (mortarDist > 0.11) {
+                const bid = hash2d(col, row, 19);
+                const stoneMix = hash2d(col, row, 89) > 0.82;
+                const bevel = smoothstep(0.11, 0.22, mortarDist);
+                const brickAO = 0.72 + 0.28 * bevel;
+                if (stoneMix) {
+                  // Occasional warm Anatolian dressed limestone block in masonry
+                  const st = 176 + bid * 28 + (n - 0.5) * 18;
+                  r = (st + 8) * brickAO;
+                  g = (st + 2) * brickAO;
+                  b = (st - 12) * brickAO;
+                  rough = Math.round(196 + (1 - bevel) * 28);
+                } else {
+                  // Weathered Turkish terracotta brick
+                  r = (138 + bid * 38 + (n - 0.5) * 20) * brickAO;
+                  g = (68 + bid * 20 + (n - 0.5) * 14) * brickAO;
+                  b = (52 + bid * 16 + (n - 0.5) * 12) * brickAO;
+                  rough = Math.round(195 + (1 - bid) * 32);
+                }
+                h = 0.44 + bevel * 0.34 + n * 0.14 + (micro - 0.5) * 0.06;
+              } else {
+                // Deep sandy lime mortar with crevice darkening
+                const mAO = 0.62 + 0.38 * smoothstep(0.0, 0.11, Math.max(0, mortarDist));
+                r = (182 + (micro - 0.5) * 20) * mAO;
+                g = (174 + (micro - 0.5) * 18) * mAO;
+                b = (160 + (micro - 0.5) * 16) * mAO;
+                rough = 236;
+                h = 0.16 + micro * 0.08;
+              }
             } else {
-              r = 225 - n * 24;
-              g = 212 - n * 24;
-              b = 190 - n * 22;
-              rough = 200 + n * 30;
-              h = 0.4 + n * 0.18;
+              // Warm hand-troweled plaster stucco (#F4EFE6-leaning with ochre & damp edge)
+              const trowel = Math.sin((u * 5 + v * 3 + n * 2.2) * Math.PI * 2) * 0.5 + 0.5;
+              const edgeLip = smoothstep(plasterEdge - 0.05, plasterEdge, v);
+              const damp = 1.0 - edgeLip * 0.14;
+              r = (236 - n * 20 - (1 - trowel) * 8 + (micro - 0.5) * 8) * damp;
+              g = (224 - n * 22 - (1 - trowel) * 8 + (micro - 0.5) * 8) * damp;
+              b = (204 - n * 24 - (1 - trowel) * 6 + (micro - 0.5) * 8) * damp;
+              rough = Math.round(192 + n * 34 + micro * 16);
+              h = 0.54 + n * 0.14 + trowel * 0.07 + micro * 0.05 - edgeLip * 0.12;
             }
-            normalStrength = 3.4;
+            normalStrength = 4.4;
             break;
           }
           case 'brass': {
-            const brush = fbm(u, v, 12, 3, 61);
-            const streak = Math.sin(u * Math.PI * 24 + brush * 2.5) * 0.5 + 0.5;
-            r = 202 + streak * 26;
-            g = 158 + streak * 22;
-            b = 82 + streak * 18;
-            rough = Math.round(62 + (1 - streak) * 58);
-            h = 0.5 + streak * 0.12;
-            normalStrength = 1.4;
+            // Antique brushed patina with dark oxidized crevice wear
+            const patina = fbm(u, v, 6, 4, 61);
+            const microBrush = valueNoise(u * 64, v * 12, 64, 67);
+            const streak = Math.sin(u * Math.PI * 28 + patina * 2.4) * 0.5 + 0.5;
+            const wearCrevice = smoothstep(0.58, 0.82, patina);
+            const verdigris = smoothstep(0.76, 0.92, patina) * fbm(u, v, 14, 2, 199);
+
+            const brushed = streak * 0.6 + microBrush * 0.4;
+            // Warm antique brass (#D4A259) modulated by brushed luster
+            let br = 198 + brushed * 32;
+            let bg = 152 + brushed * 26;
+            let bb = 78 + brushed * 20;
+
+            // Blend into dark oxidized bronze wear crevices
+            br = br * (1 - wearCrevice * 0.62) + 58 * (wearCrevice * 0.62);
+            bg = bg * (1 - wearCrevice * 0.62) + 42 * (wearCrevice * 0.62);
+            bb = bb * (1 - wearCrevice * 0.62) + 26 * (wearCrevice * 0.62);
+
+            // Faint verdigris patina kiss in deepest crevices
+            r = br * (1 - verdigris * 0.45) + 45 * (verdigris * 0.45);
+            g = bg * (1 - verdigris * 0.45) + 84 * (verdigris * 0.45);
+            b = bb * (1 - verdigris * 0.45) + 71 * (verdigris * 0.45);
+
+            rough = Math.round(44 + (1 - brushed) * 44 + wearCrevice * 105);
+            h = 0.54 + brushed * 0.12 - wearCrevice * 0.18;
+            normalStrength = 1.9;
             break;
           }
           case 'asphalt': {
@@ -277,16 +446,35 @@ class PBRTextureFactoryImpl {
             break;
           }
           case 'ice': {
-            const n = fbm(u, v, 4, 4, 91);
-            const scratch1 = Math.abs(Math.sin((u * 3 + v * 7 + n * 0.4) * Math.PI));
-            const scratch2 = Math.abs(Math.sin((u * 9 - v * 2 + n * 0.3) * Math.PI));
-            const blade = (scratch1 < 0.035 || scratch2 < 0.025) ? 1 : 0;
-            r = 166 + n * 34 + blade * 42;
-            g = 208 + n * 26 + blade * 28;
-            b = 228 + n * 20 + blade * 16;
-            rough = blade ? 165 : Math.round(28 + n * 44);
-            h = blade ? 0.25 : 0.65 + n * 0.12;
-            normalStrength = 1.7;
+            // Subsurface teal-blue depth tint + layered skate carve arcs + crisp specular variation
+            const depthNoise = fbm(u, v, 4, 4, 91);
+            const fractureNoise = fbm(u, v, 12, 3, 127);
+
+            // Layered curved skate-blade carve arcs (periodic in UV)
+            const arc1 = Math.abs(Math.sin((u * 3.0 + Math.sin(v * Math.PI * 2.0) * 0.45 + depthNoise * 0.35) * Math.PI));
+            const arc2 = Math.abs(Math.sin((v * 4.0 + Math.cos(u * Math.PI * 2.0) * 0.38 - depthNoise * 0.28) * Math.PI));
+            const arc3 = Math.abs(Math.sin(((u * 5.0 - v * 3.0) + Math.sin((u + v) * Math.PI * 2.0) * 0.25) * Math.PI));
+
+            const freshCarve = smoothstep(0.032, 0.004, arc1) + smoothstep(0.026, 0.003, arc2) * 0.85;
+            const fineScratch = smoothstep(0.018, 0.002, arc3) * 0.65;
+            const blade = Math.min(1, freshCarve + fineScratch);
+            const subsurfaceFracture = smoothstep(0.54, 0.48, Math.abs(fractureNoise - 0.5)) * 0.25;
+
+            // Rich subsurface winter teal-blue depth base
+            const tealR = 112 + depthNoise * 58 + subsurfaceFracture * 40;
+            const tealG = 178 + depthNoise * 44 + subsurfaceFracture * 35;
+            const tealB = 204 + depthNoise * 36 + subsurfaceFracture * 24;
+
+            // Frosted white skate shave along blade arcs
+            r = tealR * (1 - blade * 0.68) + 238 * (blade * 0.68);
+            g = tealG * (1 - blade * 0.68) + 246 * (blade * 0.68);
+            b = tealB * (1 - blade * 0.68) + 252 * (blade * 0.68);
+
+            // Mirror-slick untouched ice vs rough frosty skate grooves
+            const frostPatch = smoothstep(0.68, 0.86, depthNoise) * 42;
+            rough = Math.round(16 + depthNoise * 26 + frostPatch + blade * 168);
+            h = 0.68 + depthNoise * 0.10 - blade * 0.34;
+            normalStrength = 2.3;
             break;
           }
           case 'tent_stripe': {
@@ -394,12 +582,12 @@ class PBRTextureFactoryImpl {
           }
         }
 
-        aImg.data[pi] = Math.max(0, Math.min(255, Math.round(r)));
-        aImg.data[pi + 1] = Math.max(0, Math.min(255, Math.round(g)));
-        aImg.data[pi + 2] = Math.max(0, Math.min(255, Math.round(b)));
+        aImg.data[pi] = clampByte(r);
+        aImg.data[pi + 1] = clampByte(g);
+        aImg.data[pi + 2] = clampByte(b);
         aImg.data[pi + 3] = 255;
 
-        const rv = Math.max(0, Math.min(255, Math.round(rough)));
+        const rv = clampByte(rough);
         rImg.data[pi] = rv;
         rImg.data[pi + 1] = rv;
         rImg.data[pi + 2] = rv;

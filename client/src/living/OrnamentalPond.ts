@@ -10,6 +10,7 @@ interface KoiAgent {
   tailSeg: THREE.Group;
   pectoralL: THREE.Mesh;
   pectoralR: THREE.Mesh;
+  finMat: THREE.MeshPhysicalMaterial;
   orbitRadius: number;
   angle: number;
   angularSpeed: number;
@@ -59,6 +60,7 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uSunColor;
 uniform vec3 uSunDir;
 uniform float uNightFactor;
+uniform float uSunsetFactor;
 
 varying vec3 vWorldPos;
 varying vec2 vUvCentered;
@@ -68,6 +70,12 @@ float hash21(vec2 p) {
   p = fract(p * vec2(234.34, 435.345));
   p += dot(p, p + 34.23);
   return fract(p.x * p.y);
+}
+
+vec2 hash22(vec2 p) {
+  vec3 a = fract(p.xyx * vec3(123.34, 234.34, 345.65));
+  a += dot(a, a + 34.45);
+  return fract(vec2(a.x * a.y, a.y * a.z));
 }
 
 float noise(vec2 p) {
@@ -81,11 +89,36 @@ float noise(vec2 p) {
   );
 }
 
-float causticPattern(vec2 p, float t) {
-  float c1 = sin(p.x * 4.2 + t * 1.1 + noise(p * 1.8 + t * 0.25) * 2.4);
-  float c2 = cos(p.y * 4.6 - t * 0.9 + noise(p * 2.1 - t * 0.22) * 2.2);
-  float v = pow(max(0.0, c1 * c2 * 0.5 + 0.5), 3.0);
-  return v;
+// Voronoi-ridge caustic cell web for crisp underwater light filaments
+float causticWebLayer(vec2 p, float t) {
+  vec2 ip = floor(p);
+  vec2 fp = fract(p);
+  float d1 = 8.0;
+  float d2 = 8.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 rnd = hash22(ip + g);
+      vec2 o = 0.5 + 0.42 * sin(t * 0.85 + 6.2831 * rnd);
+      vec2 diff = g + o - fp;
+      float d = dot(diff, diff);
+      if (d < d1) {
+        d2 = d1;
+        d1 = d;
+      } else if (d < d2) {
+        d2 = d;
+      }
+    }
+  }
+  float edge = sqrt(d2) - sqrt(d1);
+  return pow(clamp(1.0 - edge * 2.35, 0.0, 1.0), 3.2);
+}
+
+float dualCausticWeb(vec2 p, float t) {
+  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  float layerA = causticWebLayer(p * 1.15 + vec2(t * 0.14, -t * 0.10), t);
+  float layerB = causticWebLayer(rot * (p * 1.68) + vec2(-t * 0.12, t * 0.16), t * 1.18 + 2.4);
+  return clamp(layerA * 0.68 + layerB * 0.62 + layerA * layerB * 0.55, 0.0, 1.35);
 }
 
 void main() {
@@ -94,43 +127,75 @@ void main() {
   // Analytical multi-wave normal perturbation
   float ringDeriv = cos(r * 26.0 - uTime * 3.8) * exp(-r * 1.9);
   vec2 radialDir = r > 0.001 ? vUvCentered / r : vec2(0.0, 1.0);
-  float wx = sin(vWorldPos.x * 2.2 + uTime * 1.55) * 0.07 + cos(vWorldPos.z * 2.8 - uTime * 1.1) * 0.05;
-  float wz = cos(vWorldPos.z * 2.4 - uTime * 1.35) * 0.07 + sin(vWorldPos.x * 2.1 + uTime * 1.2) * 0.05;
-  vec3 N = normalize(vec3(wx + radialDir.x * ringDeriv * 0.14, 1.0, wz + radialDir.y * ringDeriv * 0.14));
+  float wx = sin(vWorldPos.x * 2.2 + uTime * 1.55) * 0.065 + cos(vWorldPos.z * 2.8 - uTime * 1.1) * 0.048;
+  float wz = cos(vWorldPos.z * 2.4 - uTime * 1.35) * 0.065 + sin(vWorldPos.x * 2.1 + uTime * 1.2) * 0.048;
+  vec3 N = normalize(vec3(wx + radialDir.x * ringDeriv * 0.13, 1.0, wz + radialDir.y * ringDeriv * 0.13));
 
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 R = reflect(-V, N);
 
-  // Schlick Fresnel reflection against dynamic sky colors
+  // Softer Schlick Fresnel reflection against dynamic sky colors
   float ndotv = max(dot(N, V), 0.0);
-  float fresnel = 0.06 + 0.94 * pow(1.0 - ndotv, 4.0);
-  vec3 skyRefl = mix(uSkyHorizon, uSkyTop, pow(clamp(R.y, 0.0, 1.0), 0.65));
+  float fresnel = 0.04 + 0.88 * pow(1.0 - ndotv, 3.6);
+  vec3 skyRefl = mix(uSkyHorizon, uSkyTop, pow(clamp(R.y * 0.85 + 0.15, 0.0, 1.0), 0.75));
 
-  // Deep teal-emerald winter basin water + subtle animated caustics
-  float caustics = causticPattern(vWorldPos.xz * 1.35, uTime);
-  vec3 deepWater = mix(vec3(0.04, 0.18, 0.24), vec3(0.02, 0.08, 0.14), uNightFactor);
-  vec3 shallowWater = mix(vec3(0.09, 0.34, 0.40), vec3(0.04, 0.16, 0.22), uNightFactor);
-  vec3 baseWater = mix(shallowWater, deepWater, smoothstep(0.2, 0.85, r));
-  baseWater += vec3(0.16, 0.38, 0.42) * caustics * (0.28 - 0.12 * uNightFactor);
+  // Warm brass rim-lantern reflection pools dancing across wave normals
+  float lanternGlow = 0.25 + uNightFactor * 0.95 + uSunsetFactor * 0.55;
+  vec3 lanternRefl = vec3(0.0);
+  for (int i = 0; i < 6; i++) {
+    float ang = float(i) * 1.04719755 + 0.52359877;
+    vec2 lampPos = vec2(cos(ang), sin(ang)) * 0.96;
+    vec2 toLamp = vUvCentered - lampPos + N.xz * 0.28;
+    float dLamp = length(toLamp);
+    float pool = exp(-dLamp * 4.4) * (0.75 + 0.25 * sin(uTime * 2.6 + float(i) * 1.7 + vWaveHeight * 35.0));
+    lanternRefl += vec3(0.96, 0.72, 0.36) * pool;
+  }
+  skyRefl += lanternRefl * lanternGlow * 0.65;
 
-  // Crisp sun / moon specular glint across moving ripples
+  // Deeper emerald-teal depth falloff from stone coping rim toward center basin
+  float depthFactor = smoothstep(0.92, 0.26, r);
+  vec3 rimShallow = mix(vec3(0.11, 0.36, 0.37), vec3(0.04, 0.15, 0.18), uNightFactor);
+  vec3 midEmerald = mix(vec3(0.05, 0.24, 0.25), vec3(0.02, 0.10, 0.13), uNightFactor);
+  vec3 deepCenter = mix(vec3(0.02, 0.12, 0.16), vec3(0.01, 0.05, 0.09), uNightFactor);
+  vec3 baseWater = mix(rimShallow, midEmerald, smoothstep(0.0, 0.52, depthFactor));
+  baseWater = mix(baseWater, deepCenter, smoothstep(0.45, 1.0, depthFactor));
+
+  // Dual-layer animated underwater caustic light webs (refracted by wave normals)
+  vec2 refractedXZ = vWorldPos.xz + N.xz * 0.42;
+  float caustics = dualCausticWeb(refractedXZ * 0.95, uTime);
+  vec3 causticDayCol = vec3(0.24, 0.62, 0.58);
+  vec3 causticNightCol = vec3(0.46, 0.38, 0.24);
+  vec3 causticCol = mix(causticDayCol, causticNightCol, uNightFactor * 0.75);
+  float causticFade = smoothstep(0.95, 0.76, r) * (0.48 + 0.52 * (1.0 - depthFactor * 0.45));
+  baseWater += causticCol * caustics * causticFade * (0.42 - 0.14 * uNightFactor);
+
+  // Crisp sun / moon specular glint + soft lantern sheen across moving ripples
   vec3 L = normalize(uSunDir);
   vec3 H = normalize(L + V);
-  float spec = pow(max(dot(N, H), 0.0), 110.0) * (1.2 - 0.55 * uNightFactor);
-  vec3 waterCol = mix(baseWater, skyRefl, fresnel * 0.72) + uSunColor * spec;
+  float spec = pow(max(dot(N, H), 0.0), 120.0) * (1.15 - 0.52 * uNightFactor);
+  vec3 waterCol = mix(baseWater, skyRefl, fresnel * 0.64) + uSunColor * spec + lanternRefl * lanternGlow * 0.22;
 
   // Fountain impact white foam rings near center
-  float centerFoam = smoothstep(0.32, 0.20, r) * (0.35 + 0.25 * sin(r * 40.0 - uTime * 6.0));
-  waterCol = mix(waterCol, vec3(0.84, 0.92, 0.96), clamp(centerFoam * 0.65, 0.0, 0.65));
+  float centerFoam = smoothstep(0.32, 0.19, r) * (0.36 + 0.24 * sin(r * 42.0 - uTime * 6.0));
+  waterCol = mix(waterCol, vec3(0.86, 0.94, 0.97), clamp(centerFoam * 0.66, 0.0, 0.66));
 
-  // Icy frosted rim ring hugging carved stone coping
-  float frostNoise = noise(vUvCentered * 9.5 + 3.1) * 0.12 + noise(vUvCentered * 19.0) * 0.05;
-  float iceEdge = smoothstep(0.79, 0.96, r + frostNoise * 0.7);
-  vec3 iceColor = mix(vec3(0.76, 0.88, 0.96), vec3(0.42, 0.56, 0.68), uNightFactor);
-  waterCol = mix(waterCol, iceColor, iceEdge * 0.82);
+  // Shimmering frosted ice crystals hugging the carved stone coping rim
+  float frostMacro = noise(vUvCentered * 8.5 + 3.1) * 0.11 + noise(vUvCentered * 18.0 - 1.7) * 0.055;
+  float frostCrystal = noise(vUvCentered * 42.0 + 7.3);
+  float iceEdge = smoothstep(0.77, 0.95, r + frostMacro * 0.75);
+  float crystalRidge = smoothstep(0.62, 0.92, frostCrystal) * iceEdge;
+  float crystalSparkle = pow(
+    max(0.0, sin(vWorldPos.x * 26.0 + vWorldPos.z * 21.0) * cos(vWorldPos.x * 19.0 - vWorldPos.z * 29.0 + dot(V, vec3(4.0, 2.0, 4.0)))),
+    10.0
+  ) * iceEdge;
 
-  // Slight transparency over inner basin so koi fish glow softly beneath surface
-  float alpha = mix(0.68, 0.94, max(fresnel * 0.7, iceEdge));
+  vec3 iceBase = mix(vec3(0.72, 0.87, 0.95), vec3(0.36, 0.50, 0.62), uNightFactor);
+  vec3 iceGlintCol = mix(vec3(0.98, 0.99, 1.0), vec3(0.96, 0.82, 0.58), uNightFactor * 0.65);
+  vec3 iceColor = iceBase + vec3(0.14, 0.18, 0.22) * crystalRidge + iceGlintCol * crystalSparkle * 0.95;
+  waterCol = mix(waterCol, iceColor, iceEdge * 0.86);
+
+  // Subtle transparency over inner basin so koi fish & fin glints glow beneath surface
+  float alpha = mix(0.66, 0.95, max(fresnel * 0.68, iceEdge));
 
   gl_FragColor = vec4(waterCol, alpha);
 }
@@ -174,6 +239,7 @@ export class OrnamentalPond {
     uSunColor: { value: THREE.Color };
     uSunDir: { value: THREE.Vector3 };
     uNightFactor: { value: number };
+    uSunsetFactor: { value: number };
   };
   private readonly lampBulbs: THREE.MeshStandardMaterial[] = [];
   private readonly lampLights: THREE.PointLight[] = [];
@@ -417,6 +483,7 @@ export class OrnamentalPond {
       uSunColor: { value: new THREE.Color('#FFF5E0') },
       uSunDir: { value: new THREE.Vector3(0.4, 0.6, 0.5).normalize() },
       uNightFactor: { value: 0.3 },
+      uSunsetFactor: { value: 0.0 },
     };
 
     const waterGeo = new THREE.CircleGeometry(POND_RADIUS - 0.36, 64);
@@ -519,20 +586,33 @@ export class OrnamentalPond {
       const pal = patterns[i % patterns.length];
       const scale = 0.85 + Math.random() * 0.42;
 
-      const primaryMat = new THREE.MeshStandardMaterial({
+      const primaryMat = new THREE.MeshPhysicalMaterial({
         color: pal.primary,
         emissive: new THREE.Color(pal.primary).multiplyScalar(0.16),
-        roughness: 0.35,
-        metalness: 0.08,
+        roughness: 0.26,
+        metalness: 0.12,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.16,
       });
-      const spotMat = new THREE.MeshStandardMaterial({
+      const spotMat = new THREE.MeshPhysicalMaterial({
         color: pal.spot,
         emissive: new THREE.Color(pal.spot).multiplyScalar(0.18),
-        roughness: 0.32,
+        roughness: 0.24,
+        metalness: 0.1,
+        clearcoat: 0.68,
+        clearcoatRoughness: 0.18,
       });
-      const finMat = new THREE.MeshStandardMaterial({
+      const finMat = new THREE.MeshPhysicalMaterial({
         color: pal.fin,
-        roughness: 0.45,
+        emissive: new THREE.Color(0xfff1d0),
+        emissiveIntensity: 0.12,
+        roughness: 0.18,
+        metalness: 0.22,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.12,
+        sheen: 0.85,
+        sheenRoughness: 0.24,
+        sheenColor: new THREE.Color(0xfff4d6),
         transparent: true,
         opacity: 0.86,
       });
@@ -607,6 +687,7 @@ export class OrnamentalPond {
         tailSeg,
         pectoralL,
         pectoralR,
+        finMat,
         orbitRadius: clampedRadius,
         angle,
         angularSpeed: dirSign * (0.24 + Math.random() * 0.16),
@@ -629,6 +710,7 @@ export class OrnamentalPond {
     this.waterUniforms.uSunColor.value.set(solar.sunColor);
     this.waterUniforms.uSunDir.value.set(solar.direction.x, Math.max(0.12, solar.direction.y), solar.direction.z).normalize();
     this.waterUniforms.uNightFactor.value = solar.nightFactor;
+    this.waterUniforms.uSunsetFactor.value = solar.sunsetFactor;
 
     // Warm brass rim lanterns brighten gracefully at dusk & night
     const lampGlow = 0.35 + solar.nightFactor * 1.9 + solar.sunsetFactor * 0.65;
@@ -686,6 +768,10 @@ export class OrnamentalPond {
       koi.tailSeg.rotation.y = Math.sin(koi.tailPhase - 0.8) * 0.38;
       koi.pectoralL.rotation.z = Math.sin(koi.tailPhase * 0.6) * 0.14;
       koi.pectoralR.rotation.z = -Math.sin(koi.tailPhase * 0.6) * 0.14;
+
+      // Subtle specular fin-glint sheen as fins catch underwater caustics
+      const glint = Math.pow(Math.max(0, Math.sin(koi.tailPhase * 0.85 + koi.wobblePhase)), 4);
+      koi.finMat.emissiveIntensity = 0.08 + glint * (0.22 - solar.nightFactor * 0.07);
     }
   }
 

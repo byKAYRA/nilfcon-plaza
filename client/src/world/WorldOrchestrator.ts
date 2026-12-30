@@ -230,6 +230,8 @@ export class WorldOrchestrator {
   private readonly onDanceEventBound: (e: Event) => void;
   private readonly onTakeoverEventBound: () => void;
   private readonly onPeeEventBound: (e: Event) => void;
+  private readonly onBlurBound: () => void;
+  private raffleJoinedLocal = false;
 
   constructor(container: HTMLElement) {
     const store = useGameStore.getState();
@@ -345,7 +347,13 @@ export class WorldOrchestrator {
         },
         onReleaseBooth: () => this.leaveActiveMode(),
       },
-      this.sound
+      this.sound,
+      {
+        canControl: () => {
+          const s = useGameStore.getState();
+          return !s.djState.activeDjId || s.djState.activeDjId === s.playerId;
+        },
+      }
     );
     this.engine.scene.add(this.djDeck.group);
 
@@ -473,12 +481,18 @@ export class WorldOrchestrator {
       const active = Boolean((e as CustomEvent<{ active?: boolean }>).detail?.active);
       this.isPeeing = active;
     };
+    this.onBlurBound = () => {
+      this.keys.clear();
+      this.isPeeing = false;
+      this.isPointerDragging = false;
+    };
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('resize', this.onResizeBound);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
+    window.addEventListener('blur', this.onBlurBound);
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     window.addEventListener('nilfcon:dance', this.onDanceEventBound);
     window.addEventListener('nilfcon:dj-takeover', this.onTakeoverEventBound);
@@ -499,6 +513,7 @@ export class WorldOrchestrator {
       store.inventoryOpen ||
       store.avatarModalOpen ||
       store.settingsOpen ||
+      store.directorOpen ||
       store.activeGameModal !== null
     ) {
       return 'ui';
@@ -1424,8 +1439,36 @@ export class WorldOrchestrator {
       return;
     }
     if (id === 'raffle') {
-      this.network.send({ type: 'raffle_join' });
-      store.showToast('Yılbaşı çekilişine katıldın!');
+      if (this.raffleJoinedLocal) {
+        this.network.send({ type: 'raffle_draw' });
+        this.raffleJoinedLocal = false;
+        store.showToast('Yılbaşı çekilişi çekiliyor!');
+      } else {
+        this.network.send({ type: 'raffle_join' });
+        this.raffleJoinedLocal = true;
+        store.showToast('Çekilişe katıldın! Tekrar basarsan çekilişi başlatır.');
+      }
+      return;
+    }
+    if (id === 'grand_tree') {
+      this.fireworks.spawnSparkle({ x: this.playerPos.x, y: this.playerPos.y + 1.5, z: this.playerPos.z });
+      this.sound.playSparkler();
+      this.triggerTimedAnim('emote_cheer', 2.0);
+      store.showToast('NilfCon 2027 Yılbaşı Ağacı parlıyor! ✨');
+      return;
+    }
+    if (id.startsWith('kahvehane_spectator_stool_')) {
+      const stool = this.venueProps.getAnchors().find((a) => a.id === id);
+      if (stool) {
+        this.playerPos.set(stool.position.x, 0.44, stool.position.z);
+        this.playerRotY = Math.atan2(-64 - stool.position.x, 0 - stool.position.z);
+        this.sittingBenchId = id;
+        this.animState = 'sit';
+        this.localAvatar.group.position.copy(this.playerPos);
+        this.localAvatar.group.rotation.y = this.playerRotY;
+        this.localAvatar.setAnimation('sit');
+        store.showToast('Kahvehane verandasına oturdun.');
+      }
       return;
     }
     if (id === 'memory_board') {
@@ -1523,7 +1566,11 @@ export class WorldOrchestrator {
       this.playerPos.copy(seat.position);
       this.playerRotY = seat.rotationY;
       this.animState = 'sit';
+      this.localAvatar.group.position.copy(this.playerPos);
+      this.localAvatar.group.rotation.y = this.playerRotY;
+      this.localAvatar.setAnimation('sit');
     }
+    if (document.pointerLockElement) document.exitPointerLock();
     this.network.send({ type: 'game_join', gameType, tableId });
     this.recordPassport('kahvehane');
     for (const l of this.hudListeners) {
@@ -1545,7 +1592,11 @@ export class WorldOrchestrator {
     if (seat) {
       this.playerPos.copy(seat.position);
       this.playerRotY = seat.rotationY;
+      this.localAvatar.group.position.copy(this.playerPos);
+      this.localAvatar.group.rotation.y = this.playerRotY;
+      this.localAvatar.setAnimation('idle');
     }
+    if (document.pointerLockElement) document.exitPointerLock();
     this.network.send({ type: 'game_join', gameType, tableId });
     for (const l of this.hudListeners) {
       l.onTableBarChange?.({
@@ -1921,6 +1972,7 @@ export class WorldOrchestrator {
 
     // FPS Snowball Arena: Left-Click charges & releases snowball (no button needed!)
     if (owner === 'snowball' && e.button === 0) {
+      if (this.network.getServerNowMs() < this.frozenUntilMs) return;
       if (!detectIsMobile() && document.pointerLockElement !== this.engine.getCanvas()) {
         this.engine.getCanvas().requestPointerLock?.();
       }
@@ -1997,7 +2049,7 @@ export class WorldOrchestrator {
     this.kahvehane3D.handlePointerUp(nx, ny, this.engine.camera);
     this.fairground3D.handlePointerUp(nx, ny, this.engine.camera);
     this.djDeck.handlePointerUp();
-    if (this.getInputOwner() === 'snowball') {
+    if (this.getInputOwner() === 'snowball' && (!e || e.button === 0)) {
       this.snowball?.releaseCharge();
     }
   }
@@ -2265,6 +2317,14 @@ export class WorldOrchestrator {
         equippedItemId: store.hotbar[store.activeHotbarSlot] ?? null,
         onScooter: Boolean(this.activeScooterId),
       });
+      // Sync Snowball Arena PvP position directly to SnowballServer!
+      if (store.active3DGame === 'snowball') {
+        this.sendGameAction('snowball', 'snowball_main', {
+          type: 'player_sync',
+          position: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+          rotationY: this.playerRotY,
+        });
+      }
     }
 
     this.uiSyncTimer += dt;
@@ -2486,6 +2546,7 @@ export class WorldOrchestrator {
     window.removeEventListener('resize', this.onResizeBound);
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
+    window.removeEventListener('blur', this.onBlurBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     window.removeEventListener('nilfcon:dance', this.onDanceEventBound);
     window.removeEventListener('nilfcon:dj-takeover', this.onTakeoverEventBound);

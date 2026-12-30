@@ -90,13 +90,19 @@ export class PlazaInteractiveProps {
       {
         id: 'grand_tree',
         label: 'NilfCon Yılbaşı Ağacı',
-        position: new THREE.Vector3(this.treePosition.x, 10.3, this.treePosition.z),
+        position: new THREE.Vector3(this.treePosition.x, 3.2, this.treePosition.z),
         kind: 'tree',
       },
+      ...this.benches.map((b) => ({
+        id: b.id,
+        label: 'Banka Otur',
+        position: new THREE.Vector3(b.position.x, 1.35, b.position.z),
+        kind: 'bench',
+      })),
       ...this.firePits.map((fp, i) => ({
         id: fp.id,
         label: `Ateş Başı ${i + 1}`,
-        position: new THREE.Vector3(fp.position.x, 2.7, fp.position.z),
+        position: new THREE.Vector3(fp.position.x, 1.85, fp.position.z),
         kind: 'firepit',
       })),
       ...this.stalls.map((st) => ({
@@ -107,21 +113,15 @@ export class PlazaInteractiveProps {
             : st.id === 'stall_salep'
               ? 'Kestane & Salep'
               : 'NilfCon Ekipman & Hediye',
-        position: new THREE.Vector3(st.position.x, 3.65, st.position.z),
+        position: new THREE.Vector3(st.position.x, 2.75, st.position.z),
         kind: st.kind,
       })),
-      {
-        id: 'scooter_rack_west',
-        label: 'Scooter Parkı',
-        position: new THREE.Vector3(-4.7, 2.1, 32.5),
+      ...this.scooters.map((sc) => ({
+        id: sc.id,
+        label: 'Elektrikli Scootera Bin',
+        position: new THREE.Vector3(sc.position.x, 1.45, sc.position.z),
         kind: 'scooter',
-      },
-      {
-        id: 'scooter_rack_east',
-        label: 'Scooter Parkı',
-        position: new THREE.Vector3(4.7, 2.1, 32.5),
-        kind: 'scooter',
-      },
+      })),
     ];
   }
 

@@ -77,6 +77,14 @@ export class ChibiAvatarMesh {
   private hatGroup = new THREE.Group();
   private scarfGroup = new THREE.Group();
   private scarfTailPivot: THREE.Group | null = null;
+  private wackyTpTailPivot: THREE.Group | null = null;
+  private wackySproutPivot: THREE.Group | null = null;
+  private wackyUfoPivot: THREE.Group | null = null;
+  private wackyUfoOrbMat: THREE.MeshStandardMaterial | null = null;
+  private wackyGooglyPupilL: THREE.Mesh | null = null;
+  private wackyGooglyPupilR: THREE.Mesh | null = null;
+  private wackyMiniTwinPivot: THREE.Group | null = null;
+  private wackyTeapotSteamPivot: THREE.Group | null = null;
   private backGroup = new THREE.Group();
   private glassesGroup = new THREE.Group();
   private beardGroup = new THREE.Group();
@@ -768,6 +776,14 @@ export class ChibiAvatarMesh {
     this.rightArmPivot.add(this.rightHandSocket);
     this.leftArmPivot.add(this.leftHandSocket);
     this.scarfTailPivot = null;
+    this.wackyTpTailPivot = null;
+    this.wackySproutPivot = null;
+    this.wackyUfoPivot = null;
+    this.wackyUfoOrbMat = null;
+    this.wackyGooglyPupilL = null;
+    this.wackyGooglyPupilR = null;
+    this.wackyMiniTwinPivot = null;
+    this.wackyTeapotSteamPivot = null;
 
     this.buildLegsAndBoots();
     this.buildTorsoOutfit();
@@ -1138,7 +1154,8 @@ export class ChibiAvatarMesh {
   }
 
   private buildBackAccessory(): void {
-    const { backAccessory, topAccent, hatColor } = this.config;
+    const backAccessory = Math.max(0, Math.min(11, Math.floor(this.config.backAccessory || 0)));
+    const { topAccent, hatColor, skinTone, topColor, scarfColor } = this.config;
     if (backAccessory === 0) return;
 
     const mainMat = makeStd(hatColor || '#C24136', 0.72);
@@ -1238,6 +1255,222 @@ export class ChibiAvatarMesh {
       const cap = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.06, 10), goldMat);
       cap.position.set(0, 0.88, -0.44);
       this.backGroup.add(cap);
+    } else if (backAccessory === 9) {
+      // Mini İkiz Chibi (Among Us Mini Crewmate piggyback buddy!)
+      const harnessMat = makeStd('#1C2128', 0.78);
+      for (const sx of [-0.14, 0.14]) {
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.34, 0.38), harnessMat);
+        strap.position.set(sx, 0.62, -0.14);
+        this.backGroup.add(strap);
+        const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.04, 0.03), goldMat);
+        buckle.position.set(sx, 0.64, -0.33);
+        this.backGroup.add(buckle);
+      }
+
+      const miniPivot = new THREE.Group();
+      miniPivot.position.set(0, 0.64, -0.42);
+
+      const miniBodyMat = makeStd(topColor || '#2D5447', 0.76);
+      const miniSkinMat = makeStd(skinTone || '#F1C7A3', 0.62);
+      const miniHatMat = makeStd(hatColor || '#C24136', 0.78);
+      const miniScarfMat = makeStd(scarfColor || '#D4A259', 0.85);
+      const eyeDotMat = makeStd('#14171C', 0.25, 0.2);
+      const blushMat = makeStd('#E07A5F', 0.85);
+
+      const miniTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.128, 0.2, 14), miniBodyMat);
+      miniTorso.position.set(0, -0.02, 0);
+      miniPivot.add(miniTorso);
+
+      const miniScarf = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.028, 8, 16), miniScarfMat);
+      miniScarf.rotation.x = Math.PI / 2;
+      miniScarf.position.set(0, 0.085, 0);
+      miniPivot.add(miniScarf);
+
+      const miniHead = new THREE.Mesh(new THREE.SphereGeometry(0.185, 18, 14), miniSkinMat);
+      miniHead.position.set(0, 0.23, 0);
+      miniHead.scale.set(1.04, 0.94, 0.98);
+      miniPivot.add(miniHead);
+
+      // Cute tiny beanie on mini twin
+      const miniBeanie = new THREE.Mesh(
+        new THREE.SphereGeometry(0.195, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+        miniHatMat
+      );
+      miniBeanie.position.set(0, 0.24, 0);
+      const miniPom = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), makeStd('#F4EFE6', 0.94));
+      miniPom.position.set(0, 0.445, 0);
+      miniPivot.add(miniBeanie, miniPom);
+
+      // Expressive mini eyes & rosy cheeks (facing backward so players behind see its cute face!)
+      for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), eyeDotMat);
+        eye.position.set(side * 0.068, 0.23, -0.175);
+        const glint = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 6), makeStd('#F4EFE6', 0.2));
+        glint.position.set(side * 0.062, 0.239, -0.195);
+        const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), blushMat);
+        cheek.scale.set(1.1, 0.65, 0.4);
+        cheek.position.set(side * 0.105, 0.195, -0.155);
+        // Stubby arms hugging forward onto player's shoulders
+        const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.09, 6, 8), miniBodyMat);
+        arm.position.set(side * 0.135, 0.02, 0.08);
+        arm.rotation.x = Math.PI * 0.45;
+        arm.rotation.z = side * -0.22;
+        // Dangling little boots
+        const boot = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.065, 0.095), darkMat);
+        boot.position.set(side * 0.062, -0.155, -0.02);
+        miniPivot.add(eye, glint, cheek, arm, boot);
+      }
+
+      this.backGroup.add(miniPivot);
+      this.wackyMiniTwinPivot = miniPivot;
+    } else if (backAccessory === 10) {
+      // Çaydanlık Jetpack (Double copper Turkish teapot jetpack!)
+      const copperMat = makeStd('#C86D3B', 0.28, 0.84);
+      const brassMat = makeStd('#D4A259', 0.24, 0.88);
+      const emberMat = makeStd('#FFB04A', 0.2, 0.1, { emissive: '#FF7B29', emissiveIntensity: 1.5 });
+
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.05), darkMat);
+      plate.position.set(0, 0.58, -0.3);
+      this.backGroup.add(plate);
+
+      // Bottom larger copper water kettle
+      const lowerPot = new THREE.Mesh(new THREE.SphereGeometry(0.17, 18, 14), copperMat);
+      lowerPot.scale.set(1.05, 0.86, 1.0);
+      lowerPot.position.set(0, 0.5, -0.44);
+      const lowerBase = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.06, 16), brassMat);
+      lowerBase.position.set(0, 0.36, -0.44);
+      const lowerHandle = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.018, 8, 16, Math.PI), darkMat);
+      lowerHandle.rotation.z = Math.PI / 2;
+      lowerHandle.position.set(0.17, 0.5, -0.44);
+      const lowerSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.032, 0.16, 10), copperMat);
+      lowerSpout.position.set(-0.18, 0.56, -0.44);
+      lowerSpout.rotation.z = 0.72;
+      this.backGroup.add(lowerPot, lowerBase, lowerHandle, lowerSpout);
+
+      // Upper smaller brass demlik teapot
+      const upperPot = new THREE.Mesh(new THREE.SphereGeometry(0.125, 16, 12), brassMat);
+      upperPot.scale.set(1.04, 0.84, 1.0);
+      upperPot.position.set(0, 0.73, -0.44);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.05, 14), copperMat);
+      collar.position.set(0, 0.63, -0.44);
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.1, 0.05, 14), copperMat);
+      lid.position.set(0, 0.845, -0.44);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), darkMat);
+      knob.position.set(0, 0.885, -0.44);
+      const upperHandle = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.015, 8, 14, Math.PI), darkMat);
+      upperHandle.rotation.z = Math.PI / 2;
+      upperHandle.position.set(0.13, 0.74, -0.44);
+      const upperSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.025, 0.14, 10), brassMat);
+      upperSpout.position.set(-0.14, 0.77, -0.44);
+      upperSpout.rotation.z = 0.68;
+      this.backGroup.add(upperPot, collar, lid, knob, upperHandle, upperSpout);
+
+      // Twin jet nozzles + glowing tea-fire thrusters
+      for (const sx of [-0.09, 0.09]) {
+        const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.058, 0.08, 10), darkMat);
+        nozzle.position.set(sx, 0.31, -0.44);
+        const glow = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.09, 10), emberMat);
+        glow.rotation.x = Math.PI;
+        glow.position.set(sx, 0.24, -0.44);
+        this.backGroup.add(nozzle, glow);
+      }
+
+      // Animated steam puffs floating from the spouts
+      const steamPivot = new THREE.Group();
+      steamPivot.position.set(-0.22, 0.84, -0.44);
+      const steamMat = new THREE.MeshStandardMaterial({
+        color: '#F4EFE6',
+        transparent: true,
+        opacity: 0.72,
+        roughness: 0.95,
+      });
+      const puffSpecs: [number, number, number, number][] = [
+        [0, 0, 0, 0.038],
+        [-0.03, 0.07, 0.01, 0.05],
+        [-0.01, 0.15, -0.01, 0.062],
+      ];
+      for (const [px, py, pz, r] of puffSpecs) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), steamMat);
+        puff.position.set(px, py, pz);
+        steamPivot.add(puff);
+      }
+      this.backGroup.add(steamPivot);
+      this.wackyTeapotSteamPivot = steamPivot;
+    } else if (backAccessory === 11) {
+      // Dev Kardan Adam Çantası (Goofy smiling snowman backpack!)
+      const snowMat = makeStd('#F4EFE6', 0.92);
+      const coalMat = makeStd('#14171C', 0.75);
+      const carrotMat = makeStd('#E86F24', 0.65);
+      const scarfMat = makeStd('#C24136', 0.86);
+      const twigMat = makeStd('#5C3A28', 0.9);
+
+      // Plump lower snowball + goofy upper head
+      const bodyBall = new THREE.Mesh(new THREE.SphereGeometry(0.245, 18, 14), snowMat);
+      bodyBall.scale.set(1.04, 0.96, 0.9);
+      bodyBall.position.set(0, 0.52, -0.42);
+      const headBall = new THREE.Mesh(new THREE.SphereGeometry(0.175, 18, 14), snowMat);
+      headBall.position.set(0, 0.84, -0.41);
+      this.backGroup.add(bodyBall, headBall);
+
+      // Red knit scarf around snowman neck
+      const neckScarf = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.038, 8, 18), scarfMat);
+      neckScarf.rotation.x = Math.PI / 2;
+      neckScarf.position.set(0, 0.71, -0.41);
+      const scarfEnd = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.16, 0.032), scarfMat);
+      scarfEnd.position.set(0.12, 0.62, -0.53);
+      scarfEnd.rotation.z = 0.18;
+      this.backGroup.add(neckScarf, scarfEnd);
+
+      // Coal belly buttons
+      for (const by of [0.46, 0.57]) {
+        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), coalMat);
+        btn.position.set(0, by, -0.635);
+        this.backGroup.add(btn);
+      }
+
+      // Goofy mismatched eyes, carrot nose, crooked coal smile (facing backward!)
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), coalMat);
+      eyeL.position.set(-0.062, 0.885, -0.57);
+      const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 8), coalMat);
+      eyeR.position.set(0.066, 0.868, -0.57);
+      const carrot = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.14, 10), carrotMat);
+      carrot.rotation.x = -Math.PI / 2;
+      carrot.rotation.z = 0.12;
+      carrot.position.set(0, 0.84, -0.63);
+      this.backGroup.add(eyeL, eyeR, carrot);
+
+      const smileDots: [number, number][] = [
+        [-0.072, 0.79],
+        [-0.034, 0.77],
+        [0.012, 0.768],
+        [0.056, 0.782],
+        [0.088, 0.808],
+      ];
+      for (const [sx, sy] of smileDots) {
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.013, 6, 6), coalMat);
+        dot.position.set(sx, sy, -0.568);
+        this.backGroup.add(dot);
+      }
+
+      // Stick twig arms sticking out comically
+      for (const side of [-1, 1]) {
+        const twig = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.28, 6), twigMat);
+        twig.position.set(side * 0.28, 0.6, -0.42);
+        twig.rotation.z = side * -1.15;
+        this.backGroup.add(twig);
+      }
+
+      // Jaunty miniature charcoal top hat with brass ribbon
+      const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.15, 0.022, 16), coalMat);
+      hatBrim.position.set(0.02, 0.99, -0.41);
+      hatBrim.rotation.z = -0.14;
+      const hatTop = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.088, 0.14, 14), coalMat);
+      hatTop.position.set(0.03, 1.06, -0.41);
+      hatTop.rotation.z = -0.14;
+      const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.091, 0.03, 14), goldMat);
+      hatBand.position.set(0.023, 1.015, -0.41);
+      hatBand.rotation.z = -0.14;
+      this.backGroup.add(hatBrim, hatTop, hatBand);
     }
   }
 
@@ -1271,7 +1504,7 @@ export class ChibiAvatarMesh {
   }
 
   private buildGlasses(): void {
-    const { glassesStyle } = this.config;
+    const glassesStyle = Math.max(0, Math.min(9, Math.floor(this.config.glassesStyle || 0)));
     if (glassesStyle === 0) return;
 
     const frameMat = makeStd(glassesStyle === 6 ? '#D4A259' : glassesStyle === 2 ? '#252930' : '#4B443E', 0.28, 0.75);
@@ -1282,6 +1515,146 @@ export class ChibiAvatarMesh {
       roughness: 0.08,
       metalness: 0.3,
     });
+
+    if (glassesStyle === 7) {
+      // Şaşı Googly Gözler (Oversized wobbly cartoon googly eyes!)
+      const rimMat = makeStd('#1C2128', 0.45, 0.2);
+      const whiteDomeMat = makeStd('#FAF7F0', 0.22, 0.04);
+      const pupilMat = makeStd('#14171C', 0.14, 0.15);
+
+      const leftDome = new THREE.Mesh(new THREE.SphereGeometry(0.148, 18, 14), whiteDomeMat);
+      leftDome.scale.set(1.0, 1.04, 0.46);
+      leftDome.position.set(-0.165, 0.435, 0.455);
+      const leftRim = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.018, 8, 22), rimMat);
+      leftRim.position.set(-0.165, 0.435, 0.462);
+
+      // Intentionally slightly smaller right googly eye for extra comedic derpiness
+      const rightDome = new THREE.Mesh(new THREE.SphereGeometry(0.128, 18, 14), whiteDomeMat);
+      rightDome.scale.set(1.0, 1.04, 0.46);
+      rightDome.position.set(0.165, 0.445, 0.455);
+      const rightRim = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.018, 8, 22), rimMat);
+      rightRim.position.set(0.165, 0.445, 0.462);
+
+      const pupilL = new THREE.Mesh(new THREE.SphereGeometry(0.056, 12, 10), pupilMat);
+      pupilL.scale.set(1, 1, 0.42);
+      pupilL.position.set(-0.145, 0.45, 0.525);
+      const pupilR = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 10), pupilMat);
+      pupilR.scale.set(1, 1, 0.42);
+      pupilR.position.set(0.145, 0.425, 0.515);
+
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.022, 0.022), rimMat);
+      bridge.position.set(0, 0.44, 0.475);
+      for (const side of [-1, 1]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.022, 0.3), rimMat);
+        arm.position.set(side * 0.3, 0.44, 0.32);
+        arm.rotation.y = side * -0.42;
+        this.glassesGroup.add(arm);
+      }
+
+      this.glassesGroup.add(leftDome, leftRim, rightDome, rightRim, pupilL, pupilR, bridge);
+      this.wackyGooglyPupilL = pupilL;
+      this.wackyGooglyPupilR = pupilR;
+      return;
+    }
+
+    if (glassesStyle === 8) {
+      // Piksel Thug-Life (Classic 8-bit Deal-With-It shades!)
+      const pxBlack = makeStd('#14171C', 0.22, 0.18);
+      const pxGlint = makeStd('#F4EFE6', 0.12, 0.05, { emissive: '#F4EFE6', emissiveIntensity: 0.22 });
+
+      // Top continuous pixel bar
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.048, 0.045), pxBlack);
+      topBar.position.set(0, 0.495, 0.472);
+      this.glassesGroup.add(topBar);
+
+      for (const side of [-1, 1]) {
+        const cx = side * 0.168;
+        // Stair-stepped 8-bit pixel lens blocks
+        const row1 = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.045), pxBlack);
+        row1.position.set(cx, 0.452, 0.472);
+        const row2 = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.045, 0.045), pxBlack);
+        row2.position.set(cx, 0.408, 0.472);
+        const row3 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.036, 0.045), pxBlack);
+        row3.position.set(cx, 0.37, 0.472);
+
+        // Signature diagonal white pixel glints
+        const glint1 = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.036, 0.012), pxGlint);
+        glint1.position.set(cx - 0.05, 0.46, 0.495);
+        const glint2 = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.036, 0.012), pxGlint);
+        glint2.position.set(cx - 0.012, 0.422, 0.495);
+
+        // Chunky pixel temple arm
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.042, 0.34), pxBlack);
+        arm.position.set(side * 0.31, 0.485, 0.31);
+        arm.rotation.y = side * -0.38;
+
+        this.glassesGroup.add(row1, row2, row3, glint1, glint2, arm);
+      }
+      return;
+    }
+
+    if (glassesStyle === 9) {
+      // 2027 Parti Gözlüğü (Festive brushed-brass 2027 New Year's glasses!)
+      const brassParty = makeStd('#D4A259', 0.22, 0.88, { emissive: '#D4A259', emissiveIntensity: 0.22 });
+      const rubyAccent = makeStd('#C24136', 0.3, 0.35);
+      const partyLens = new THREE.MeshStandardMaterial({
+        color: '#F5D08A',
+        transparent: true,
+        opacity: 0.34,
+        roughness: 0.1,
+        metalness: 0.35,
+      });
+
+      // Helper to add a crisp brass segment
+      const seg = (w: number, h: number, x: number, y: number, rz = 0): void => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.032), brassParty);
+        m.position.set(x, y, 0.478);
+        m.rotation.z = rz;
+        this.glassesGroup.add(m);
+      };
+
+      // Eye-framing '0' (left eye) and stylized '2' / round lens (right eye) with 2-0-2-7 silhouette!
+      // Far-left '2'
+      seg(0.11, 0.026, -0.315, 0.515);
+      seg(0.026, 0.075, -0.273, 0.48);
+      seg(0.11, 0.026, -0.315, 0.445);
+      seg(0.026, 0.075, -0.357, 0.408);
+      seg(0.11, 0.026, -0.315, 0.372);
+
+      // Left eye '0' ring + lens
+      const ring0 = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.02, 8, 20), brassParty);
+      ring0.position.set(-0.145, 0.442, 0.478);
+      const lensL = new THREE.Mesh(new THREE.CircleGeometry(0.095, 16), partyLens);
+      lensL.position.set(-0.145, 0.442, 0.472);
+      this.glassesGroup.add(ring0, lensL);
+
+      // Bridge connecting 0 and 2
+      seg(0.075, 0.024, 0.0, 0.445);
+
+      // Right eye framed '2' + tinted lens
+      const ringR = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.02, 8, 20), brassParty);
+      ringR.position.set(0.145, 0.442, 0.478);
+      const lensR = new THREE.Mesh(new THREE.CircleGeometry(0.095, 16), partyLens);
+      lensR.position.set(0.145, 0.442, 0.472);
+      this.glassesGroup.add(ringR, lensR);
+      // Small '2' bar crest atop right eye ring
+      seg(0.12, 0.024, 0.145, 0.545);
+
+      // Far-right '7'
+      seg(0.12, 0.028, 0.315, 0.515);
+      seg(0.028, 0.165, 0.325, 0.442, -0.36);
+
+      // Festive crimson corner stars + brass temple arms
+      for (const side of [-1, 1]) {
+        const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.028), rubyAccent);
+        star.position.set(side * 0.38, 0.52, 0.485);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.024, 0.32), brassParty);
+        arm.position.set(side * 0.34, 0.45, 0.32);
+        arm.rotation.y = side * -0.42;
+        this.glassesGroup.add(star, arm);
+      }
+      return;
+    }
 
     if (glassesStyle === 4) {
       // Ski goggles resting on face
@@ -1348,7 +1721,7 @@ export class ChibiAvatarMesh {
 
     const hairMat = makeStd(hairColor, 0.8);
     // Slightly flatten top cap when wearing a covering hat
-    const coveredByHat = [1, 2, 3, 6, 7, 9, 11, 12, 13, 15].includes(hatStyle);
+    const coveredByHat = [1, 2, 3, 6, 7, 9, 11, 12, 13, 15, 18].includes(hatStyle);
 
     // Base hair dome wrapping back & sides
     const domeScaleY = coveredByHat ? 0.72 : 0.96;
@@ -1496,7 +1869,8 @@ export class ChibiAvatarMesh {
   }
 
   private buildHat(): void {
-    const { hatStyle, hatColor, topAccent } = this.config;
+    const hatStyle = Math.max(0, Math.min(23, Math.floor(this.config.hatStyle || 0)));
+    const { hatColor, topAccent } = this.config;
     if (hatStyle === 0) return;
 
     const hatMat = makeStd(hatColor, 0.8);
@@ -1698,6 +2072,379 @@ export class ChibiAvatarMesh {
         const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.382, 0.378, 0.08, 22), makeStd('#C24136', 0.5));
         ribbon.position.set(0, 0.72, 0);
         this.hatGroup.add(brim, top, ribbon);
+        break;
+      }
+      case 16: { // Sahanda Yumurta (Fried egg sizzling on head!)
+        const eggWhiteMat = makeStd('#FAF5EA', 0.42, 0.02);
+        const crispyRimMat = makeStd('#D4A259', 0.78, 0.04);
+        const yolkMat = makeStd('#F4A51C', 0.16, 0.08, { emissive: '#D48010', emissiveIntensity: 0.12 });
+        const pepperMat = makeStd('#23201E', 0.9);
+        const herbMat = makeStd('#2D5447', 0.85);
+
+        const whiteBlobs: [number, number, number, number, number][] = [
+          [0, 0.865, 0, 0.3, 0.055],
+          [-0.17, 0.84, 0.11, 0.17, 0.045],
+          [0.19, 0.835, -0.09, 0.18, 0.045],
+          [-0.13, 0.835, -0.15, 0.16, 0.042],
+          [0.15, 0.84, 0.16, 0.15, 0.042],
+        ];
+        for (const [bx, by, bz, r, sy] of whiteBlobs) {
+          const blob = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), eggWhiteMat);
+          blob.scale.set(1.0, sy / r, 1.0);
+          blob.position.set(bx, by, bz);
+          this.hatGroup.add(blob);
+        }
+
+        // Subtle golden crispy fried edge
+        const crispyEdge = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.016, 6, 22), crispyRimMat);
+        crispyEdge.rotation.x = Math.PI / 2;
+        crispyEdge.position.set(0.01, 0.855, 0.01);
+        crispyEdge.scale.set(1.06, 0.96, 1);
+        this.hatGroup.add(crispyEdge);
+
+        // Plump sunny-side-up yolk + glossy specular highlight
+        const yolk = new THREE.Mesh(new THREE.SphereGeometry(0.145, 18, 14), yolkMat);
+        yolk.scale.set(1.0, 0.56, 1.0);
+        yolk.position.set(0.03, 0.91, 0.02);
+        const shine = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), makeStd('#FFFDF7', 0.1));
+        shine.scale.set(1.2, 0.45, 0.8);
+        shine.position.set(-0.015, 0.985, 0.07);
+        this.hatGroup.add(yolk, shine);
+
+        // Black pepper & parsley flecks
+        const specks: [number, number, number, boolean][] = [
+          [-0.14, 0.888, 0.08, false],
+          [0.18, 0.882, -0.04, true],
+          [-0.08, 0.886, -0.14, false],
+          [0.12, 0.885, 0.14, true],
+        ];
+        for (const [sx, sy, sz, isHerb] of specks) {
+          const sp = new THREE.Mesh(
+            new THREE.BoxGeometry(0.022, 0.01, 0.022),
+            isHerb ? herbMat : pepperMat
+          );
+          sp.position.set(sx, sy, sz);
+          sp.rotation.y = sx * 4;
+          this.hatGroup.add(sp);
+        }
+        break;
+      }
+      case 17: { // Tuvalet Kağıdı (Toilet paper roll with fluttering paper tail!)
+        const paperMat = makeStd('#F4EFE6', 0.92, 0.01);
+        const cardboardMat = makeStd('#B5895A', 0.88);
+        const innerVoidMat = makeStd('#2B231D', 0.95);
+        const perfMat = makeStd('#D8D0C2', 0.95);
+
+        const rollGroup = new THREE.Group();
+        rollGroup.position.set(0, 0.99, -0.01);
+        rollGroup.rotation.z = -0.08;
+
+        const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.3, 24), paperMat);
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.305, 16), cardboardMat);
+        const innerHole = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.31, 14), innerVoidMat);
+        rollGroup.add(roll, tube, innerHole);
+
+        // Subtle quilted paper rings
+        for (const ry of [-0.07, 0.07]) {
+          const ridge = new THREE.Mesh(new THREE.TorusGeometry(0.241, 0.008, 6, 22), perfMat);
+          ridge.rotation.x = Math.PI / 2;
+          ridge.position.y = ry;
+          rollGroup.add(ridge);
+        }
+
+        // Fluttering perforated toilet paper tail!
+        const tailPivot = new THREE.Group();
+        tailPivot.position.set(0.23, 0.06, -0.04);
+        const sheet1 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.22, 0.22), paperMat);
+        sheet1.position.set(0.01, -0.11, 0);
+        const perfLine = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.012, 0.222), perfMat);
+        perfLine.position.set(0.01, -0.22, 0);
+        const sheet2 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.2, 0.22), paperMat);
+        sheet2.position.set(0.028, -0.32, 0);
+        sheet2.rotation.z = 0.14;
+        tailPivot.add(sheet1, perfLine, sheet2);
+        rollGroup.add(tailPivot);
+
+        this.hatGroup.add(rollGroup);
+        this.wackyTpTailPivot = tailPivot;
+        break;
+      }
+      case 18: { // Trafik Konisi (Orange-white safety cone!)
+        const coneOrange = makeStd('#EC5D1A', 0.52, 0.06);
+        const stripeWhite = makeStd('#F4EFE6', 0.32, 0.12, { emissive: '#FFF4DC', emissiveIntensity: 0.16 });
+        const rubberBase = makeStd('#1C2128', 0.88, 0.05);
+
+        const coneGroup = new THREE.Group();
+        coneGroup.position.set(0, 0.72, 0);
+        coneGroup.rotation.z = 0.07;
+        coneGroup.rotation.x = -0.04;
+
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.065, 0.68), rubberBase);
+        const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.024, 0.62), coneOrange);
+        baseTrim.position.y = 0.042;
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.285, 0.62, 20), coneOrange);
+        body.position.y = 0.35;
+        const stripeLow = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.225, 0.11, 20), stripeWhite);
+        stripeLow.position.y = 0.23;
+        const stripeHigh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.148, 0.1, 20), stripeWhite);
+        stripeHigh.position.y = 0.44;
+
+        coneGroup.add(base, baseTrim, body, stripeLow, stripeHigh);
+        this.hatGroup.add(coneGroup);
+        break;
+      }
+      case 19: { // Kafada Filiz (Cute sprouting plant leaf!)
+        const soilMat = makeStd('#5C3A28', 0.94);
+        const stemMat = makeStd('#3E7E4F', 0.72);
+        const leafMat = makeStd('#4CA867', 0.58);
+        const leafDarkMat = makeStd('#2D5447', 0.68);
+
+        const mound = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), soilMat);
+        mound.scale.set(1.2, 0.42, 1.2);
+        mound.position.set(0, 0.86, 0);
+        this.hatGroup.add(mound);
+
+        const sproutPivot = new THREE.Group();
+        sproutPivot.position.set(0, 0.86, 0);
+
+        const stem1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.032, 0.18, 8), stemMat);
+        stem1.position.set(0, 0.09, 0);
+        stem1.rotation.z = 0.08;
+        const stem2 = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.15, 8), stemMat);
+        stem2.position.set(-0.015, 0.22, 0);
+        stem2.rotation.z = -0.14;
+        sproutPivot.add(stem1, stem2);
+
+        // Two plump stylized cartoon leaves fanning symmetrically
+        for (const side of [-1, 1]) {
+          const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.135, 14, 10), side < 0 ? leafMat : leafDarkMat);
+          leaf.scale.set(1.38, 0.24, 0.76);
+          leaf.position.set(side * 0.155, 0.305, 0);
+          leaf.rotation.z = side * 0.38;
+          leaf.rotation.y = side * -0.18;
+          sproutPivot.add(leaf);
+        }
+
+        const dewBud = new THREE.Mesh(
+          new THREE.SphereGeometry(0.03, 10, 8),
+          makeStd('#D4A259', 0.22, 0.6, { emissive: '#D4A259', emissiveIntensity: 0.35 })
+        );
+        dewBud.position.set(0, 0.295, 0);
+        sproutPivot.add(dewBud);
+
+        this.hatGroup.add(sproutPivot);
+        this.wackySproutPivot = sproutPivot;
+        break;
+      }
+      case 20: { // Peynir Dilimi (Swiss cheese wedge with holes!)
+        const cheeseMat = makeStd('#F2C14E', 0.64, 0.04);
+        const rindMat = makeStd('#D4A259', 0.76, 0.05);
+        const holeMat = makeStd('#B87B1E', 0.88, 0.02);
+
+        const wedgeShape = new THREE.Shape();
+        wedgeShape.moveTo(0, 0);
+        wedgeShape.lineTo(0.48, 0.16);
+        wedgeShape.lineTo(0.48, -0.16);
+        wedgeShape.closePath();
+
+        const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, {
+          depth: 0.24,
+          bevelEnabled: true,
+          bevelThickness: 0.018,
+          bevelSize: 0.016,
+          bevelSegments: 2,
+        });
+        wedgeGeo.center();
+
+        const cheeseGroup = new THREE.Group();
+        cheeseGroup.position.set(0, 0.96, 0.02);
+        cheeseGroup.rotation.x = -Math.PI / 2;
+        cheeseGroup.rotation.z = 0.42;
+        cheeseGroup.rotation.y = -0.12;
+
+        const wedge = new THREE.Mesh(wedgeGeo, cheeseMat);
+        cheeseGroup.add(wedge);
+
+        // Golden cheese rind along the back arc
+        const rind = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.34, 0.26), rindMat);
+        rind.position.set(0.245, 0, 0);
+        cheeseGroup.add(rind);
+
+        // Classic cartoon Swiss cheese holes on top & sides
+        const holes: [number, number, number, number][] = [
+          [0.04, 0.03, 0.125, 0.048],
+          [0.14, -0.06, 0.125, 0.038],
+          [-0.08, -0.01, 0.125, 0.03],
+          [0.11, 0.11, 0.02, 0.042],
+          [0.02, -0.08, -0.02, 0.036],
+        ];
+        for (const [hx, hy, hz, hr] of holes) {
+          const hole = new THREE.Mesh(new THREE.SphereGeometry(hr, 10, 8), holeMat);
+          hole.scale.set(1, 1, 0.48);
+          hole.position.set(hx, hy, hz);
+          cheeseGroup.add(hole);
+        }
+
+        this.hatGroup.add(cheeseGroup);
+        break;
+      }
+      case 21: { // Mini UFO Anteni (Glowing alien saucer/antenna!)
+        const saucerMetal = makeStd('#2C3542', 0.28, 0.82);
+        const alienDomeMat = new THREE.MeshStandardMaterial({
+          color: '#7CE8B5',
+          transparent: true,
+          opacity: 0.68,
+          roughness: 0.12,
+          metalness: 0.15,
+          emissive: '#38B87C',
+          emissiveIntensity: 0.45,
+        });
+        const orbMat = makeStd('#B6FFE0', 0.15, 0.1, { emissive: '#4CE09B', emissiveIntensity: 1.4 });
+        this.wackyUfoOrbMat = orbMat;
+
+        // Antenna mount on top of head
+        const basePad = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.04, 14), darkMat);
+        basePad.position.set(0, 0.86, 0);
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.22, 8), goldMat);
+        mast.position.set(0, 0.97, 0);
+        this.hatGroup.add(basePad, mast);
+
+        // Hovering mini UFO saucer pivot!
+        const ufoPivot = new THREE.Group();
+        ufoPivot.position.set(0, 1.12, 0);
+
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.08, 22), saucerMetal);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.022, 8, 24), goldMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.y = -0.02;
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(0.17, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+          alienDomeMat
+        );
+        dome.position.y = 0.03;
+        const alienCore = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), orbMat);
+        alienCore.position.y = 0.09;
+
+        ufoPivot.add(disc, rim, dome, alienCore);
+
+        // 6 glowing UFO rim beacons
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2;
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), orbMat);
+          bulb.position.set(Math.cos(ang) * 0.31, -0.018, Math.sin(ang) * 0.31);
+          ufoPivot.add(bulb);
+        }
+
+        // Translucent tractor beam cone shining onto head
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: '#6CF2B8',
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const beam = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.28, 16, 1, true), beamMat);
+        beam.position.y = -0.17;
+        beam.userData.noShadow = true;
+        ufoPivot.add(beam);
+
+        this.hatGroup.add(ufoPivot);
+        this.wackyUfoPivot = ufoPivot;
+        break;
+      }
+      case 22: { // Muz Kabuğu (Peeled cartoon banana peel!)
+        const peelYellow = makeStd('#F2C94C', 0.48, 0.04);
+        const peelInner = makeStd('#FAF2D8', 0.78);
+        const stemBrown = makeStd('#4A3123', 0.86);
+
+        // Central banana crown + brown stem tip
+        const apex = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), peelYellow);
+        apex.position.set(0, 0.98, 0);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.042, 0.13, 10), stemBrown);
+        stem.position.set(0.02, 1.09, -0.01);
+        stem.rotation.z = -0.22;
+        this.hatGroup.add(apex, stem);
+
+        // 4 curved drooping banana peel petals draping over the head
+        for (let i = 0; i < 4; i++) {
+          const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+          const petalGroup = new THREE.Group();
+          petalGroup.position.set(0, 0.97, 0);
+          petalGroup.rotation.y = ang;
+
+          const upper = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.34, 0.036), peelYellow);
+          upper.position.set(0.2, -0.09, 0);
+          upper.rotation.z = -0.92;
+          const inner = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.3, 0.018), peelInner);
+          inner.position.set(0.185, -0.1, 0);
+          inner.rotation.z = -0.92;
+          const tip = new THREE.Mesh(new THREE.ConeGeometry(0.072, 0.22, 6), peelYellow);
+          tip.position.set(0.41, -0.21, 0);
+          tip.rotation.z = -2.18;
+          const tipSpot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), stemBrown);
+          tipSpot.position.set(0.49, -0.26, 0);
+
+          petalGroup.add(upper, inner, tip, tipSpot);
+          this.hatGroup.add(petalGroup);
+        }
+        break;
+      }
+      case 23: { // Peynirli Tost / Döner Külahı (Wacky winter snack hat!)
+        const paperWrap = makeStd('#F4EFE6', 0.88);
+        const stripeRed = makeStd('#C24136', 0.72);
+        const toastGold = makeStd('#D4A259', 0.74);
+        const donerMeat = makeStd('#7C4326', 0.78);
+        const meltyCheese = makeStd('#F2C14E', 0.36, 0.05);
+        const lettuceGreen = makeStd('#2D5447', 0.74);
+
+        const snackGroup = new THREE.Group();
+        snackGroup.position.set(0.02, 0.94, 0.02);
+        snackGroup.rotation.z = -0.18;
+        snackGroup.rotation.x = 0.06;
+
+        // Street-food paper cone wrapper
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.44, 18), paperWrap);
+        cone.rotation.x = Math.PI;
+        cone.position.y = 0.06;
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.165, 0.07, 18), stripeRed);
+        band.position.y = 0.11;
+        const goldBand = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.155, 0.026, 18), goldMat);
+        goldBand.position.y = 0.065;
+        snackGroup.add(cone, band, goldBand);
+
+        // Toasted golden bread/lavash slices + savory döner & melty cheese stuffing
+        const toastL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.18, 0.055), toastGold);
+        toastL.position.set(-0.04, 0.28, 0.08);
+        toastL.rotation.x = 0.22;
+        const toastR = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.18, 0.055), toastGold);
+        toastR.position.set(0.04, 0.28, -0.08);
+        toastR.rotation.x = -0.22;
+        const meatMound = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), donerMeat);
+        meatMound.scale.set(1.1, 0.78, 0.9);
+        meatMound.position.set(0, 0.3, 0);
+        snackGroup.add(toastL, toastR, meatMound);
+
+        // Dripping melty kaşar cheese corners
+        for (const sx of [-0.13, 0.12]) {
+          const cheeseSlice = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.14), meltyCheese);
+          cheeseSlice.position.set(sx, 0.26, sx * 0.35);
+          cheeseSlice.rotation.z = sx * -1.4;
+          snackGroup.add(cheeseSlice);
+        }
+
+        // Crisp lettuce & tomato slices peeking out the top
+        for (const lx of [-0.14, 0, 0.14]) {
+          const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), lettuceGreen);
+          leaf.scale.set(1.1, 0.45, 0.9);
+          leaf.position.set(lx, 0.36, 0.04);
+          snackGroup.add(leaf);
+        }
+        const tomato = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.028, 14), stripeRed);
+        tomato.rotation.x = Math.PI * 0.38;
+        tomato.position.set(0.06, 0.39, 0.06);
+        snackGroup.add(tomato);
+
+        this.hatGroup.add(snackGroup);
         break;
       }
     }
@@ -2706,6 +3453,42 @@ export class ChibiAvatarMesh {
       const wind = Math.min(1, speed / 5);
       this.scarfTailPivot.rotation.x = 0.08 + wind * 0.55 + Math.sin(time * (4.2 + wind * 6)) * (0.08 + wind * 0.14);
       this.scarfTailPivot.rotation.z = Math.sin(time * (2.9 + wind * 4)) * (0.06 + wind * 0.12);
+    }
+
+    // Playful wacky cosmetic animations!
+    if (this.wackyTpTailPivot) {
+      const wind = Math.min(1, speed / 4.5);
+      this.wackyTpTailPivot.rotation.z = 0.08 + wind * 0.42 + Math.sin(time * (5.2 + wind * 6)) * (0.12 + wind * 0.16);
+      this.wackyTpTailPivot.rotation.x = Math.cos(time * (3.8 + wind * 4)) * (0.08 + wind * 0.1);
+    }
+    if (this.wackySproutPivot) {
+      const bounce = Math.min(1, speed / 4.5);
+      this.wackySproutPivot.rotation.z = Math.sin(time * (3.4 + bounce * 5.5)) * (0.12 + bounce * 0.16);
+      this.wackySproutPivot.rotation.x = Math.cos(time * (2.6 + bounce * 4.5)) * (0.08 + bounce * 0.12);
+    }
+    if (this.wackyUfoPivot) {
+      this.wackyUfoPivot.position.y = 1.12 + Math.sin(time * 3.8) * 0.042;
+      this.wackyUfoPivot.rotation.y = time * 1.6;
+      this.wackyUfoPivot.rotation.z = Math.sin(time * 2.4) * 0.09;
+      if (this.wackyUfoOrbMat) {
+        this.wackyUfoOrbMat.emissiveIntensity = 1.1 + Math.sin(time * 6.5) * 0.55;
+      }
+    }
+    if (this.wackyGooglyPupilL && this.wackyGooglyPupilR) {
+      const wobbleRate = 3.2 + Math.min(1, speed / 4) * 6.5;
+      this.wackyGooglyPupilL.position.x = -0.165 + Math.cos(time * wobbleRate) * 0.045;
+      this.wackyGooglyPupilL.position.y = 0.435 + Math.sin(time * wobbleRate * 1.3) * 0.045;
+      this.wackyGooglyPupilR.position.x = 0.165 + Math.sin(time * wobbleRate * 1.15) * 0.038;
+      this.wackyGooglyPupilR.position.y = 0.445 + Math.cos(time * wobbleRate * 0.9) * 0.038;
+    }
+    if (this.wackyMiniTwinPivot) {
+      const pace = Math.min(1, speed / 4.2);
+      this.wackyMiniTwinPivot.position.y = 0.64 + Math.abs(Math.sin(time * (3.6 + pace * 6.5))) * (0.025 + pace * 0.045);
+      this.wackyMiniTwinPivot.rotation.z = Math.sin(time * (2.8 + pace * 4.5)) * (0.07 + pace * 0.1);
+    }
+    if (this.wackyTeapotSteamPivot) {
+      this.wackyTeapotSteamPivot.position.y = 0.84 + Math.sin(time * 4.2) * 0.035;
+      this.wackyTeapotSteamPivot.rotation.y = time * 1.2;
     }
   }
 

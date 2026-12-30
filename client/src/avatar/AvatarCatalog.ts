@@ -111,6 +111,9 @@ export const GLASSES_STYLES: NamedOption[] = [
   { id: 4, label: 'Kayak Gözlüğü' },
   { id: 5, label: 'Kalp Çerçeve' },
   { id: 6, label: 'Monokl (Altın)' },
+  { id: 7, label: 'Şaşı Googly Gözler' },
+  { id: 8, label: 'Piksel Thug-Life' },
+  { id: 9, label: '2027 Parti Gözlüğü' },
 ];
 
 export const HAT_STYLES: NamedOption[] = [
@@ -130,6 +133,14 @@ export const HAT_STYLES: NamedOption[] = [
   { id: 13, label: 'Kulaklı Kalpak' },
   { id: 14, label: 'Yılbaşı Çanı Tacı' },
   { id: 15, label: 'Silindir Şapka' },
+  { id: 16, label: 'Sahanda Yumurta' },
+  { id: 17, label: 'Tuvalet Kağıdı' },
+  { id: 18, label: 'Trafik Konisi' },
+  { id: 19, label: 'Kafada Filiz' },
+  { id: 20, label: 'Peynir Dilimi' },
+  { id: 21, label: 'Mini UFO Anteni' },
+  { id: 22, label: 'Muz Kabuğu' },
+  { id: 23, label: 'Peynirli Tost / Döner Külahı' },
 ];
 
 export const HAT_COLORS: ColorOption[] = [
@@ -251,6 +262,9 @@ export const BACK_ACCESSORIES: NamedOption[] = [
   { id: 6, label: 'Hediye Çuvalı' },
   { id: 7, label: 'Mini Jet Çantası' },
   { id: 8, label: 'Fenerli Kamp Çantası' },
+  { id: 9, label: 'Mini İkiz Chibi' },
+  { id: 10, label: 'Çaydanlık Jetpack' },
+  { id: 11, label: 'Dev Kardan Adam Çantası' },
 ];
 
 export const PET_OPTIONS: PetOption[] = [

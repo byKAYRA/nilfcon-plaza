@@ -215,6 +215,7 @@ export const App: React.FC = () => {
           <span>{tableBar.title}</span>
           {tableBar.kind === 'kahvehane' && tableBar.gameType === 'okey' && (
             <>
+              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('start')}>Başlat</button>
               <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('practice')}>Pratik</button>
               <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('sort_series')}>Seri Diz</button>
               <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('sort_pairs')}>Çift Diz</button>
@@ -222,10 +223,20 @@ export const App: React.FC = () => {
             </>
           )}
           {tableBar.kind === 'kahvehane' && tableBar.gameType === 'tavla' && (
-            <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('roll')}>Zar At</button>
+            <>
+              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('start')}>Başlat</button>
+              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('practice')}>Aynı Ekranda</button>
+              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('roll')}>Zar At</button>
+            </>
+          )}
+          {tableBar.kind === 'kahvehane' && (tableBar.gameType === 'pisti' || tableBar.gameType === 'batak') && (
+            <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('start')}>Eli Başlat</button>
           )}
           {tableBar.kind === 'arcade' && (
-            <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.arcade3D.setMode('solo_practice')}>Solo Antrenman</button>
+            <>
+              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.arcade3D.setMode('pvp')}>PvP</button>
+              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.arcade3D.setMode('solo_practice')}>Solo Antrenman</button>
+            </>
           )}
           {tableBar.kind === 'dj_deck' && (
             <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => setYtModalOpen(true)}>YouTube Linki</button>

@@ -17,13 +17,16 @@ interface Spark {
   active: boolean;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
-  color: THREE.Color;
+  startColor: THREE.Color;
+  endColor: THREE.Color;
   age: number;
   maxAge: number;
   size: number;
   gravity: number;
   drag: number;
   flicker: boolean;
+  shedTrail: boolean;
+  trailAccum: number;
 }
 
 interface ConfettiPiece {
@@ -38,47 +41,112 @@ interface ConfettiPiece {
   phase: number;
 }
 
-const SNOW_COUNT = 2200;
+const SNOW_COUNT = 2600;
 const SNOW_BOX_X = 96;
 const SNOW_BOX_Z = 96;
 const SNOW_BOX_Y = 34;
 
-const MAX_SPARKS = 2400;
+const MAX_SPARKS = 3600;
 const MAX_CONFETTI = 260;
 
+// Plaza street lamp lantern positions (matching PlazaTerrain street lamp lanterns at y = 4.86)
+const STREET_LAMP_POSITIONS: THREE.Vector3[] = [
+  new THREE.Vector3(-16.5, 4.86, 22.0),
+  new THREE.Vector3(16.5, 4.86, 22.0),
+  new THREE.Vector3(-20.5, 4.86, 5.5),
+  new THREE.Vector3(20.5, 4.86, 5.5),
+  new THREE.Vector3(-4.8, 4.86, -4.0),
+  new THREE.Vector3(4.8, 4.86, -4.0),
+  new THREE.Vector3(-4.8, 4.86, -13.5),
+  new THREE.Vector3(4.8, 4.86, -13.5),
+];
+
 const PALETTE_COLORS: Record<Exclude<FireworkPalette, 'mixed'>, number[]> = {
-  gold: [0xffd86b, 0xffb347, 0xfff3c4, 0xe89c31],
-  crimson: [0xff4b4b, 0xe62e4d, 0xff8a75, 0xffd166],
-  emerald: [0x2ee59d, 0x16a374, 0xa7f3d0, 0xfde68a],
+  gold: [0xffdf80, 0xd4a259, 0xfff4d2, 0xe8a038],
+  crimson: [0xff5c54, 0xc24136, 0xff937e, 0xffd37a],
+  emerald: [0x3be8a4, 0x2d5447, 0x9ef0cb, 0xfde68a],
 };
 
-const ALL_CONFETTI_COLORS = [0xd4a259, 0xc24136, 0x2d8a68, 0xfef3c7, 0x7fb7be, 0xf472b6, 0x60a5fa];
+const PALETTE_COOL_END: Record<Exclude<FireworkPalette, 'mixed'>, number> = {
+  gold: 0x8f4e18,
+  crimson: 0x6e1b1e,
+  emerald: 0x164236,
+};
+
+const ALL_CONFETTI_COLORS = [0xd4a259, 0xc24136, 0x2d5447, 0xf4efe6, 0x7fb7be, 0xe8a468, 0x86c5a8];
 
 const SNOW_VERT = /* glsl */ `
 attribute float aSize;
 attribute float aPhase;
+attribute float aLayer;
+uniform float uTime;
+uniform vec3 uLampPositions[8];
+
 varying float vAlpha;
+varying float vLampGlow;
+varying float vGlint;
+varying float vLayer;
 
 void main() {
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
   float dist = max(1.0, -mvPosition.z);
-  gl_PointSize = clamp(aSize * (290.0 / dist), 1.5, 16.0);
-  float fadeDist = 1.0 - smoothstep(26.0, 52.0, dist);
-  float fadeGround = smoothstep(0.0, 1.2, position.y);
-  vAlpha = (0.45 + 0.35 * sin(aPhase)) * fadeDist * fadeGround;
+
+  // Depth-layered sizing: far fine powder, mid flakes, near soft bokeh discs
+  float layerScale = aLayer > 1.5 ? 1.55 : (aLayer > 0.5 ? 1.0 : 0.68);
+  gl_PointSize = clamp(aSize * layerScale * (310.0 / dist), 2.0, 26.0);
+
+  // Smooth distance & ground fades
+  float nearFade = smoothstep(0.9, 2.8, dist);
+  float farFade = 1.0 - smoothstep(24.0, 54.0, dist);
+  float groundFade = smoothstep(0.0, 1.25, position.y);
+
+  // Subtle warm glow & crystal glint when passing near plaza street lamps
+  float lampProx = 0.0;
+  for (int i = 0; i < 8; i++) {
+    vec3 d = position - uLampPositions[i];
+    float d2 = dot(d, d);
+    // Warm halo within ~7.8m of each lantern
+    lampProx = max(lampProx, exp(-d2 * 0.042));
+  }
+
+  // Transient crystalline sparkle glint triggered near lamps
+  float glintWave = sin(uTime * 6.5 + aPhase * 5.7) * sin(uTime * 4.1 - aPhase * 3.1);
+  vGlint = lampProx * smoothstep(0.55, 0.98, glintWave);
+  vLampGlow = lampProx;
+  vLayer = aLayer;
+
+  float baseAlpha = aLayer > 1.5 ? 0.52 : (aLayer > 0.5 ? 0.68 : 0.48);
+  float shimmer = 0.78 + 0.22 * sin(aPhase + uTime * 1.4);
+  vAlpha = (baseAlpha * shimmer + vGlint * 0.35) * nearFade * farFade * groundFade;
+
   gl_Position = projectionMatrix * mvPosition;
 }
 `;
 
 const SNOW_FRAG = /* glsl */ `
+uniform sampler2D uBokehTex;
 varying float vAlpha;
+varying float vLampGlow;
+varying float vGlint;
+varying float vLayer;
 
 void main() {
-  vec2 cxy = 2.0 * gl_PointCoord - 1.0;
-  float r = dot(cxy, cxy);
-  if (r > 1.0) discard;
-  float soft = pow(1.0 - r, 1.75);
-  gl_FragColor = vec4(0.95, 0.97, 1.0, soft * vAlpha);
+  vec4 tex = texture2D(uBokehTex, gl_PointCoord);
+  if (tex.a < 0.01) discard;
+
+  // Editorial winter ivory (#F4EFE6) warming to antique lantern gold (#D4A259 / #FFE2A0) near street lamps
+  vec3 coolSnow = mix(vec3(0.88, 0.92, 0.98), vec3(0.96, 0.94, 0.90), step(0.5, vLayer));
+  vec3 warmLamp = vec3(1.0, 0.86, 0.58);
+  vec3 col = mix(coolSnow, warmLamp, clamp(vLampGlow * 0.78, 0.0, 1.0));
+
+  // Crisp diamond-like center sparkle when glinting near a lamp
+  vec2 centered = gl_PointCoord - 0.5;
+  float starCross = exp(-abs(centered.x) * 24.0) * exp(-abs(centered.y) * 6.0)
+                  + exp(-abs(centered.y) * 24.0) * exp(-abs(centered.x) * 6.0);
+  col += vec3(1.0, 0.93, 0.76) * (vGlint * (0.65 + starCross * 0.85));
+
+  float alpha = tex.a * vAlpha;
+  gl_FragColor = vec4(col, alpha);
 }
 `;
 
@@ -94,7 +162,7 @@ void main() {
   vColor = aColor;
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
   float dist = max(2.0, -mvPosition.z);
-  gl_PointSize = clamp(aSize * (420.0 / dist), 1.0, 28.0);
+  gl_PointSize = clamp(aSize * (430.0 / dist), 1.0, 30.0);
   gl_Position = projectionMatrix * mvPosition;
 }
 `;
@@ -107,19 +175,49 @@ void main() {
   vec2 cxy = 2.0 * gl_PointCoord - 1.0;
   float r = dot(cxy, cxy);
   if (r > 1.0) discard;
-  float core = exp(-r * 5.2);
-  float halo = pow(1.0 - r, 2.0) * 0.72;
-  gl_FragColor = vec4(vColor * (1.25 * core + halo), (core + halo) * vAlpha);
+  float core = exp(-r * 6.0);
+  float halo = pow(1.0 - r, 2.3) * 0.76;
+  vec3 hotCore = mix(vColor, vec3(1.0, 0.98, 0.92), core * 0.45);
+  gl_FragColor = vec4(hotCore * (1.3 * core + halo), (core + halo) * vAlpha);
 }
 `;
+
+function createSnowBokehTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const half = size * 0.5;
+
+  // Soft glowing radial bokeh disc with subtle frosted outer ring
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.28, 'rgba(252, 250, 246, 0.90)');
+  grad.addColorStop(0.56, 'rgba(244, 239, 230, 0.46)');
+  grad.addColorStop(0.76, 'rgba(244, 239, 230, 0.22)');
+  grad.addColorStop(0.88, 'rgba(255, 250, 240, 0.14)');
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 export class WeatherAndFireworks {
   private readonly scene: THREE.Scene;
 
   // Snowfall
   private readonly snowPoints: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly snowBokehTex: THREE.CanvasTexture;
   private readonly snowPositions: Float32Array;
   private readonly snowPhases: Float32Array;
+  private readonly snowLayers: Float32Array;
   private readonly snowSpeeds: Float32Array;
   private readonly snowDrifts: Float32Array;
 
@@ -131,6 +229,8 @@ export class WeatherAndFireworks {
   private readonly sparkAlphaArr: Float32Array;
   private readonly sparks: Spark[] = [];
   private sparkCursor = 0;
+  private readonly tmpColor = new THREE.Color();
+  private readonly tmpTrailVel = new THREE.Vector3();
 
   private readonly rockets: Rocket[] = [];
   private readonly flashLight: THREE.PointLight;
@@ -149,10 +249,11 @@ export class WeatherAndFireworks {
   constructor(scene: THREE.Scene) {
     this.scene = scene;
 
-    // --- 1. Snowfall (2200 GPU points) ---
+    // --- 1. Layered Bokeh Snowfall (2600 GPU points across 3 depth layers) ---
     this.snowPositions = new Float32Array(SNOW_COUNT * 3);
     const snowSizes = new Float32Array(SNOW_COUNT);
     this.snowPhases = new Float32Array(SNOW_COUNT);
+    this.snowLayers = new Float32Array(SNOW_COUNT);
     this.snowSpeeds = new Float32Array(SNOW_COUNT);
     this.snowDrifts = new Float32Array(SNOW_COUNT);
 
@@ -160,22 +261,48 @@ export class WeatherAndFireworks {
       this.snowPositions[i * 3] = (Math.random() - 0.5) * SNOW_BOX_X;
       this.snowPositions[i * 3 + 1] = Math.random() * SNOW_BOX_Y;
       this.snowPositions[i * 3 + 2] = (Math.random() - 0.5) * SNOW_BOX_Z;
-      snowSizes[i] = 0.55 + Math.random() * 1.15;
+
+      // 38% fine distant powder (0), 44% mid-ground flakes (1), 18% soft foreground bokeh (2)
+      const r = Math.random();
+      const layer = r < 0.38 ? 0 : r < 0.82 ? 1 : 2;
+      this.snowLayers[i] = layer;
+
+      if (layer === 0) {
+        snowSizes[i] = 0.55 + Math.random() * 0.45;
+        this.snowSpeeds[i] = 0.72 + Math.random() * 0.58;
+        this.snowDrifts[i] = 0.45 + Math.random() * 0.55;
+      } else if (layer === 1) {
+        snowSizes[i] = 0.9 + Math.random() * 0.7;
+        this.snowSpeeds[i] = 1.1 + Math.random() * 0.95;
+        this.snowDrifts[i] = 0.7 + Math.random() * 0.85;
+      } else {
+        snowSizes[i] = 1.45 + Math.random() * 0.85;
+        this.snowSpeeds[i] = 1.45 + Math.random() * 1.05;
+        this.snowDrifts[i] = 0.95 + Math.random() * 1.05;
+      }
+
       this.snowPhases[i] = Math.random() * Math.PI * 2;
-      this.snowSpeeds[i] = 1.05 + Math.random() * 1.45;
-      this.snowDrifts[i] = 0.4 + Math.random() * 0.9;
     }
 
     const snowGeo = new THREE.BufferGeometry();
     snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
     snowGeo.setAttribute('aSize', new THREE.BufferAttribute(snowSizes, 1));
     snowGeo.setAttribute('aPhase', new THREE.BufferAttribute(this.snowPhases, 1));
+    snowGeo.setAttribute('aLayer', new THREE.BufferAttribute(this.snowLayers, 1));
+
+    this.snowBokehTex = createSnowBokehTexture();
 
     const snowMat = new THREE.ShaderMaterial({
       vertexShader: SNOW_VERT,
       fragmentShader: SNOW_FRAG,
+      uniforms: {
+        uTime: { value: 0 },
+        uBokehTex: { value: this.snowBokehTex },
+        uLampPositions: { value: STREET_LAMP_POSITIONS },
+      },
       transparent: true,
       depthWrite: false,
+      blending: THREE.NormalBlending,
     });
 
     this.snowPoints = new THREE.Points(snowGeo, snowMat);
@@ -195,13 +322,16 @@ export class WeatherAndFireworks {
         active: false,
         pos: new THREE.Vector3(0, -999, 0),
         vel: new THREE.Vector3(),
-        color: new THREE.Color(0xffffff),
+        startColor: new THREE.Color(0xffffff),
+        endColor: new THREE.Color(0xd4a259),
         age: 0,
         maxAge: 1,
         size: 1,
         gravity: 3.5,
         drag: 0.98,
         flicker: false,
+        shedTrail: false,
+        trailAccum: 0,
       });
     }
 
@@ -274,7 +404,9 @@ export class WeatherAndFireworks {
     size: number,
     gravity: number,
     drag: number,
-    flicker: boolean
+    flicker: boolean,
+    endHex?: number,
+    shedTrail = false
   ): void {
     const idx = this.sparkCursor;
     this.sparkCursor = (this.sparkCursor + 1) % MAX_SPARKS;
@@ -282,13 +414,21 @@ export class WeatherAndFireworks {
     s.active = true;
     s.pos.copy(pos);
     s.vel.copy(vel);
-    s.color.setHex(hex);
+    s.startColor.setHex(hex);
+    if (endHex !== undefined) {
+      s.endColor.setHex(endHex);
+    } else {
+      // Smoothly cool toward warm ember tint as spark ages
+      s.endColor.setHex(hex).lerp(new THREE.Color(0x9a5320), 0.55);
+    }
     s.age = 0;
     s.maxAge = maxAge;
     s.size = size;
     s.gravity = gravity;
     s.drag = drag;
     s.flicker = flicker;
+    s.shedTrail = shedTrail;
+    s.trailAccum = Math.random() * 0.04;
   }
 
   private pickColors(palette: FireworkPalette): number[] {
@@ -300,6 +440,11 @@ export class WeatherAndFireworks {
       ];
     }
     return PALETTE_COLORS[palette];
+  }
+
+  private pickCoolEndColor(palette: FireworkPalette): number {
+    if (palette === 'mixed') return PALETTE_COOL_END.gold;
+    return PALETTE_COOL_END[palette];
   }
 
   public launchFirework(origin?: Vec3, palette: FireworkPalette = 'mixed'): void {
@@ -375,7 +520,18 @@ export class WeatherAndFireworks {
       const spd = 1.4 + Math.random() * 3.8;
       const vel = new THREE.Vector3(Math.cos(theta) * spd * 0.65, up * spd, Math.sin(theta) * spd * 0.65);
       const hex = goldPalette[Math.floor(Math.random() * goldPalette.length)];
-      this.allocSpark(basePos, vel, hex, 0.55 + Math.random() * 0.65, 1.55 + Math.random() * 1.2, 5.2, 0.96, true);
+      this.allocSpark(
+        basePos,
+        vel,
+        hex,
+        0.55 + Math.random() * 0.65,
+        1.55 + Math.random() * 1.2,
+        5.2,
+        0.96,
+        true,
+        0x8f4e18,
+        false
+      );
     }
   }
 
@@ -383,83 +539,164 @@ export class WeatherAndFireworks {
     const colors = this.pickColors(r.palette);
     const primaryHex = colors[0];
     const secondaryHex = colors[Math.floor(Math.random() * colors.length)];
+    const coolEndHex = this.pickCoolEndColor(r.palette);
 
     // Dynamic sky/plaza flash
     this.flashLight.position.copy(r.pos);
     this.flashLight.color.setHex(primaryHex);
     this.flashIntensity = 18;
 
-    const sparkCount = r.pattern === 'willow' ? 120 : r.pattern === 'ring' ? 96 : 135;
+    if (r.pattern === 'ring') {
+      // Multi-ring celebration burst: tilted outer ring + counter-tilted inner ring + warm gold heart
+      const outerCount = 68;
+      const innerCount = 44;
+      const coreCount = 24;
+      const outerTiltX = 0.42 + (Math.random() - 0.5) * 0.25;
+      const outerTiltZ = (Math.random() - 0.5) * 0.35;
+      const innerTiltX = -0.38 + (Math.random() - 0.5) * 0.2;
 
-    for (let i = 0; i < sparkCount; i++) {
-      let dirX = 0;
-      let dirY = 0;
-      let dirZ = 0;
-      let speed = 10 + Math.random() * 6;
-      let maxAge = 1.4 + Math.random() * 0.9;
-      let gravity = 4.2;
-      let drag = 0.968;
-      let size = 2.0 + Math.random() * 1.4;
-      let flicker = Math.random() > 0.35;
+      for (let i = 0; i < outerCount; i++) {
+        const angle = (i / outerCount) * Math.PI * 2;
+        const rx = Math.cos(angle);
+        const rz = Math.sin(angle);
+        const dirX = rx * Math.cos(outerTiltZ) - rz * Math.sin(outerTiltX) * Math.sin(outerTiltZ);
+        const dirY = rz * Math.sin(outerTiltX) + rx * Math.sin(outerTiltZ);
+        const dirZ = rz * Math.cos(outerTiltX);
+        const speed = 12.2 + Math.random() * 1.4;
+        const hex = i % 2 === 0 ? primaryHex : secondaryHex;
+        const vel = new THREE.Vector3(dirX * speed, dirY * speed, dirZ * speed);
+        this.allocSpark(
+          r.pos,
+          vel,
+          hex,
+          1.75 + Math.random() * 0.45,
+          2.15 + Math.random() * 0.9,
+          3.1,
+          0.968,
+          true,
+          coolEndHex,
+          i % 4 === 0
+        );
+      }
 
-      if (r.pattern === 'sphere') {
+      const innerPalette = r.palette === 'gold' ? PALETTE_COLORS.crimson : PALETTE_COLORS.gold;
+      for (let i = 0; i < innerCount; i++) {
+        const angle = (i / innerCount) * Math.PI * 2 + 0.14;
+        const rx = Math.cos(angle);
+        const rz = Math.sin(angle);
+        const dirX = rx;
+        const dirY = rz * Math.sin(innerTiltX);
+        const dirZ = rz * Math.cos(innerTiltX);
+        const speed = 7.4 + Math.random() * 1.1;
+        const hex = innerPalette[i % innerPalette.length];
+        const vel = new THREE.Vector3(dirX * speed, dirY * speed, dirZ * speed);
+        this.allocSpark(
+          r.pos,
+          vel,
+          hex,
+          1.45 + Math.random() * 0.4,
+          1.85 + Math.random() * 0.7,
+          3.4,
+          0.965,
+          true,
+          PALETTE_COOL_END.gold,
+          false
+        );
+      }
+
+      for (let i = 0; i < coreCount; i++) {
         const u = Math.random();
         const v = Math.random();
         const theta = 2 * Math.PI * u;
         const phi = Math.acos(2 * v - 1);
-        dirX = Math.sin(phi) * Math.cos(theta);
-        dirY = Math.cos(phi);
-        dirZ = Math.sin(phi) * Math.sin(theta);
-        speed = 9 + Math.random() * 5.2;
-      } else if (r.pattern === 'willow') {
+        const spd = 2.6 + Math.random() * 2.4;
+        const vel = new THREE.Vector3(
+          Math.sin(phi) * Math.cos(theta) * spd,
+          Math.cos(phi) * spd,
+          Math.sin(phi) * Math.sin(theta) * spd
+        );
+        this.allocSpark(r.pos, vel, 0xfff4d2, 0.85 + Math.random() * 0.35, 1.8, 3.0, 0.95, true, 0xd4a259, false);
+      }
+    } else if (r.pattern === 'willow') {
+      // Lush golden-tipped weeping willow with drooping ember trails
+      const sparkCount = 92;
+      for (let i = 0; i < sparkCount; i++) {
         const u = Math.random();
         const v = Math.random();
         const theta = 2 * Math.PI * u;
-        const phi = Math.acos(1.6 * v - 0.6); // Biased gently upward before weeping down
-        dirX = Math.sin(phi) * Math.cos(theta);
-        dirY = Math.cos(phi);
-        dirZ = Math.sin(phi) * Math.sin(theta);
-        speed = 6.5 + Math.random() * 4.5;
-        maxAge = 2.2 + Math.random() * 1.0;
-        gravity = 5.8;
-        drag = 0.955;
-        size = 1.9 + Math.random() * 1.1;
-        flicker = true;
-      } else if (r.pattern === 'ring') {
-        const angle = (i / sparkCount) * Math.PI * 2;
-        const tilt = 0.45;
-        const rx = Math.cos(angle);
-        const rz = Math.sin(angle);
-        dirX = rx;
-        dirY = rz * Math.sin(tilt);
-        dirZ = rz * Math.cos(tilt);
-        speed = 11.5 + Math.random() * 1.8;
-        maxAge = 1.55 + Math.random() * 0.45;
-        gravity = 3.2;
-      } else {
-        // palm
-        const arm = i % 8;
-        const armAngle = (arm / 8) * Math.PI * 2;
-        const spread = (Math.random() - 0.5) * 0.32;
-        const elev = 0.35 + Math.random() * 0.65;
-        dirX = Math.cos(armAngle + spread) * Math.cos(elev);
-        dirY = Math.sin(elev);
-        dirZ = Math.sin(armAngle + spread) * Math.cos(elev);
-        speed = 8 + Math.random() * 8.5;
-        maxAge = 1.8 + Math.random() * 0.7;
-        gravity = 5.0;
-        size = 2.3 + Math.random() * 1.3;
+        const phi = Math.acos(1.55 * v - 0.55); // Gently biased upward before arching & weeping down
+        const dirX = Math.sin(phi) * Math.cos(theta);
+        const dirY = Math.cos(phi);
+        const dirZ = Math.sin(phi) * Math.sin(theta);
+        const speed = 7.2 + Math.random() * 4.4;
+        const hex = i % 3 === 0 ? 0xfff4d2 : i % 2 === 0 ? 0xffdf80 : primaryHex;
+        const vel = new THREE.Vector3(dirX * speed, dirY * speed + 1.4, dirZ * speed);
+        this.allocSpark(
+          r.pos,
+          vel,
+          hex,
+          2.45 + Math.random() * 0.95,
+          2.1 + Math.random() * 1.0,
+          6.2,
+          0.952,
+          true,
+          0x8f4e18,
+          true // Sheds soft drooping golden ember trails
+        );
       }
+    } else {
+      const sparkCount = r.pattern === 'palm' ? 108 : 135;
 
-      const hex =
-        r.palette === 'mixed'
-          ? colors[Math.floor(Math.random() * colors.length)]
-          : i % 3 === 0
-            ? secondaryHex
-            : colors[Math.floor(Math.random() * colors.length)];
+      for (let i = 0; i < sparkCount; i++) {
+        let dirX = 0;
+        let dirY = 0;
+        let dirZ = 0;
+        let speed = 10 + Math.random() * 6;
+        let maxAge = 1.45 + Math.random() * 0.85;
+        let gravity = 4.2;
+        let drag = 0.968;
+        let size = 2.0 + Math.random() * 1.3;
+        let flicker = Math.random() > 0.35;
+        let shedTrail = false;
 
-      const vel = new THREE.Vector3(dirX * speed, dirY * speed, dirZ * speed);
-      this.allocSpark(r.pos, vel, hex, maxAge, size, gravity, drag, flicker);
+        if (r.pattern === 'sphere') {
+          const u = Math.random();
+          const v = Math.random();
+          const theta = 2 * Math.PI * u;
+          const phi = Math.acos(2 * v - 1);
+          dirX = Math.sin(phi) * Math.cos(theta);
+          dirY = Math.cos(phi);
+          dirZ = Math.sin(phi) * Math.sin(theta);
+          speed = 9 + Math.random() * 5.2;
+          shedTrail = i % 6 === 0;
+        } else {
+          // palm: bold trailing fronds arcing out from center
+          const arm = i % 8;
+          const armAngle = (arm / 8) * Math.PI * 2;
+          const spread = (Math.random() - 0.5) * 0.28;
+          const elev = 0.38 + Math.random() * 0.62;
+          dirX = Math.cos(armAngle + spread) * Math.cos(elev);
+          dirY = Math.sin(elev);
+          dirZ = Math.sin(armAngle + spread) * Math.cos(elev);
+          speed = 8.4 + Math.random() * 7.8;
+          maxAge = 1.9 + Math.random() * 0.75;
+          gravity = 5.3;
+          drag = 0.962;
+          size = 2.35 + Math.random() * 1.2;
+          flicker = true;
+          shedTrail = i % 2 === 0;
+        }
+
+        const hex =
+          r.palette === 'mixed'
+            ? colors[Math.floor(Math.random() * colors.length)]
+            : i % 3 === 0
+              ? secondaryHex
+              : colors[Math.floor(Math.random() * colors.length)];
+
+        const vel = new THREE.Vector3(dirX * speed, dirY * speed, dirZ * speed);
+        this.allocSpark(r.pos, vel, hex, maxAge, size, gravity, drag, flicker, coolEndHex, shedTrail);
+      }
     }
 
     // Occasional confetti celebration pop on low-mid bursts
@@ -471,20 +708,40 @@ export class WeatherAndFireworks {
   public update(dt: number, time: number, cameraPos: Vec3): void {
     const safeDt = Math.max(0, Math.min(dt, 0.05));
 
-    // --- 1. Update Snowfall wrapped seamlessly around camera ---
+    // --- 1. Update Layered Snowfall with Organic Swirling Wind Gusts ---
     const halfX = SNOW_BOX_X * 0.5;
     const halfZ = SNOW_BOX_Z * 0.5;
-    const windX = Math.sin(time * 0.28) * 1.45 + 0.65;
-    const windZ = Math.cos(time * 0.22) * 0.85 + 0.35;
+
+    // Multi-octave rolling winter gust envelope
+    const gustEnvelope = 0.65 + 0.55 * Math.sin(time * 0.19) * Math.cos(time * 0.11 + 0.8);
+    const gustBurst = Math.pow(Math.max(0, Math.sin(time * 0.34 + 1.2)), 3) * 1.85;
+    const baseWindX = (Math.sin(time * 0.24) * 1.2 + 0.65) * gustEnvelope + gustBurst;
+    const baseWindZ = (Math.cos(time * 0.18) * 0.8 + 0.3) * gustEnvelope + gustBurst * 0.45;
+
+    this.snowPoints.material.uniforms.uTime.value = time;
 
     for (let i = 0; i < SNOW_COUNT; i++) {
       const i3 = i * 3;
-      const phase = this.snowPhases[i] + safeDt * 1.9;
+      const layer = this.snowLayers[i];
+      const phaseRate = layer > 1.5 ? 1.55 : layer > 0.5 ? 1.95 : 2.35;
+      const phase = this.snowPhases[i] + safeDt * phaseRate;
       this.snowPhases[i] = phase;
 
-      let x = this.snowPositions[i3] + (windX + Math.sin(phase) * this.snowDrifts[i]) * safeDt;
-      let y = this.snowPositions[i3 + 1] - this.snowSpeeds[i] * safeDt;
-      let z = this.snowPositions[i3 + 2] + (windZ + Math.cos(phase * 0.8) * this.snowDrifts[i]) * safeDt;
+      let x = this.snowPositions[i3];
+      let y = this.snowPositions[i3 + 1];
+      let z = this.snowPositions[i3 + 2];
+
+      // Spatially varying eddy swirl so snowflakes curl gracefully in pockets
+      const swirlX = Math.sin(y * 0.18 + z * 0.07 + time * 0.62) * 0.85;
+      const swirlZ = Math.cos(y * 0.16 - x * 0.07 + time * 0.54) * 0.85;
+      const windLayerMul = layer > 1.5 ? 1.22 : layer > 0.5 ? 1.0 : 0.72;
+      const drift = this.snowDrifts[i];
+
+      x += (baseWindX * windLayerMul + swirlX + Math.sin(phase) * drift) * safeDt;
+      // Gentle updraft flutter during strong gusts
+      const flutterY = Math.sin(phase * 0.7 + x * 0.05) * 0.18 * (0.5 + gustBurst * 0.4);
+      y -= (this.snowSpeeds[i] - flutterY) * safeDt;
+      z += (baseWindZ * windLayerMul + swirlZ + Math.cos(phase * 0.85) * drift) * safeDt;
 
       if (y < 0) y += SNOW_BOX_Y;
       if (y > SNOW_BOX_Y) y -= SNOW_BOX_Y;
@@ -541,12 +798,23 @@ export class WeatherAndFireworks {
       r.trailAccum += safeDt;
       if (r.trailAccum >= 0.018) {
         r.trailAccum = 0;
-        const trailVel = new THREE.Vector3(
+        this.tmpTrailVel.set(
           (Math.random() - 0.5) * 1.1,
           -1.5 - Math.random() * 1.4,
           (Math.random() - 0.5) * 1.1
         );
-        this.allocSpark(r.pos, trailVel, 0xffe4a8, 0.35 + Math.random() * 0.25, 1.35, 2.2, 0.96, true);
+        this.allocSpark(
+          r.pos,
+          this.tmpTrailVel,
+          0xffe6b3,
+          0.38 + Math.random() * 0.24,
+          1.4,
+          2.2,
+          0.96,
+          true,
+          0xb86824,
+          false
+        );
       }
 
       if (r.life >= r.maxLife || r.vel.y <= 0.5) {
@@ -563,7 +831,7 @@ export class WeatherAndFireworks {
       this.flashLight.intensity = 0;
     }
 
-    // --- 4. Update Firework Sparks ---
+    // --- 4. Update Firework Sparks & Drooping Willow Trails ---
     let sparkDirty = false;
     for (let i = 0; i < MAX_SPARKS; i++) {
       const s = this.sparks[i];
@@ -591,16 +859,47 @@ export class WeatherAndFireworks {
       s.pos.addScaledVector(s.vel, safeDt);
 
       const t = s.age / s.maxAge;
-      const flickerMod = s.flicker ? 0.72 + 0.28 * Math.sin(time * 32 + i * 7.3) : 1.0;
-      const alpha = (1 - t * t) * flickerMod;
+
+      // Shed soft glowing drooping embers behind willow / palm / ring leader stars
+      if (s.shedTrail && t < 0.78) {
+        s.trailAccum += safeDt;
+        if (s.trailAccum >= 0.055) {
+          s.trailAccum = 0;
+          this.tmpTrailVel.set(
+            s.vel.x * 0.14 + (Math.random() - 0.5) * 0.45,
+            s.vel.y * 0.12 - 0.65,
+            s.vel.z * 0.14 + (Math.random() - 0.5) * 0.45
+          );
+          this.allocSpark(
+            s.pos,
+            this.tmpTrailVel,
+            s.startColor.getHex(),
+            0.42 + Math.random() * 0.34,
+            s.size * 0.52,
+            2.6,
+            0.94,
+            true,
+            s.endColor.getHex(),
+            false
+          );
+        }
+      }
+
+      // Smooth cubic color cooling & silky fade-out
+      const colorT = Math.min(1, t * t * 1.15);
+      this.tmpColor.copy(s.startColor).lerp(s.endColor, colorT);
+      const fadeIn = Math.min(1, t * 14);
+      const smoothFadeOut = Math.pow(1 - t, 1.85);
+      const flickerMod = s.flicker ? 0.76 + 0.24 * Math.sin(time * 28 + i * 7.3) : 1.0;
+      const alpha = fadeIn * smoothFadeOut * flickerMod;
 
       this.sparkPosArr[i3] = s.pos.x;
       this.sparkPosArr[i3 + 1] = s.pos.y;
       this.sparkPosArr[i3 + 2] = s.pos.z;
-      this.sparkColorArr[i3] = s.color.r;
-      this.sparkColorArr[i3 + 1] = s.color.g;
-      this.sparkColorArr[i3 + 2] = s.color.b;
-      this.sparkSizeArr[i] = s.size * (1 - t * 0.45);
+      this.sparkColorArr[i3] = this.tmpColor.r;
+      this.sparkColorArr[i3 + 1] = this.tmpColor.g;
+      this.sparkColorArr[i3 + 2] = this.tmpColor.b;
+      this.sparkSizeArr[i] = s.size * (1 - t * 0.52);
       this.sparkAlphaArr[i] = alpha;
     }
 
@@ -653,6 +952,7 @@ export class WeatherAndFireworks {
     this.scene.remove(this.snowPoints);
     this.snowPoints.geometry.dispose();
     this.snowPoints.material.dispose();
+    this.snowBokehTex.dispose();
 
     this.scene.remove(this.sparkPoints);
     this.sparkPoints.geometry.dispose();

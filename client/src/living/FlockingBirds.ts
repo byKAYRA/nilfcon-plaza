@@ -11,8 +11,15 @@ interface BirdAgent {
   acc: THREE.Vector3;
   flapPhase: number;
   flapSpeed: number;
+  isGliding: boolean;
+  beatsRemaining: number;
   glideTimer: number;
+  wingBlend: number;
+  prevYaw: number;
+  bankAngle: number;
+  pitchAngle: number;
   spookTimer: number;
+  spookIntensity: number;
   maxSpeed: number;
   prefAlt: number;
 }
@@ -31,6 +38,10 @@ export class FlockingBirds {
   private readonly cohVec = new THREE.Vector3();
   private readonly diffVec = new THREE.Vector3();
   private readonly targetVec = new THREE.Vector3();
+
+  private readonly prevPlayerPos = new THREE.Vector3();
+  private hasPrevPlayerPos = false;
+  private smoothedPlayerSpeed = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -128,9 +139,12 @@ export class FlockingBirds {
       );
       const speed = isGull ? 5.6 + Math.random() * 1.4 : 4.6 + Math.random() * 1.4;
       const vel = new THREE.Vector3(-Math.sin(orbitA) * speed, 0, Math.cos(orbitA) * speed);
+      const initialYaw = Math.atan2(vel.x, vel.z);
 
       root.position.copy(pos);
       this.group.add(root);
+
+      const startGliding = Math.random() < (isGull ? 0.45 : 0.25);
 
       this.birds.push({
         species,
@@ -141,9 +155,20 @@ export class FlockingBirds {
         vel,
         acc: new THREE.Vector3(),
         flapPhase: Math.random() * Math.PI * 2,
-        flapSpeed: isGull ? 6.2 + Math.random() * 1.2 : 10.5 + Math.random() * 2.5,
-        glideTimer: Math.random() * 3.0,
+        flapSpeed: isGull ? 6.4 + Math.random() * 1.1 : 10.2 + Math.random() * 2.2,
+        isGliding: startGliding,
+        beatsRemaining: 3 + Math.floor(Math.random() * 2), // 3–4 beats before gliding
+        glideTimer: startGliding
+          ? isGull
+            ? 1.4 + Math.random() * 1.6
+            : 0.65 + Math.random() * 0.65
+          : 0,
+        wingBlend: startGliding ? 0 : 1,
+        prevYaw: initialYaw,
+        bankAngle: 0,
+        pitchAngle: 0,
         spookTimer: 0,
+        spookIntensity: 0,
         maxSpeed: isGull ? 7.4 : 6.6,
         prefAlt,
       });
@@ -151,10 +176,28 @@ export class FlockingBirds {
   }
 
   public update(dt: number, time: number, playerPos: Vec3, nightFactor: number): void {
-    const safeDt = Math.max(0, Math.min(dt, 0.05));
+    const safeDt = Math.max(0.0001, Math.min(dt, 0.05));
     const sepRadius = 2.8;
     const neighborRadius = 8.5;
     const calmNightMul = 1 - nightFactor * 0.34;
+
+    // Track player movement speed so running near low birds triggers a smooth scatter ascent
+    if (this.hasPrevPlayerPos) {
+      const pdx = playerPos.x - this.prevPlayerPos.x;
+      const pdz = playerPos.z - this.prevPlayerPos.z;
+      const instantSpeed = Math.min(14, Math.hypot(pdx, pdz) / safeDt);
+      this.smoothedPlayerSpeed = THREE.MathUtils.lerp(
+        this.smoothedPlayerSpeed,
+        instantSpeed,
+        1 - Math.exp(-safeDt * 6)
+      );
+    } else {
+      this.hasPrevPlayerPos = true;
+    }
+    this.prevPlayerPos.set(playerPos.x, playerPos.y, playerPos.z);
+
+    const playerRunFactor = THREE.MathUtils.clamp((this.smoothedPlayerSpeed - 1.8) / 4.2, 0, 1);
+    const scatterRadius = 9.5 + playerRunFactor * 3.8;
 
     for (let i = 0; i < this.birds.length; i++) {
       const b = this.birds[i];
@@ -214,28 +257,45 @@ export class FlockingBirds {
         b.acc.z += (radialZ / radialDist) * 3.8;
       }
 
-      // Soft altitude spring (slightly higher & calmer circling at night)
-      const targetAlt = b.prefAlt + nightFactor * 4.5 + Math.sin(time * 0.4 + i) * 1.1;
-      b.acc.y += (targetAlt - b.pos.y) * 0.9;
-
-      // Scatter upward when player walks close underneath
+      // Smooth scatter ascent when player runs or walks close underneath
       const px = b.pos.x - playerPos.x;
       const pz = b.pos.z - playerPos.z;
       const pHoriz = Math.hypot(px, pz);
-      if (pHoriz < 9.5 && b.pos.y < 10.5) {
-        const push = (9.5 - pHoriz) / 9.5;
-        b.acc.x += (px / Math.max(0.5, pHoriz)) * push * 14;
-        b.acc.z += (pz / Math.max(0.5, pHoriz)) * push * 14;
-        b.acc.y += push * 12;
-        b.spookTimer = 1.6;
+      const scatterAltCeiling = 10.5 + playerRunFactor * 2.5;
+      if (pHoriz < scatterRadius && b.pos.y < scatterAltCeiling) {
+        const proximity = (scatterRadius - pHoriz) / scatterRadius;
+        const smoothPush = proximity * proximity * (3 - 2 * proximity); // smoothstep curve
+        const runBoost = 1 + playerRunFactor * 0.75;
+        const invDist = 1 / Math.max(0.6, pHoriz);
+        const dirX = px * invDist;
+        const dirZ = pz * invDist;
+        // Arc slightly tangentially while climbing so scatter fans out gracefully
+        const curveSign = i % 2 === 0 ? 1 : -1;
+        b.acc.x += (dirX * 0.85 - dirZ * 0.35 * curveSign) * smoothPush * 11.5 * runBoost;
+        b.acc.z += (dirZ * 0.85 + dirX * 0.35 * curveSign) * smoothPush * 11.5 * runBoost;
+        b.acc.y += smoothPush * (7.5 + playerRunFactor * 5.0);
+        b.spookTimer = Math.max(b.spookTimer, 1.5 + playerRunFactor * 0.85);
+        b.isGliding = false;
+        b.beatsRemaining = Math.max(b.beatsRemaining, 4);
       }
 
       b.spookTimer = Math.max(0, b.spookTimer - safeDt);
+      const targetSpook = b.spookTimer > 0 ? Math.min(1, b.spookTimer * 0.9) : 0;
+      b.spookIntensity = THREE.MathUtils.lerp(
+        b.spookIntensity,
+        targetSpook,
+        1 - Math.exp(-safeDt * (targetSpook > b.spookIntensity ? 6.0 : 2.4))
+      );
 
-      // Integrate velocity & clamp speed
+      // Soft altitude spring (rises smoothly during scatter ascent, calmer & higher at night)
+      const scatterLift = b.spookIntensity * 4.8;
+      const targetAlt = b.prefAlt + nightFactor * 4.5 + scatterLift + Math.sin(time * 0.4 + i) * 1.1;
+      b.acc.y += (targetAlt - b.pos.y) * (0.9 + b.spookIntensity * 0.45);
+
+      // Integrate velocity & clamp speed smoothly
       b.vel.addScaledVector(b.acc, safeDt);
       const minSpd = (b.species === 'seagull' ? 3.8 : 3.2) * calmNightMul;
-      const maxSpd = (b.spookTimer > 0 ? b.maxSpeed * 1.48 : b.maxSpeed) * calmNightMul;
+      const maxSpd = b.maxSpeed * (1 + b.spookIntensity * 0.46) * calmNightMul;
       const spd = b.vel.length();
       if (spd > maxSpd) b.vel.multiplyScalar(maxSpd / spd);
       else if (spd < minSpd && spd > 0.001) b.vel.multiplyScalar(minSpd / spd);
@@ -249,31 +309,77 @@ export class FlockingBirds {
         b.vel.y = -Math.abs(b.vel.y);
       }
 
-      // Orient bird along flight vector with natural banking roll
-      b.root.position.copy(b.pos);
+      // Compute heading & realistic turn-driven banking roll (rotation.z)
       const yaw = Math.atan2(b.vel.x, b.vel.z);
-      const horiz = Math.hypot(b.vel.x, b.vel.z) || 0.001;
-      const pitch = -Math.atan2(b.vel.y, horiz) * 0.65;
-      const bank = THREE.MathUtils.clamp(-b.acc.x * 0.045 + b.acc.z * 0.025, -0.45, 0.45);
-      b.root.rotation.set(pitch, yaw, bank, 'YXZ');
+      let dYaw = yaw - b.prevYaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      b.prevYaw = yaw;
 
-      // Flapping vs graceful gliding animation
-      b.glideTimer -= safeDt;
-      if (b.glideTimer < -1.8) {
-        b.glideTimer = 1.6 + Math.random() * 2.4;
+      const yawRate = THREE.MathUtils.clamp(dYaw / safeDt, -2.8, 2.8);
+      // Lateral acceleration projected onto bird's local left axis (+X in local space)
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const lateralAcc = b.acc.x * cosY - b.acc.z * sinY;
+      const targetBank = THREE.MathUtils.clamp(-yawRate * 0.44 - lateralAcc * 0.032, -0.68, 0.68);
+      b.bankAngle = THREE.MathUtils.lerp(b.bankAngle, targetBank, 1 - Math.exp(-safeDt * 6.2));
+
+      const horiz = Math.hypot(b.vel.x, b.vel.z) || 0.001;
+      const targetPitch = THREE.MathUtils.clamp(-Math.atan2(b.vel.y, horiz) * 0.68, -0.52, 0.52);
+      b.pitchAngle = THREE.MathUtils.lerp(b.pitchAngle, targetPitch, 1 - Math.exp(-safeDt * 7.0));
+
+      // Alternating flap-and-glide rhythm: 3–4 beats of flapping followed by graceful glide
+      const isClimbingSteeply = b.vel.y > 0.75;
+      if (b.spookIntensity > 0.15 || isClimbingSteeply) {
+        b.isGliding = false;
       }
-      const isGliding = b.species === 'seagull' && b.glideTimer < 0 && b.spookTimer <= 0 && b.vel.y <= 0.2;
-      if (isGliding) {
-        const targetFlap = 0.08 + Math.sin(time * 2.0 + i) * 0.04;
-        b.wingL.rotation.z = THREE.MathUtils.lerp(b.wingL.rotation.z, targetFlap, safeDt * 6);
-        b.wingR.rotation.z = THREE.MathUtils.lerp(b.wingR.rotation.z, -targetFlap, safeDt * 6);
+
+      if (b.isGliding) {
+        b.glideTimer -= safeDt;
+        if (b.glideTimer <= 0) {
+          b.isGliding = false;
+          b.beatsRemaining = 3 + Math.floor(Math.random() * 2); // 3 or 4 wingbeats
+          // Start next flap near top of downstroke for natural transition
+          b.flapPhase = 0.25;
+        }
       } else {
-        const flapMul = b.spookTimer > 0 ? 1.55 : 1.0;
+        const flapMul = 1 + b.spookIntensity * 0.62 + (isClimbingSteeply ? 0.22 : 0);
+        const prevCycle = Math.floor(b.flapPhase / (Math.PI * 2));
         b.flapPhase += b.flapSpeed * flapMul * safeDt;
-        const flapAngle = Math.sin(b.flapPhase) * 0.72 + 0.08;
-        b.wingL.rotation.z = flapAngle;
-        b.wingR.rotation.z = -flapAngle;
+        const nextCycle = Math.floor(b.flapPhase / (Math.PI * 2));
+
+        if (nextCycle > prevCycle && b.spookIntensity <= 0.15 && !isClimbingSteeply) {
+          b.beatsRemaining -= nextCycle - prevCycle;
+          if (b.beatsRemaining <= 0) {
+            b.isGliding = true;
+            b.glideTimer =
+              b.species === 'seagull'
+                ? 1.7 + Math.random() * 1.6
+                : 0.75 + Math.random() * 0.75;
+          }
+        }
       }
+
+      const targetWingBlend = b.isGliding ? 0 : 1;
+      b.wingBlend = THREE.MathUtils.lerp(b.wingBlend, targetWingBlend, 1 - Math.exp(-safeDt * 7.5));
+
+      // Asymmetric wingbeat (stronger downstroke, softer recovery) blended smoothly with dihedral glide
+      const rawWave = Math.sin(b.flapPhase) + 0.2 * Math.sin(b.flapPhase * 2);
+      const flapAngle = rawWave * 0.64 + 0.08;
+      const glideAngle = (b.species === 'seagull' ? 0.13 : 0.16) + Math.sin(time * 2.1 + i) * 0.035;
+      const wingZ = THREE.MathUtils.lerp(glideAngle, flapAngle, b.wingBlend);
+
+      b.wingL.rotation.z = wingZ;
+      b.wingR.rotation.z = -wingZ;
+      // Subtle wing sweep back while gliding
+      const sweepY = (1 - b.wingBlend) * 0.12;
+      b.wingL.rotation.y = -sweepY;
+      b.wingR.rotation.y = sweepY;
+
+      // Subtle micro body lift pulse synchronized with wing downstroke
+      const bodyLiftPulse = -Math.sin(b.flapPhase) * 0.035 * b.wingBlend;
+      b.root.position.set(b.pos.x, b.pos.y + bodyLiftPulse, b.pos.z);
+      b.root.rotation.set(b.pitchAngle, yaw, b.bankAngle, 'YXZ');
     }
   }
 
