@@ -31,12 +31,23 @@ interface BenchRecord {
   seatPosition: Vec3;
 }
 
+export interface WorldAnchor {
+  id: string;
+  label: string;
+  position: THREE.Vector3;
+  kind: string;
+}
+
 interface FirePitRecord {
   id: string;
   position: Vec3;
   light: THREE.PointLight;
   flames: THREE.Mesh[];
   embers: { mesh: THREE.Mesh; baseOffset: THREE.Vector3; phase: number; speed: number }[];
+  warmRing: THREE.Mesh;
+  warmRingMat: THREE.MeshBasicMaterial;
+  warmBurstTimer: number;
+  warmBurstDuration: number;
 }
 
 export class PlazaInteractiveProps {
@@ -51,7 +62,8 @@ export class PlazaInteractiveProps {
   private treeBaubles: THREE.MeshStandardMaterial[] = [];
   private treeStarMat: THREE.MeshStandardMaterial | null = null;
   private treeStarMesh: THREE.Mesh | null = null;
-  private treePosition: Vec3 = { x: 14, y: 0, z: -12 };
+  private treePosition: Vec3 = { x: -17, y: 0, z: -8 };
+  private worldAnchors: WorldAnchor[] = [];
 
   constructor(scene: THREE.Scene, collision: SpatialCollision) {
     this.scene = scene;
@@ -63,6 +75,56 @@ export class PlazaInteractiveProps {
     this.buildFirePits();
     this.buildElectricScooters();
     this.buildVendorStalls();
+    this.buildWorldAnchors();
+  }
+
+  private buildWorldAnchors(): void {
+    this.worldAnchors = [
+      {
+        id: 'grand_tree',
+        label: 'NilfCon Yılbaşı Ağacı',
+        position: new THREE.Vector3(this.treePosition.x, 10.3, this.treePosition.z),
+        kind: 'tree',
+      },
+      ...this.firePits.map((fp, i) => ({
+        id: fp.id,
+        label: `Ateş Başı ${i + 1}`,
+        position: new THREE.Vector3(fp.position.x, 2.7, fp.position.z),
+        kind: 'firepit',
+      })),
+      ...this.stalls.map((st) => ({
+        id: st.id,
+        label:
+          st.id === 'stall_cekirdek'
+            ? 'Çekirdekçi'
+            : st.id === 'stall_salep'
+              ? 'Kestane & Salep'
+              : 'NilfCon Ekipman & Hediye',
+        position: new THREE.Vector3(st.position.x, 3.65, st.position.z),
+        kind: st.kind,
+      })),
+      {
+        id: 'scooter_rack_west',
+        label: 'Scooter Parkı',
+        position: new THREE.Vector3(-4.7, 2.1, 32.5),
+        kind: 'scooter',
+      },
+      {
+        id: 'scooter_rack_east',
+        label: 'Scooter Parkı',
+        position: new THREE.Vector3(4.7, 2.1, 32.5),
+        kind: 'scooter',
+      },
+    ];
+  }
+
+  public getWorldAnchors(): WorldAnchor[] {
+    return this.worldAnchors.map((a) => ({
+      id: a.id,
+      label: a.label,
+      position: a.position.clone(),
+      kind: a.kind,
+    }));
   }
 
   private buildGrandChristmasTree(): void {
@@ -203,54 +265,57 @@ export class PlazaInteractiveProps {
     const ironMat = new THREE.MeshStandardMaterial({ color: '#24292E', roughness: 0.5, metalness: 0.72 });
     const snowMat = PBRTextureFactory.createMaterial('snow', 1, 1);
 
-    // 8 benches arranged nicely around the pond ring avoiding main N/S/E/W walkways
-    const ringRadius = 10.6;
-    const angles = [0.44, 1.13, 2.01, 2.7, -0.44, -1.13, -2.01, -2.7];
+    // 8 benches arranged neatly around the pond promenade (radius 13.8m) avoiding all walkways & firepits
+    const ringRadius = 13.8;
+    const angles = [0.46, 1.34, 2.16, 2.68, -0.46, -1.36, -2.16, -2.68];
 
     angles.forEach((ang, idx) => {
       const x = POND_POSITION.x + Math.sin(ang) * ringRadius;
       const z = POND_POSITION.z + Math.cos(ang) * ringRadius;
-      // Face toward the pond
+      // Face cleanly inward toward the pond
       const rotY = Math.atan2(POND_POSITION.x - x, POND_POSITION.z - z);
 
       const bench = new THREE.Group();
       bench.position.set(x, 0, z);
       bench.rotation.y = rotY;
 
-      // Seat planks
-      for (const pz of [-0.14, 0.06, 0.24]) {
-        const plank = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.075, 0.14), woodMat);
-        plank.position.set(0, 0.44, pz);
+      // Seat planks centered EXACTLY on local z=0 centerline, top surface at y=0.48
+      for (const pz of [-0.18, 0.0, 0.18]) {
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.075, 0.15), woodMat);
+        plank.position.set(0, 0.4425, pz);
         plank.castShadow = true;
         plank.receiveShadow = true;
         bench.add(plank);
       }
 
       // Backrest planks
-      for (const by of [0.68, 0.88]) {
+      for (const by of [0.69, 0.89]) {
         const back = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.13, 0.06), woodMat);
-        back.position.set(0, by, -0.26);
+        back.position.set(0, by, -0.30);
         back.rotation.x = -0.18;
         back.castShadow = true;
+        back.receiveShadow = true;
         bench.add(back);
       }
 
       // Cast-iron legs & snowy armrests
       for (const lx of [-0.88, 0.88]) {
         const legFront = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.44, 0.08), ironMat);
-        legFront.position.set(lx, 0.22, 0.22);
+        legFront.position.set(lx, 0.22, 0.18);
+        legFront.castShadow = true;
         const legBack = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, 0.08), ironMat);
-        legBack.position.set(lx, 0.46, -0.24);
+        legBack.position.set(lx, 0.46, -0.27);
+        legBack.castShadow = true;
         const arm = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.56), ironMat);
-        arm.position.set(lx, 0.64, 0.02);
+        arm.position.set(lx, 0.64, -0.02);
         const armSnow = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.032, 0.46), snowMat);
-        armSnow.position.set(lx, 0.68, 0.04);
+        armSnow.position.set(lx, 0.68, -0.02);
         bench.add(legFront, legBack, arm, armSnow);
       }
 
       // Subtle snow dusting along top backrest
       const backSnow = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.038, 0.07), snowMat);
-      backSnow.position.set(0, 0.96, -0.29);
+      backSnow.position.set(0, 0.97, -0.33);
       bench.add(backSnow);
 
       this.root.add(bench);
@@ -261,14 +326,15 @@ export class PlazaInteractiveProps {
         radius: 0.92,
       });
 
+      // Exact wooden seat plank centerline (y = 0.48, ZERO forward offset into the air!)
       this.benches.push({
         id: `bench_${idx}`,
         position: { x, y: 0, z },
         rotationY: rotY,
         seatPosition: {
-          x: x + Math.sin(rotY) * 0.14,
-          y: 0.42,
-          z: z + Math.cos(rotY) * 0.14,
+          x,
+          y: 0.48,
+          z,
         },
       });
     });
@@ -280,8 +346,8 @@ export class PlazaInteractiveProps {
     const stoolWoodMat = PBRTextureFactory.createMaterial('wood_dark', 1, 1);
 
     const locations: Vec3[] = [
-      { x: -13.5, y: 0, z: 13.5 },
-      { x: 14.0, y: 0, z: 16.0 },
+      { x: 16, y: 0, z: 18 },
+      { x: -16, y: 0, z: 22 },
     ];
 
     locations.forEach((loc, idx) => {
@@ -366,15 +432,32 @@ export class PlazaInteractiveProps {
       // 4 cozy log stools around fire pit
       for (let s = 0; s < 4; s++) {
         const ang = (s / 4) * Math.PI * 2 + Math.PI * 0.25;
-        const sx = Math.cos(ang) * 2.25;
-        const sz = Math.sin(ang) * 2.25;
+        const sx = Math.cos(ang) * 2.35;
+        const sz = Math.sin(ang) * 2.35;
         const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.42, 10), logMat);
         stool.position.set(sx, 0.21, sz);
         stool.castShadow = true;
+        stool.receiveShadow = true;
         const top = new THREE.Mesh(new THREE.CylinderGeometry(0.305, 0.305, 0.04, 10), stoolWoodMat);
         top.position.set(sx, 0.425, sz);
+        top.receiveShadow = true;
         pit.add(stool, top);
       }
+
+      // Expanding warm pulse ring shown during triggerFireWarmBurst()
+      const warmRingMat = new THREE.MeshBasicMaterial({
+        color: '#FFB84D',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const warmRingGeo = new THREE.RingGeometry(1.15, 1.48, 32);
+      warmRingGeo.rotateX(-Math.PI / 2);
+      const warmRing = new THREE.Mesh(warmRingGeo, warmRingMat);
+      warmRing.position.y = 0.09;
+      warmRing.visible = false;
+      pit.add(warmRing);
 
       this.root.add(pit);
       this.collision.addCircle({
@@ -390,21 +473,34 @@ export class PlazaInteractiveProps {
         light,
         flames,
         embers,
+        warmRing,
+        warmRingMat,
+        warmBurstTimer: 0,
+        warmBurstDuration: 1.35,
       });
     });
+  }
+
+  public triggerFireWarmBurst(id: string): void {
+    const fp = this.firePits.find((p) => p.id === id) ?? this.firePits[0];
+    if (!fp) return;
+    fp.warmBurstTimer = fp.warmBurstDuration;
+    fp.warmRing.visible = true;
+    fp.warmRing.scale.setScalar(1);
+    fp.warmRingMat.opacity = 0.65;
   }
 
   private buildElectricScooters(): void {
     const bodyColors = ['#2D5447', '#C24136', '#D4A259', '#2D5447', '#385C7A', '#C95A3A'];
     const placements: { x: number; z: number; rotY: number }[] = [
-      // West-south scooter rack
-      { x: -9.6, z: 18.8, rotY: 0.25 },
-      { x: -8.3, z: 19.1, rotY: 0.25 },
-      { x: -7.0, z: 19.4, rotY: 0.25 },
-      // East-south scooter rack
-      { x: 7.0, z: 19.4, rotY: -0.25 },
-      { x: 8.3, z: 19.1, rotY: -0.25 },
-      { x: 9.6, z: 18.8, rotY: -0.25 },
+      // West-south main walkway entrance rack
+      { x: -6.0, z: 32.5, rotY: 0.16 },
+      { x: -4.7, z: 32.5, rotY: 0.16 },
+      { x: -3.4, z: 32.5, rotY: 0.16 },
+      // East-south main walkway entrance rack
+      { x: 3.4, z: 32.5, rotY: -0.16 },
+      { x: 4.7, z: 32.5, rotY: -0.16 },
+      { x: 6.0, z: 32.5, rotY: -0.16 },
     ];
 
     const tireMat = new THREE.MeshStandardMaterial({ color: '#1A1E24', roughness: 0.88 });
@@ -565,13 +661,30 @@ export class PlazaInteractiveProps {
         conePile.position.set(0.55, 1.3, 0);
         grp.add(bowl, conePile);
       } else if (id === 'stall_salep') {
-        const samovar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.58, 14), brassMat);
+        const copperMat = new THREE.MeshStandardMaterial({ color: '#B87333', roughness: 0.28, metalness: 0.85 });
+        const samovar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.58, 14), copperMat);
         samovar.position.set(-0.6, 1.42, 0);
-        const brazier = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.18, 0.55), new THREE.MeshStandardMaterial({ color: '#3B2820', emissive: '#D85A2A', emissiveIntensity: 0.35 }));
+        const samovarCap = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), copperMat);
+        samovarCap.position.set(-0.6, 1.72, 0);
+        const brazier = new THREE.Mesh(
+          new THREE.BoxGeometry(0.85, 0.18, 0.55),
+          new THREE.MeshStandardMaterial({ color: '#3B2820', emissive: '#D85A2A', emissiveIntensity: 0.42 })
+        );
         brazier.position.set(0.45, 1.22, 0);
-        grp.add(samovar, brazier);
+        // Classic copper cart spoked wheels on both sides
+        const tireMat = new THREE.MeshStandardMaterial({ color: '#1A1E24', roughness: 0.85 });
+        for (const wx of [-1.42, 1.42]) {
+          const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.045, 8, 18), tireMat);
+          wheel.rotation.y = Math.PI / 2;
+          wheel.position.set(wx, 0.46, 0);
+          const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.1, 10), copperMat);
+          hub.rotation.z = Math.PI / 2;
+          hub.position.set(wx, 0.46, 0);
+          grp.add(wheel, hub);
+        }
+        grp.add(samovar, samovarCap, brazier);
       } else {
-        // Equipment & gift stall boxes
+        // Equipment & gift stall boxes (maytap / konfeti)
         for (const ox of [-0.65, 0, 0.65]) {
           const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.42), ox === 0 ? brassMat : accentMat);
           box.position.set(ox, 1.3, 0);
@@ -580,12 +693,17 @@ export class PlazaInteractiveProps {
       }
 
       this.root.add(grp);
+      // Accurate rotated axis-aligned collision footprint
+      const c = Math.abs(Math.cos(rotY));
+      const s = Math.abs(Math.sin(rotY));
+      const halfW = 1.45 * c + 0.9 * s;
+      const halfD = 1.45 * s + 0.9 * c;
       this.collision.addBox({
         id: `prop_${id}`,
-        minX: pos.x - 1.45,
-        maxX: pos.x + 1.45,
-        minZ: pos.z - 0.9,
-        maxZ: pos.z + 0.9,
+        minX: pos.x - halfW,
+        maxX: pos.x + halfW,
+        minZ: pos.z - halfD,
+        maxZ: pos.z + halfD,
       });
 
       this.stalls.push({
@@ -599,8 +717,8 @@ export class PlazaInteractiveProps {
 
     makeStall(
       'stall_cekirdek',
-      { x: -10.5, y: 0, z: 24.5 },
-      0.35,
+      { x: 18, y: 0, z: -4 },
+      Math.atan2(POND_POSITION.x - 18, POND_POSITION.z - -4),
       'Çekirdekçi (Taze Çekirdek Al)',
       'refill',
       'cekirdek',
@@ -608,18 +726,18 @@ export class PlazaInteractiveProps {
     );
     makeStall(
       'stall_salep',
-      { x: 10.5, y: 0, z: 24.5 },
-      -0.35,
-      'Kestane & Salep (Sıcak Salep Al)',
+      { x: -20, y: 0, z: 10 },
+      Math.atan2(POND_POSITION.x - -20, POND_POSITION.z - 10),
+      'Kestane & Salep (Sıcak Salep / Kestane Al)',
       'refill',
       'salep',
       '#E07A5F'
     );
     makeStall(
       'stall_nilfcon_shop',
-      { x: -14.8, y: 0, z: -12.0 },
-      0.85,
-      'NilfCon Ekipman & Hediye Standı',
+      { x: 14, y: 0, z: -18 },
+      Math.atan2(POND_POSITION.x - 14, POND_POSITION.z - -18),
+      'NilfCon Ekipman & Hediye (Maytap / Konfeti)',
       'shop',
       'maytap',
       '#C24136'
@@ -745,31 +863,45 @@ export class PlazaInteractiveProps {
   public update(dt: number, time: number, nightFactor: number): void {
     const night = Math.max(0, Math.min(1, nightFactor));
 
-    // Animated fire pits
+    // Animated fire pits + warm burst feedback
     this.firePits.forEach((fp, idx) => {
+      let burstBoost = 0;
+      if (fp.warmBurstTimer > 0) {
+        fp.warmBurstTimer = Math.max(0, fp.warmBurstTimer - dt);
+        const progress = 1 - fp.warmBurstTimer / fp.warmBurstDuration;
+        burstBoost = Math.sin(progress * Math.PI);
+        fp.warmRing.scale.setScalar(1 + progress * 2.2);
+        fp.warmRingMat.opacity = (1 - progress) * 0.58;
+        if (fp.warmBurstTimer <= 0) {
+          fp.warmRing.visible = false;
+          fp.warmRingMat.opacity = 0;
+        }
+      }
+
       const flicker =
         0.88 +
         Math.sin(time * 9.2 + idx * 1.7) * 0.14 +
         Math.cos(time * 16.5 + idx * 2.3) * 0.08;
-      fp.light.intensity = (3.4 + night * 3.8) * flicker;
+      fp.light.intensity = (3.4 + night * 3.8 + burstBoost * 5.2) * flicker;
       fp.flames.forEach((flame, fi) => {
-        const s = flicker + fi * 0.04;
+        const s = flicker + fi * 0.04 + burstBoost * 0.42;
         flame.scale.set(
-          0.95 + Math.sin(time * (11 + fi * 3) + idx) * 0.08,
+          0.95 + Math.sin(time * (11 + fi * 3) + idx) * 0.08 + burstBoost * 0.18,
           s,
-          0.95 + Math.cos(time * (12 + fi * 2.5) + idx) * 0.08
+          0.95 + Math.cos(time * (12 + fi * 2.5) + idx) * 0.08 + burstBoost * 0.18
         );
-        flame.rotation.y += dt * (fi % 2 === 0 ? 1.2 : -1.5);
+        flame.rotation.y += dt * (fi % 2 === 0 ? 1.2 : -1.5) * (1 + burstBoost * 1.6);
       });
       fp.embers.forEach((em) => {
-        const cycle = (time * em.speed + em.phase) % 1.8;
+        const speedMul = 1 + burstBoost * 1.8;
+        const cycle = (time * em.speed * speedMul + em.phase) % 1.8;
         const t = cycle / 1.8;
         em.mesh.position.set(
-          em.baseOffset.x + Math.sin(time * 3 + em.phase) * 0.14,
-          em.baseOffset.y + t * 1.9,
-          em.baseOffset.z + Math.cos(time * 2.6 + em.phase) * 0.14
+          em.baseOffset.x + Math.sin(time * 3 + em.phase) * (0.14 + burstBoost * 0.25),
+          em.baseOffset.y + t * (1.9 + burstBoost * 1.2),
+          em.baseOffset.z + Math.cos(time * 2.6 + em.phase) * (0.14 + burstBoost * 0.25)
         );
-        em.mesh.scale.setScalar((1 - t) * 1.15);
+        em.mesh.scale.setScalar((1 - t) * (1.15 + burstBoost * 0.65));
       });
     });
 

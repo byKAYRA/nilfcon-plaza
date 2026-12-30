@@ -214,7 +214,7 @@ export class DynamicSkySystem {
       uFogColor: { value: new THREE.Color('#182436') },
     };
 
-    const domeGeo = new THREE.SphereGeometry(280, 48, 32);
+    const domeGeo = new THREE.SphereGeometry(420, 48, 32);
     const domeMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
@@ -236,9 +236,9 @@ export class DynamicSkySystem {
     this.sunLight.position.set(28, 42, 24);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.camera.near = 4;
+    this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 180;
-    const shadowExtent = 62;
+    const shadowExtent = 42;
     this.sunLight.shadow.camera.left = -shadowExtent;
     this.sunLight.shadow.camera.right = shadowExtent;
     this.sunLight.shadow.camera.top = shadowExtent;
@@ -260,7 +260,12 @@ export class DynamicSkySystem {
     this.scene.add(this.fillLight);
   }
 
-  public update(serverNowMs: number, dt: number, hourOverride?: number | null): SolarState {
+  public update(
+    serverNowMs: number,
+    dt: number,
+    hourOverride?: number | null,
+    shadowFollowPos?: { x: number; z: number }
+  ): SolarState {
     const safeDt = Math.max(0, Math.min(dt, 0.25));
     this.elapsed += safeDt;
 
@@ -309,12 +314,19 @@ export class DynamicSkySystem {
 
     const keyLen = Math.hypot(keyDir.x, keyDir.y, keyDir.z) || 1;
     const dist = 78;
+    const followX = shadowFollowPos?.x ?? 0;
+    const followZ = shadowFollowPos?.z ?? 0;
+    const texelWorld = (42 * 2) / 2048;
+    const snapX = Math.round(followX / texelWorld) * texelWorld;
+    const snapZ = Math.round(followZ / texelWorld) * texelWorld;
+
+    this.dome.position.set(followX, 0, followZ);
     this.sunLight.position.set(
-      (keyDir.x / keyLen) * dist,
+      snapX + (keyDir.x / keyLen) * dist,
       (keyDir.y / keyLen) * dist,
-      (keyDir.z / keyLen) * dist
+      snapZ + (keyDir.z / keyLen) * dist
     );
-    this.sunLight.target.position.set(0, 0, 0);
+    this.sunLight.target.position.set(snapX, 0, snapZ);
     this.sunLight.target.updateMatrixWorld();
 
     const dayIntensity = 0.55 + Math.max(0, Math.sin(Math.max(0, state.altitudeDeg) * (Math.PI / 180))) * 1.95;
@@ -332,7 +344,11 @@ export class DynamicSkySystem {
     this.hemiLight.intensity += (targetHemiIntensity - this.hemiLight.intensity) * lerpAlpha;
 
     // Opposite fill light
-    this.fillLight.position.set(-this.sunLight.position.x * 0.65, 22, -this.sunLight.position.z * 0.65);
+    this.fillLight.position.set(
+      snapX - (this.sunLight.position.x - snapX) * 0.65,
+      22,
+      snapZ - (this.sunLight.position.z - snapZ) * 0.65
+    );
     this.targetFillColor.copy(this.fillDayColor).lerp(this.fillNightColor, state.nightFactor);
     this.fillLight.color.lerp(this.targetFillColor, lerpAlpha);
     const targetFillIntensity = THREE.MathUtils.lerp(0.42, 0.28, state.nightFactor);
@@ -347,7 +363,7 @@ export class DynamicSkySystem {
 
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.lerp(this.targetFog, lerpAlpha);
-      const targetDensity = 0.0062 + state.nightFactor * 0.0024 + state.sunsetFactor * 0.0012;
+      const targetDensity = 0.0042 + state.nightFactor * 0.0018 + state.sunsetFactor * 0.0008;
       this.scene.fog.density += (targetDensity - this.scene.fog.density) * lerpAlpha;
     } else if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.lerp(this.targetFog, lerpAlpha);

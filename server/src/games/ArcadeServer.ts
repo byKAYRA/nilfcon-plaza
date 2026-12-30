@@ -61,12 +61,12 @@ export const AH_WIN_SCORE = 7;
 export const AH_PRACTICE_WALL_Y = 128;
 export const AH_TARGET_HALF_W = 86;
 
-const AH_MAX_PUCK_SPEED = 1280;
-const AH_MAX_MALLET_SPEED = 1080;
-const AH_FRICTION_PER_SEC = 0.24; // gentle air-cushion drag (exp decay)
-const AH_WALL_RESTITUTION = 0.88;
-const AH_PADDLE_RESTITUTION = 0.94;
-const AH_GOAL_PAUSE_SEC = 1.35;
+const AH_MAX_PUCK_SPEED = 1420;
+const AH_MAX_MALLET_SPEED = 1480;
+const AH_FRICTION_PER_SEC = 0.22; // gentle air-cushion drag (exp decay)
+const AH_WALL_RESTITUTION = 0.9;
+const AH_PADDLE_RESTITUTION = 0.96;
+const AH_GOAL_PAUSE_SEC = 1.25;
 
 export interface AirHockeyPaddleState {
   x: number;
@@ -122,14 +122,14 @@ export const FB_WIN_SCORE = 5;
 export const FB_PRACTICE_WALL_X = FB_WIDTH - 34;
 export const FB_TARGET_HALF_H = 74;
 
-const FB_MAX_BALL_SPEED = 1180;
-const FB_FRICTION_PER_SEC = 0.42;
-const FB_WALL_RESTITUTION = 0.84;
-const FB_GOAL_PAUSE_SEC = 1.45;
+const FB_MAX_BALL_SPEED = 1450;
+const FB_FRICTION_PER_SEC = 0.36;
+const FB_WALL_RESTITUTION = 0.86;
+const FB_GOAL_PAUSE_SEC = 1.25;
 const FB_FIGURE_HALF_W = 9;
 const FB_FIGURE_HALF_H = 19;
-const FB_SLIDE_SPEED = 680;
-const FB_SPIN_DURATION = 0.24;
+const FB_SLIDE_SPEED = 1640; // 2.4x faster, super snappy rod response!
+const FB_SPIN_DURATION = 0.18;
 
 export type FoosballRodRole = 'gk' | 'def' | 'mid' | 'fwd';
 

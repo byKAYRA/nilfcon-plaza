@@ -6,18 +6,21 @@ import {
   type AnimationState,
   type AvatarConfig,
   type CameraMode,
+  type DanceType,
   type LensFilter,
   type MiniGameType,
   type PlacedCamera,
-  type PlayerState,
+  type PlazaMiniEventState,
   type QualityPreset,
+  type RaffleState,
   type Vec3,
   type VenueId,
 } from '@nilfcon/shared';
 import { EngineCore, detectIsMobile } from '@/engine/EngineCore';
 import { PlazaTerrain, getTerrainHeight } from '@/world/PlazaTerrain';
 import { CountdownTower } from '@/world/CountdownTower';
-import { VenueArchitectures, type VenueTrigger } from '@/world/VenueArchitectures';
+import { VenueArchitectures } from '@/world/VenueArchitectures';
+import { WorldLabelSystem, type WorldLabelAnchor } from '@/world/WorldLabelSystem';
 import { DynamicSkySystem } from '@/atmosphere/DynamicSkySystem';
 import { WeatherAndFireworks } from '@/atmosphere/WeatherAndFireworks';
 import { OrnamentalPond } from '@/living/OrnamentalPond';
@@ -26,11 +29,26 @@ import { PetsAndCats } from '@/living/PetsAndCats';
 import { ChibiAvatarMesh } from '@/avatar/ChibiAvatarMesh';
 import { NametagSystem } from '@/avatar/NametagSystem';
 import { ItemEffects } from '@/inventory/ItemEffects';
-import { PlazaInteractiveProps, type PlazaInteractable } from '@/props/PlazaInteractiveProps';
+import { PlazaInteractiveProps } from '@/props/PlazaInteractiveProps';
 import { NetworkClient } from '@/network/NetworkClient';
 import { SoundEngine } from '@/audio/SoundEngine';
 import { CameraStudioSystem, type GroupPhotoPlayerInfo } from '@/camera/CameraStudioSystem';
 import { DJStageController } from '@/games/dj/DJStageController';
+import { DJ3DDeckManager } from '@/games/dj/DJ3DDeckManager';
+import { YouTubeAudioSync } from '@/games/dj/YouTubeAudioSync';
+import { Kahvehane3DManager } from '@/games/3d/Kahvehane3DManager';
+import { Arcade3DManager } from '@/games/3d/Arcade3DManager';
+import { Fairground3DManager } from '@/games/3d/Fairground3DManager';
+import { WishLanterns } from '@/festive/WishLanterns';
+import { ChainHalay } from '@/festive/ChainHalay';
+import { NewYearRaffle } from '@/festive/NewYearRaffle';
+import { MemoryPhotoBoard } from '@/festive/MemoryPhotoBoard';
+import { AcousticFireJam } from '@/festive/AcousticFireJam';
+import { VenuePropInteractions } from '@/festive/VenuePropInteractions';
+import {
+  LiveScoreboardsAndPassport,
+  grantPassportStamp,
+} from '@/festive/LiveScoreboardsAndPassport';
 import {
   GoKartController,
   type GoKartHudSnapshot,
@@ -57,16 +75,21 @@ import {
   type RecordedClip as StoreRecordedClip,
 } from '@/store/useGameStore';
 
+export type InputOwner =
+  | 'world'
+  | 'table_game'
+  | 'fairground'
+  | 'gokart'
+  | 'iceskating'
+  | 'boxing'
+  | 'snowball'
+  | 'dj_deck'
+  | 'ui';
+
 interface RemoteAvatarEntry {
   mesh: ChibiAvatarMesh;
   nametag: NametagSystem;
-  lastBubbleAt: number;
   lastConfigKey: string;
-}
-
-export interface GameStateListener {
-  onGameState: (gameType: MiniGameType, tableId: string, state: Record<string, unknown>) => void;
-  onGameError: (gameType: MiniGameType, tableId: string, message: string) => void;
 }
 
 export interface MinigameHudListener {
@@ -74,6 +97,12 @@ export interface MinigameHudListener {
   onIceHud?: (snap: SkatingHudSnapshot) => void;
   onSnowballHud?: (snap: SnowballHudSnapshot) => void;
   onBoxingController?: (ctrl: BoxingController | null) => void;
+  onGameState?: (gameType: MiniGameType, state: Record<string, unknown>) => void;
+  onTableBarChange?: (bar: { kind: 'kahvehane' | 'arcade' | 'fairground' | 'dj_deck'; title: string; gameType?: string } | null) => void;
+  onYouTubeInputRequest?: () => void;
+  onWishLanternRequest?: () => void;
+  onRaffleUpdate?: (state: RaffleState) => void;
+  onMiniEventUpdate?: (ev: PlazaMiniEventState) => void;
 }
 
 export class WorldOrchestrator {
@@ -82,11 +111,28 @@ export class WorldOrchestrator {
   public readonly sound: SoundEngine;
   public readonly cameraStudio: CameraStudioSystem;
   public readonly djStage: DJStageController;
+  public readonly djDeck: DJ3DDeckManager;
+  public readonly ytSync: YouTubeAudioSync;
   public readonly fireworks: WeatherAndFireworks;
+
+  // 3D in-building game managers (NO 2D modals!)
+  public readonly kahvehane3D: Kahvehane3DManager;
+  public readonly arcade3D: Arcade3DManager;
+  public readonly fairground3D: Fairground3DManager;
+
+  // All 9 Festive Social Features
+  public readonly wishLanterns: WishLanterns;
+  public readonly chainHalay: ChainHalay;
+  public readonly raffle: NewYearRaffle;
+  public readonly memoryBoard: MemoryPhotoBoard;
+  public readonly fireJam: AcousticFireJam;
+  public readonly venueProps: VenuePropInteractions;
+  public readonly scoreboards: LiveScoreboardsAndPassport;
 
   private readonly terrain: PlazaTerrain;
   private readonly tower: CountdownTower;
   private readonly venues: VenueArchitectures;
+  private readonly labels: WorldLabelSystem;
   private readonly sky: DynamicSkySystem;
   private readonly pond: OrnamentalPond;
   private readonly birds: FlockingBirds;
@@ -97,17 +143,18 @@ export class WorldOrchestrator {
   private readonly localAvatar: ChibiAvatarMesh;
   private readonly localNametag: NametagSystem;
   private readonly remoteAvatars = new Map<string, RemoteAvatarEntry>();
-  private readonly venueTriggers: VenueTrigger[];
 
   // Local player physics state
-  private playerPos = new THREE.Vector3(0, 0, 16);
+  private playerPos = new THREE.Vector3(0, 0, 26);
   private playerVel = new THREE.Vector3();
-  private playerRotY = Math.PI; // Facing Countdown Tower / Pond
+  private playerRotY = Math.PI;
   private lookYaw = Math.PI;
   private lookPitch = 0.24;
-  private orbitDistance = 7.4;
+  private orbitDistance = 7.8;
   private grounded = true;
   private animState: AnimationState = 'idle';
+  private activeDance: DanceType | null = null;
+  private dancePrestigeTimer = 0;
   private emoteTimer = 0;
   private sittingBenchId: string | null = null;
   private activeScooterId: string | null = null;
@@ -116,10 +163,18 @@ export class WorldOrchestrator {
   private isCelebrating = false;
   private celebrationEndsAtMs = 0;
   private localBubblePending = false;
-  private nearbyTarget:
-    | { kind: 'venue'; trigger: VenueTrigger }
-    | { kind: 'prop'; item: PlazaInteractable }
-    | null = null;
+  private isDjActiveLocal = false;
+  private activeTableKind: 'kahvehane' | 'arcade' | 'fairground' | 'dj_deck' | null = null;
+  private activeTableGameType: MiniGameType | null = null;
+  private activeTableId: string | null = null;
+
+  // 3D minigame controllers
+  private goKart: GoKartController | null = null;
+  private goKartGridPlaced = false;
+  private iceSkating: IceSkatingController | null = null;
+  private boxing: BoxingController | null = null;
+  private snowball: SnowballController | null = null;
+  private minigameHudTimer = 0;
 
   // Input state
   private keys = new Set<string>();
@@ -127,6 +182,9 @@ export class WorldOrchestrator {
   private isPointerDragging = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private pointerLocked = false;
+  private currentAnchors: WorldLabelAnchor[] = [];
+  private closestAnchorId: string | null = null;
 
   // Loop & timers
   private rafId = 0;
@@ -138,18 +196,9 @@ export class WorldOrchestrator {
   private groupPhotoTimer: number | null = null;
   private disposed = false;
 
-  private gameStateListeners = new Set<GameStateListener>();
   private hudListeners = new Set<MinigameHudListener>();
 
-  // 3D Minigame Controllers (lazily mounted while inside respective venues)
-  private goKart: GoKartController | null = null;
-  private goKartGridPlaced = false;
-  private iceSkating: IceSkatingController | null = null;
-  private boxing: BoxingController | null = null;
-  private snowball: SnowballController | null = null;
-  private minigameHudTimer = 0;
-
-  // Bound event handlers for clean dispose
+  // Bound handlers
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
   private readonly onResizeBound: () => void;
@@ -157,6 +206,10 @@ export class WorldOrchestrator {
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
   private readonly onPointerUpBound: () => void;
   private readonly onWheelBound: (e: WheelEvent) => void;
+  private readonly onContextMenuBound: (e: MouseEvent) => void;
+  private readonly onPointerLockChangeBound: () => void;
+  private readonly onDanceEventBound: (e: Event) => void;
+  private readonly onTakeoverEventBound: () => void;
 
   constructor(container: HTMLElement) {
     const store = useGameStore.getState();
@@ -165,8 +218,10 @@ export class WorldOrchestrator {
     this.sound = new SoundEngine();
     this.sound.setMasterVolume(store.masterVolume);
     this.sound.setMuted(store.soundMuted);
+    this.ytSync = new YouTubeAudioSync();
+    this.ytSync.setMasterVolume(store.masterVolume, store.soundMuted);
 
-    // Build core 3D world
+    // Build expanded 320m 3D world
     this.sky = new DynamicSkySystem(this.engine.scene);
     this.terrain = new PlazaTerrain(this.engine.collision);
     this.engine.scene.add(this.terrain.group);
@@ -176,7 +231,6 @@ export class WorldOrchestrator {
 
     this.venues = new VenueArchitectures(this.engine.collision);
     this.engine.scene.add(this.venues.group);
-    this.venueTriggers = this.venues.getVenueTriggers();
 
     this.fireworks = new WeatherAndFireworks(this.engine.scene);
     this.pond = new OrnamentalPond(this.engine.scene, this.engine.collision);
@@ -185,6 +239,7 @@ export class WorldOrchestrator {
     this.itemEffects = new ItemEffects(this.engine.scene);
     this.props = new PlazaInteractiveProps(this.engine.scene, this.engine.collision);
 
+    // DJ Stage + Clickable 3D Deck (NO 2D menu!)
     this.djStage = new DJStageController(
       {
         eqBars: this.venues.eqBars,
@@ -195,6 +250,125 @@ export class WorldOrchestrator {
       this.sound,
       this.engine.scene
     );
+    this.djDeck = new DJ3DDeckManager(
+      {
+        onTogglePlay: () => {
+          const dj = useGameStore.getState().djState;
+          this.ensureDjOrWarn(() => {
+            this.network.send({ type: 'dj_update', patch: { isPlaying: !dj.isPlaying } });
+          });
+        },
+        onScratch: () => {
+          this.sound.triggerDjPad(11);
+          this.network.send({ type: 'dj_pad', padIndex: 11 });
+        },
+        onCrossfaderChange: (value) => {
+          this.ensureDjOrWarn(() => {
+            this.network.send({ type: 'dj_update', patch: { crossfader: value } });
+          });
+        },
+        onTempoCycle: (nextRate, nextBpm) => {
+          this.ensureDjOrWarn(() => {
+            this.network.send({
+              type: 'dj_update',
+              patch: { playbackRate: nextRate, bpm: nextBpm },
+            });
+          });
+        },
+        onPadPress: (padIndex) => {
+          this.sound.triggerDjPad(padIndex);
+          this.djStage.triggerPadPulse(padIndex);
+          this.network.send({ type: 'dj_pad', padIndex });
+        },
+        onToggleStrobe: () => {
+          const dj = useGameStore.getState().djState;
+          this.ensureDjOrWarn(() => {
+            this.network.send({ type: 'dj_update', patch: { strobeActive: !dj.strobeActive } });
+          });
+        },
+        onToggleFog: () => {
+          const dj = useGameStore.getState().djState;
+          this.ensureDjOrWarn(() => {
+            this.network.send({ type: 'dj_update', patch: { fogActive: !dj.fogActive } });
+          });
+        },
+        onOpenYouTubeInput: () => {
+          this.ensureDjOrWarn(() => {
+            for (const l of this.hudListeners) l.onYouTubeInputRequest?.();
+          });
+        },
+        onVolumeChange: (volume) => {
+          this.ensureDjOrWarn(() => {
+            this.network.send({ type: 'dj_update', patch: { volume } });
+          });
+        },
+        onTakeoverRequest: () => this.requestDjTakeover(),
+      },
+      this.sound
+    );
+    this.engine.scene.add(this.djDeck.group);
+
+    // 3D In-Building Game Managers (walk inside and play directly in 3D!)
+    this.kahvehane3D = new Kahvehane3DManager(this.engine.scene, {
+      onGameAction: (gameType, tableId, payload) => {
+        this.sendGameAction(gameType, tableId, payload);
+      },
+      onStatusChange: (status) => {
+        if (this.activeTableKind === 'kahvehane') {
+          for (const l of this.hudListeners) {
+            l.onTableBarChange?.({
+              kind: 'kahvehane',
+              title: status,
+              gameType: this.activeTableGameType ?? undefined,
+            });
+          }
+        }
+      },
+      onToast: (msg) => useGameStore.getState().showToast(msg),
+    });
+
+    this.arcade3D = new Arcade3DManager(this.engine.scene, {
+      onGameAction: (gameType, tableId, payload) => {
+        this.sendGameAction(gameType, tableId, payload);
+      },
+      onStatusChange: (status) => {
+        if (this.activeTableKind === 'arcade') {
+          for (const l of this.hudListeners) {
+            l.onTableBarChange?.({
+              kind: 'arcade',
+              title: status,
+              gameType: this.activeTableGameType ?? undefined,
+            });
+          }
+        }
+      },
+    });
+
+    this.fairground3D = new Fairground3DManager(this.engine.scene, {
+      onTicketsEarned: (amount) => {
+        const s = useGameStore.getState();
+        s.addItem('panayir_bileti', amount);
+        this.sound.playTargetDing();
+        s.showToast(`+${amount} NilfCon Panayır Bileti kazandın!`);
+        this.recordPassport('fairground');
+      },
+      onStatusChange: (status) => {
+        if (this.activeTableKind === 'fairground') {
+          for (const l of this.hudListeners) {
+            l.onTableBarChange?.({ kind: 'fairground', title: status });
+          }
+        }
+      },
+    });
+
+    // All 9 Festive Social Features
+    this.wishLanterns = new WishLanterns(this.engine.scene, this.engine.collision);
+    this.chainHalay = new ChainHalay(this.engine.scene);
+    this.raffle = new NewYearRaffle(this.engine.scene, this.engine.collision);
+    this.memoryBoard = new MemoryPhotoBoard(this.engine.scene, this.engine.collision);
+    this.fireJam = new AcousticFireJam();
+    this.venueProps = new VenuePropInteractions(this.engine.scene, this.engine.collision);
+    this.scoreboards = new LiveScoreboardsAndPassport(this.engine.scene, this.engine.collision);
 
     // Local Chibi Avatar + Nametag
     this.localAvatar = new ChibiAvatarMesh(store.avatar);
@@ -210,11 +384,10 @@ export class WorldOrchestrator {
       store.avatar.title
     );
 
-    // Active hotbar item in hand
     const initialItemId = store.hotbar[store.activeHotbarSlot] ?? null;
     this.localAvatar.setEquippedItem(initialItemId);
 
-    // Camera Studio (Handheld POV + Vlog + 6 placed tripods + dynamic recording)
+    // Camera Studio
     this.cameraStudio = new CameraStudioSystem(
       this.engine.scene,
       this.engine.camera,
@@ -226,11 +399,17 @@ export class WorldOrchestrator {
       mimeInfo.supported ? mimeInfo.extension.replace('.', '').toUpperCase() : 'Desteklenmiyor'
     );
 
-    // Network client (same-origin /ws via Vite proxy in dev or Express in prod)
+    // Floating 3D-projected world labels (shown on BOTH desktop and mobile!)
+    this.labels = new WorldLabelSystem();
+    this.labels.mount(container);
+    this.labels.onTap((id) => this.interactByAnchorId(id));
+    this.rebuildWorldAnchors();
+
+    // Network
     this.network = new NetworkClient();
     this.bindNetworkEvents();
 
-    // Events
+    // Event listeners
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
     this.onResizeBound = this.handleResize.bind(this);
@@ -238,24 +417,153 @@ export class WorldOrchestrator {
     this.onPointerMoveBound = this.handlePointerMove.bind(this);
     this.onPointerUpBound = this.handlePointerUp.bind(this);
     this.onWheelBound = this.handleWheel.bind(this);
+    this.onContextMenuBound = (e: MouseEvent) => e.preventDefault();
+    this.onPointerLockChangeBound = () => {
+      this.pointerLocked = document.pointerLockElement === this.engine.getCanvas();
+    };
+    this.onDanceEventBound = (e: Event) => {
+      const detail = (e as CustomEvent<{ dance?: DanceType | null }>).detail;
+      this.startDance(detail?.dance ?? null);
+    };
+    this.onTakeoverEventBound = () => this.requestDjTakeover();
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('resize', this.onResizeBound);
-    const canvas = this.engine.getCanvas();
-    canvas.addEventListener('pointerdown', this.onPointerDownBound);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
-    canvas.addEventListener('wheel', this.onWheelBound, { passive: true });
+    document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
+    window.addEventListener('nilfcon:dance', this.onDanceEventBound);
+    window.addEventListener('nilfcon:dj-takeover', this.onTakeoverEventBound);
 
-    // Start loop
+    const canvas = this.engine.getCanvas();
+    canvas.addEventListener('pointerdown', this.onPointerDownBound);
+    canvas.addEventListener('wheel', this.onWheelBound, { passive: true });
+    canvas.addEventListener('contextmenu', this.onContextMenuBound);
+
     this.lastFrameMs = performance.now();
     this.tick(this.lastFrameMs);
   }
 
-  public addGameStateListener(listener: GameStateListener): () => void {
-    this.gameStateListeners.add(listener);
-    return () => this.gameStateListeners.delete(listener);
+  public getInputOwner(): InputOwner {
+    const store = useGameStore.getState();
+    if (
+      store.inventoryOpen ||
+      store.avatarModalOpen ||
+      store.settingsOpen ||
+      store.activeGameModal !== null
+    ) {
+      return 'ui';
+    }
+    if (this.activeTableKind === 'kahvehane' || this.activeTableKind === 'arcade') return 'table_game';
+    if (this.activeTableKind === 'fairground') return 'fairground';
+    if (this.activeTableKind === 'dj_deck') return 'dj_deck';
+    if (store.active3DGame) return store.active3DGame;
+    return 'world';
+  }
+
+  private ensureDjOrWarn(fn: () => void): void {
+    const store = useGameStore.getState();
+    if (!store.djState.activeDjId) {
+      this.network.send({ type: 'dj_claim' });
+      fn();
+      return;
+    }
+    if (store.djState.activeDjId !== store.playerId) {
+      store.showToast(`DJ masası ${store.djState.activeDjName}'de. Dans ederek prestij kazan ve zorla devral!`);
+      return;
+    }
+    fn();
+  }
+
+  private rebuildWorldAnchors(): void {
+    const anchors: WorldLabelAnchor[] = [];
+    // Interactive plaza props (benches, scooters, firepits, stalls)
+    for (const a of this.props.getWorldAnchors()) {
+      anchors.push({
+        id: a.id,
+        label: a.label,
+        keyHint: 'E',
+        position: a.position,
+        accent: a.kind === 'firepit' ? '#E07A5F' : a.kind === 'scooter' ? '#2D5447' : '#D4A259',
+      });
+    }
+    // Parked 3D Karting cars
+    this.venues.parkedKartPositions.forEach((p, idx) => {
+      anchors.push({
+        id: `kart_car_${idx}`,
+        label: `Kart #${idx + 1}'e Bin`,
+        keyHint: 'E',
+        position: new THREE.Vector3(p.x, 1.5, p.z),
+        accent: '#D4A259',
+      });
+    });
+    // 3D Kahvehane tables
+    for (const a of this.kahvehane3D.getTableAnchors()) {
+      anchors.push({
+        id: `kahve_${a.gameType}_${a.tableId}`,
+        label: a.label,
+        keyHint: 'E',
+        position: new THREE.Vector3(a.position.x, a.position.y + 1.5, a.position.z),
+        accent: '#C24136',
+      });
+    }
+    // 3D Arcade tables
+    for (const a of this.arcade3D.getTableAnchors()) {
+      anchors.push({
+        id: `arcade_${a.gameType}_${a.tableId}`,
+        label: a.label,
+        keyHint: 'E',
+        position: new THREE.Vector3(a.position.x, a.position.y + 1.5, a.position.z),
+        accent: '#2D5447',
+      });
+    }
+    // 3D Fairground booths
+    for (const a of this.fairground3D.getBoothAnchors()) {
+      anchors.push({
+        id: `fair_${a.boothType}`,
+        label: a.label,
+        keyHint: 'E',
+        position: new THREE.Vector3(a.position.x, a.position.y + 2.0, a.position.z),
+        accent: '#C95A3A',
+      });
+    }
+    // 3D DJ Deck
+    const deckPos = this.djDeck.getDeckAnchor();
+    anchors.push({
+      id: 'dj_deck',
+      label: '3D DJ Masası',
+      keyHint: 'E',
+      position: new THREE.Vector3(deckPos.x, deckPos.y + 0.5, deckPos.z),
+      accent: '#E07A5F',
+    });
+    // Venue gates (ice skating, boxing, snowball)
+    for (const v of this.venues.getVenueTriggers()) {
+      if (v.id === 'iceskating' || v.id === 'boxing' || v.id === 'snowball') {
+        anchors.push({
+          id: `venue_${v.id}`,
+          label: v.label,
+          keyHint: 'E',
+          position: new THREE.Vector3(v.position.x, 2.2, v.position.z),
+          accent: v.color,
+        });
+      }
+    }
+    // Festive features
+    const wA = this.wishLanterns.getStandAnchor();
+    anchors.push({ id: 'wish_lantern', label: wA.label, keyHint: 'E', position: new THREE.Vector3(wA.position.x, 2.1, wA.position.z), accent: '#F4A261' });
+    const rA = this.raffle.getAnchor();
+    anchors.push({ id: 'raffle', label: rA.label, keyHint: 'E', position: new THREE.Vector3(rA.position.x, 2.2, rA.position.z), accent: '#D4A259' });
+    const mA = this.memoryBoard.getAnchor();
+    anchors.push({ id: 'memory_board', label: mA.label, keyHint: 'E', position: new THREE.Vector3(mA.position.x, 2.3, mA.position.z), accent: '#D4A259' });
+    for (const vp of this.venueProps.getAnchors()) {
+      anchors.push({ id: vp.id, label: vp.label, keyHint: 'E', position: new THREE.Vector3(vp.position.x, vp.position.y + 1.5, vp.position.z), accent: '#B83227' });
+    }
+    const sbA = this.scoreboards.getAnchor();
+    anchors.push({ id: 'scoreboard', label: sbA.label, keyHint: 'E', position: new THREE.Vector3(sbA.position.x, 2.6, sbA.position.z), accent: '#D4A259' });
+
+    this.currentAnchors = anchors;
+    this.labels.setAnchors(anchors);
   }
 
   public addMinigameHudListener(listener: MinigameHudListener): () => void {
@@ -264,56 +572,13 @@ export class WorldOrchestrator {
     return () => this.hudListeners.delete(listener);
   }
 
-  public getBoxingController(): BoxingController | null {
-    return this.boxing;
-  }
-
-  public setGoKartTouchInput(patch: Partial<GoKartTouchInput>): void {
-    this.goKart?.setTouchInput(patch);
-  }
-
-  public respawnGoKart(): void {
-    this.goKart?.respawnOnTrack();
-  }
-
-  public setIceTouchSteer(steer: number): void {
-    this.iceSkating?.setTouchInput({ steer });
-  }
-
-  public setIceTouchThrottle(throttle: number): void {
-    this.iceSkating?.setTouchInput({ throttle });
-  }
-
-  public setIceTouchCarve(carve: boolean): void {
-    this.iceSkating?.setTouchInput({ carve });
-  }
-
-  public triggerIcePush(): void {
-    this.iceSkating?.triggerPush();
-  }
-
-  public setIceSpinHeld(held: boolean): void {
-    this.iceSkating?.setSpinHeld(held);
-  }
-
-  public startSnowballCharge(): void {
-    this.snowball?.startCharge();
-  }
-
-  public releaseSnowballCharge(): void {
-    this.snowball?.releaseCharge();
-  }
-
-  public cancelSnowballCharge(): void {
-    this.snowball?.cancelCharge();
-  }
-
-  public sendGameAction(gameType: MiniGameType, tableId: string, payload: Record<string, unknown>): void {
-    this.network.send({ type: 'game_action', gameType, tableId, payload });
-  }
-
-  public selectIceMode(mode: IceSkatingMode): void {
-    this.sendGameAction('iceskating', 'iceskating-1', { type: 'set_mode', mode });
+  private recordPassport(stampId: string): void {
+    const res = grantPassportStamp(stampId);
+    if (res.granted) {
+      this.network.send({ type: 'passport_stamp', stampId });
+      useGameStore.getState().addItem('panayir_bileti', res.rewardTickets || 10);
+      useGameStore.getState().showToast(`Pasaport Damgası: +${res.rewardTickets || 10} Bilet! (${res.stamps.length}/8)`);
+    }
   }
 
   private bindNetworkEvents(): void {
@@ -329,8 +594,8 @@ export class WorldOrchestrator {
       store.setGameTables(msg.tables);
       this.cameraStudio.syncCameras(msg.cameras);
       this.sound.applyDjState(msg.dj);
+      this.venues.setDjSignName(msg.dj.activeDjName);
 
-      // Restore server-authoritative spawn or pre-disconnect position so reconnects never get clobbered
       const selfState = msg.players.find((p) => p.id === msg.playerId);
       if (selfState) {
         this.playerPos.set(selfState.position.x, selfState.position.y, selfState.position.z);
@@ -343,13 +608,13 @@ export class WorldOrchestrator {
 
       if (msg.restoreSeat) {
         store.showToast('Önceki masandaki koltuğuna geri döndün!');
-        const gType = msg.restoreSeat.gameType;
-        if (gType === 'okey' || gType === 'tavla' || gType === 'pisti' || gType === 'batak') {
-          store.setActiveGameModal('kahvehane');
-        } else if (gType === 'airhockey' || gType === 'foosball') {
-          store.setActiveGameModal('arcade');
-        } else if (gType === 'gokart' || gType === 'iceskating' || gType === 'boxing' || gType === 'snowball') {
-          this.enter3DGame(gType, false);
+        const g = msg.restoreSeat.gameType;
+        if (g === 'okey' || g === 'tavla' || g === 'pisti' || g === 'batak') {
+          this.enterKahvehaneTable(g, msg.restoreSeat.tableId);
+        } else if (g === 'airhockey' || g === 'foosball') {
+          this.enterArcadeTable(g, msg.restoreSeat.tableId);
+        } else if (g === 'gokart' || g === 'iceskating' || g === 'boxing' || g === 'snowball') {
+          this.enter3DGame(g, false);
         }
       }
     });
@@ -382,8 +647,6 @@ export class WorldOrchestrator {
       const store = useGameStore.getState();
       store.addChatMessage(msg.message);
       this.sound.playChatPing();
-
-      // Show 3D speech bubble above sender
       if (msg.message.senderId === store.playerId) {
         this.localNametag.showBubble(msg.message.text, msg.message.megaphone);
         this.localBubblePending = true;
@@ -394,10 +657,7 @@ export class WorldOrchestrator {
         }, 3200);
       } else {
         const remote = this.remoteAvatars.get(msg.message.senderId);
-        if (remote) {
-          remote.nametag.showBubble(msg.message.text, msg.message.megaphone);
-          remote.lastBubbleAt = msg.message.timestamp;
-        }
+        if (remote) remote.nametag.showBubble(msg.message.text, msg.message.megaphone);
       }
     });
 
@@ -421,15 +681,58 @@ export class WorldOrchestrator {
     });
 
     this.network.on('dj_sync', (msg) => {
-      useGameStore.getState().setDjState(msg.dj);
+      const store = useGameStore.getState();
+      store.setDjState(msg.dj);
       this.sound.applyDjState(msg.dj);
+      this.venues.setDjSignName(msg.dj.activeDjName);
+      this.ytSync.sync(msg.dj, this.network.getServerNowMs());
+      const amDj = msg.dj.activeDjId === store.playerId;
+      if (amDj !== this.isDjActiveLocal) {
+        this.isDjActiveLocal = amDj;
+        this.localAvatar.setDjMode(amDj);
+      }
     });
 
     this.network.on('dj_pad', (msg) => {
       if (msg.playerId !== useGameStore.getState().playerId) {
         this.sound.triggerDjPad(msg.padIndex);
         this.djStage.triggerPadPulse(msg.padIndex);
+        this.djDeck.triggerPadVisual(msg.padIndex);
       }
+    });
+
+    this.network.on('dj_takeover_denied', (msg) => {
+      useGameStore.getState().showToast(msg.reason, 4500);
+    });
+
+    this.network.on('wish_lanterns_sync', (msg) => {
+      this.wishLanterns.syncLanterns(msg.lanterns);
+    });
+
+    this.network.on('memory_photos_sync', (msg) => {
+      this.memoryBoard.syncPhotos(msg.photos);
+    });
+
+    this.network.on('raffle_sync', (msg) => {
+      this.raffle.syncState(msg.raffle);
+      for (const l of this.hudListeners) l.onRaffleUpdate?.(msg.raffle);
+      if (msg.raffle.status === 'done' && msg.raffle.winnerName) {
+        useGameStore.getState().showToast(`🎁 Çekiliş Kazananı: ${msg.raffle.winnerName}!`, 5000);
+      }
+    });
+
+    this.network.on('mini_event_sync', (msg) => {
+      this.scoreboards.setMiniEvent(msg.event);
+      for (const l of this.hudListeners) l.onMiniEventUpdate?.(msg.event);
+      if (msg.event.active) {
+        this.fireworks.launchFirework({ x: 0, y: 2, z: -24 }, 'gold');
+        useGameStore.getState().showToast(`📣 ${msg.event.title}`, 5000);
+      }
+    });
+
+    this.network.on('leaderboard_sync', (msg) => {
+      const danceList = msg.entries['dance'] ?? Object.values(msg.entries)[0] ?? [];
+      this.scoreboards.setLeaderboard('Dans & Prestij Liderleri', danceList);
     });
 
     this.network.on('midnight_trigger', (msg) => {
@@ -441,6 +744,7 @@ export class WorldOrchestrator {
       if (!msg.isRehearsal) {
         store.setIsNewYear(true);
         store.showToast('MUTLU YILLAR NİLFCON 2027!', 6000);
+        this.recordPassport('midnight');
       } else {
         store.setRehearsalActive(true);
         store.showToast('10 saniyelik gece yarısı provası başladı!', 4000);
@@ -453,23 +757,31 @@ export class WorldOrchestrator {
     });
 
     this.network.on('game_state', (msg) => {
-      this.handleIncoming3DGameState(msg.gameType, msg.state);
-      for (const l of this.gameStateListeners) {
-        l.onGameState(msg.gameType, msg.tableId, msg.state);
+      if (
+        msg.gameType === 'okey' ||
+        msg.gameType === 'tavla' ||
+        msg.gameType === 'pisti' ||
+        msg.gameType === 'batak'
+      ) {
+        this.kahvehane3D.handleGameState(msg.gameType, msg.tableId, msg.state);
+      } else if (msg.gameType === 'airhockey' || msg.gameType === 'foosball') {
+        this.arcade3D.handleGameState(msg.gameType, msg.tableId, msg.state);
+      } else {
+        this.handleIncoming3DGameState(msg.gameType, msg.state);
       }
+      for (const l of this.hudListeners) l.onGameState?.(msg.gameType, msg.state);
     });
 
     this.network.on('game_error', (msg) => {
       useGameStore.getState().showToast(msg.message);
-      for (const l of this.gameStateListeners) {
-        l.onGameError(msg.gameType, msg.tableId, msg.message);
-      }
     });
 
+    // Server-time comparison (fixes device clock drift bug!)
     this.network.on('player_frozen', (msg) => {
       const store = useGameStore.getState();
       if (msg.playerId === store.playerId) {
-        const isFrozenNow = msg.untilMs > Date.now();
+        const nowServer = this.network.getServerNowMs();
+        const isFrozenNow = msg.untilMs > nowServer;
         this.frozenUntilMs = isFrozenNow ? msg.untilMs : 0;
         this.localAvatar.setFrozen(isFrozenNow);
         if (isFrozenNow) {
@@ -494,7 +806,7 @@ export class WorldOrchestrator {
   }
 
   public leavePlaza(): void {
-    this.leave3DGame(false);
+    this.leaveActiveMode();
     this.network.clearSession();
     this.network.disconnect();
     useGameStore.getState().resetSession();
@@ -517,13 +829,48 @@ export class WorldOrchestrator {
     this.network.send({ type: 'avatar_update', avatar, name: nickname });
   }
 
+  public startDance(dance: DanceType | null): void {
+    this.sound.unlock();
+    this.activeDance = dance;
+    this.localAvatar.setDanceStyle(dance);
+    if (dance === 'halay') {
+      this.network.send({ type: 'halay_start' });
+      this.recordPassport('halay');
+    } else if (dance) {
+      this.animState = dance === 'clap' ? 'emote_clap' : 'emote_dance';
+      this.network.send({ type: 'emote', animState: this.animState });
+    } else {
+      this.animState = 'idle';
+      this.network.send({ type: 'halay_leave' });
+    }
+  }
+
+  public requestDjTakeover(): void {
+    this.sound.unlock();
+    this.network.send({ type: 'dj_force_takeover' });
+  }
+
+  public setDjYouTubeUrl(url: string): void {
+    this.sound.unlock();
+    this.network.send({ type: 'dj_set_youtube', url });
+  }
+
+  public launchWishLantern(text: string): void {
+    this.network.send({
+      type: 'wish_lantern_launch',
+      text,
+      origin: { x: this.playerPos.x, y: this.playerPos.y + 1.4, z: this.playerPos.z },
+    });
+    this.recordPassport('wish_lantern');
+    useGameStore.getState().showToast('Dilek fenerin gökyüzüne yükseliyor!');
+  }
+
   public useItem(itemId: string): void {
     this.sound.unlock();
     const def = getItemDef(itemId);
     if (!def) return;
     const store = useGameStore.getState();
 
-    // Enforce consumable quantity BEFORE triggering audio, effects, or network events
     if (def.consumable) {
       const qty = store.inventory.find((s) => s.itemId === itemId)?.qty ?? 0;
       if (qty <= 0) {
@@ -532,7 +879,7 @@ export class WorldOrchestrator {
       }
     }
 
-    // Always equip in hand visually
+    // Zero-stutter cached mesh toggle!
     this.localAvatar.setEquippedItem(itemId);
 
     const handPos = this.localAvatar.getWorldHandPosition('right');
@@ -562,81 +909,67 @@ export class WorldOrchestrator {
       case 'flashlight': {
         this.flashlightOn = !this.flashlightOn;
         this.localAvatar.setFlashlightOn(this.flashlightOn);
-        store.showToast(this.flashlightOn ? 'El feneri açıldı' : 'El feneri kapatıldı');
         return;
       }
       case 'scooter': {
         if (this.activeScooterId) {
           this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
           this.activeScooterId = null;
-          store.showToast('Scooter bırakıldı');
+          this.localAvatar.setOnScooter(false);
         } else {
           this.activeScooterId = 'inventory_scooter';
           this.sittingBenchId = null;
+          this.localAvatar.setOnScooter(true);
           this.sound.playScooterBell();
-          store.showToast('Katlanabilir scooter açıldı!');
         }
         return;
       }
       case 'binoculars': {
         const nextFov = store.zoomFov < 35 ? 58 : 24;
         this.setZoomFov(nextFov);
-        store.showToast(nextFov < 35 ? 'Dürbün yakınlaştırıldı' : 'Dürbün kapatıldı');
         return;
       }
-      case 'eat_seeds': {
+      case 'eat_seeds':
         this.sound.playSeedCrack();
         this.triggerTimedAnim('eat_seeds', 1.8);
         break;
-      }
-      case 'drink_warm': {
+      case 'drink_warm':
         this.sound.playSip();
         this.triggerTimedAnim('drink', 2.0);
         break;
-      }
-      case 'eat_food': {
+      case 'eat_food':
         this.sound.playCrunch();
         this.triggerTimedAnim('drink', 1.8);
         break;
-      }
-      case 'sparkler': {
+      case 'sparkler':
         this.sound.playSparkler();
         this.fireworks.spawnSparkle(origin);
         break;
-      }
-      case 'confetti': {
+      case 'confetti':
         this.sound.playConfetti();
         this.fireworks.spawnConfetti(origin);
         break;
-      }
-      case 'firework_hand': {
+      case 'firework_hand':
         this.sound.playFireworkWhistle();
         this.fireworks.launchFirework(origin, 'mixed');
         break;
-      }
-      case 'party_horn': {
+      case 'party_horn':
         this.sound.playPartyHorn();
         this.triggerTimedAnim('emote_cheer', 1.8);
         break;
-      }
-      case 'play_guitar': {
+      case 'play_guitar':
         this.sound.playGuitarChord();
         this.triggerTimedAnim('emote_dance', 2.4);
         break;
-      }
-      case 'play_darbuka': {
+      case 'play_darbuka':
         this.sound.playDarbukaHit();
         this.triggerTimedAnim('emote_halay', 2.2);
         break;
-      }
-      case 'feed_pet': {
-        if (store.playerId) {
-          this.pets.triggerLoveBurst(store.playerId);
-        }
+      case 'feed_pet':
+        if (store.playerId) this.pets.triggerLoveBurst(store.playerId);
         store.showToast(`${store.avatar.petName || 'Dostun'} mamayı çok sevdi!`);
         break;
-      }
-      case 'hand_warmer': {
+      case 'hand_warmer':
         this.frozenUntilMs = 0;
         this.localAvatar.setFrozen(false);
         if (store.active3DGame === 'snowball') {
@@ -644,29 +977,19 @@ export class WorldOrchestrator {
         }
         store.showToast('İçin ısındı, donma kalktı!');
         break;
-      }
-      case 'megaphone': {
+      case 'megaphone':
         store.setMegaphoneArmed(true);
         store.setChatOpen(true);
         store.showToast('Megafon hazır: Bir sonraki chat mesajın duyuru olarak gidecek!');
         return;
-      }
-      case 'snowball_throw': {
+      case 'snowball_throw':
         this.sound.playSnowballSplat();
         break;
-      }
       default:
         break;
     }
 
-    if (def.consumable) {
-      const consumed = store.consumeItem(itemId, 1);
-      if (!consumed) {
-        store.showToast(`${def.shortName} kalmadı!`);
-        return;
-      }
-    }
-
+    if (def.consumable && !store.consumeItem(itemId, 1)) return;
     this.itemEffects.trigger(def.action, origin, forward);
     this.network.send({
       type: 'item_effect',
@@ -691,6 +1014,7 @@ export class WorldOrchestrator {
     } else {
       this.cameraStudio.setMode(mode, tripodId ?? store.activeTripodId ?? undefined);
     }
+    this.localAvatar.group.visible = mode !== 'handheld_pov' && store.active3DGame !== 'gokart';
     if (mode === 'handheld_pov' || mode === 'handheld_vlog') {
       this.localAvatar.setEquippedItem('el_kamerasi');
     }
@@ -710,16 +1034,15 @@ export class WorldOrchestrator {
       store.showToast('En fazla 6 tripod kamera yerleştirilebilir.');
       return;
     }
-    const camPos: Vec3 = {
-      x: this.playerPos.x + Math.sin(this.playerRotY) * 1.4,
-      y: this.playerPos.y,
-      z: this.playerPos.z + Math.cos(this.playerRotY) * 1.4,
-    };
     this.network.send({
       type: 'camera_place',
       camera: {
         name: `Tripod #${store.placedCameras.length + 1}`,
-        position: camPos,
+        position: {
+          x: this.playerPos.x + Math.sin(this.playerRotY) * 1.4,
+          y: this.playerPos.y,
+          z: this.playerPos.z + Math.cos(this.playerRotY) * 1.4,
+        },
         yaw: this.playerRotY + Math.PI,
         pitch: -0.05,
         fov: 54,
@@ -728,7 +1051,6 @@ export class WorldOrchestrator {
       },
     });
     this.sound.playCameraShutter();
-    store.showToast('Tripod kamera meydana yerleştirildi!');
   }
 
   public removeTripodCamera(cameraId: string): void {
@@ -766,20 +1088,15 @@ export class WorldOrchestrator {
             name: clip.name,
           };
           store.addRecordedClip(uiClip);
-          store.showToast(`Kayıt kaydedildi (${uiClip.formatLabel}) — Yönetmen panelinden indirebilirsin.`);
+          store.showToast(`Kayıt kaydedildi (${uiClip.formatLabel}).`);
         }
       });
     } else {
-      const info = this.cameraStudio.getSupportedMimeInfo();
-      if (!info.supported) {
-        store.showToast('Bu tarayıcı canlı video kaydını desteklemiyor. Toplu Fotoğraf PNG özelliğini kullanabilirsin!');
-        return;
-      }
       const started = this.cameraStudio.startRecording();
       if (started.ok) {
         store.setIsRecording(true);
         store.setRecordingSec(0);
-        store.showToast('Kayıt başladı! Kayıt sırasında kameralar arasında geçiş yapabilirsin.');
+        store.showToast('Kayıt başladı!');
       } else {
         store.showToast(started.error || 'Video kaydı başlatılamadı.');
       }
@@ -813,21 +1130,21 @@ export class WorldOrchestrator {
         store.setGroupPhotoFlash(true, 450);
         this.sound.playCameraShutter();
 
-        // Render one scenic frame and generate postcard PNG
-        const nowMs = this.network.getServerNowMs();
-        const snap = getCountdownSnapshot(nowMs);
-        const pList = Object.values(store.players).filter((p) => p.connected);
-        const photoPlayers: GroupPhotoPlayerInfo[] = pList.map((p) => ({
-          id: p.id,
-          name: p.name,
-          position: p.position,
-        }));
+        const snap = getCountdownSnapshot(this.network.getServerNowMs());
+        const photoPlayers: GroupPhotoPlayerInfo[] = Object.values(store.players)
+          .filter((p) => p.connected)
+          .map((p) => ({ id: p.id, name: p.name, position: p.position }));
         const dataUrl = this.cameraStudio.captureGroupPhoto(photoPlayers, snap.turkeyClockText);
         if (dataUrl) {
           store.setLastGroupPhotoUrl(dataUrl);
-          store.showToast('NilfCon 2027 Toplu Fotoğrafı indirildi!', 4000);
-        } else {
-          store.showToast('Fotoğraf oluşturuldu!');
+          // Pin thumbnail to the 3D Memory Photo Board!
+          this.network.send({
+            type: 'memory_photo_pin',
+            dataUrl: dataUrl.slice(0, 410_000),
+            caption: `NilfCon • ${snap.turkeyClockText}`,
+          });
+          this.recordPassport('photo');
+          store.showToast('Toplu Fotoğraf indirildi ve 3D Anı Panosuna asıldı!', 4000);
         }
       }
     }, 850);
@@ -842,7 +1159,6 @@ export class WorldOrchestrator {
       this.celebrationEndsAtMs = performance.now() + 18_000;
       this.fireworks.triggerMidnightShow(15);
       this.sound.playPartyHorn();
-      useGameStore.getState().showToast('10 saniyelik gece yarısı provası başladı!', 4000);
     }
   }
 
@@ -857,11 +1173,13 @@ export class WorldOrchestrator {
 
   public setMasterVolume(vol: number): void {
     this.sound.setMasterVolume(vol);
+    this.ytSync.setMasterVolume(vol, useGameStore.getState().soundMuted);
     useGameStore.getState().setMasterVolume(vol);
   }
 
   public setSoundMuted(muted: boolean): void {
     this.sound.setMuted(muted);
+    this.ytSync.setMasterVolume(useGameStore.getState().masterVolume, muted);
     useGameStore.getState().setSoundMuted(muted);
   }
 
@@ -870,11 +1188,13 @@ export class WorldOrchestrator {
   }
 
   public applyMobileLook(dx: number, dy: number): void {
+    if (this.getInputOwner() !== 'world') return;
     this.lookYaw -= dx * 0.0055;
-    this.lookPitch = Math.max(-0.35, Math.min(1.05, this.lookPitch + dy * 0.0045));
+    this.lookPitch = Math.max(-0.25, Math.min(1.08, this.lookPitch + dy * 0.0045));
   }
 
   public triggerJump(): void {
+    if (this.getInputOwner() !== 'world') return;
     if (this.sittingBenchId) {
       this.sittingBenchId = null;
       return;
@@ -889,73 +1209,273 @@ export class WorldOrchestrator {
     }
   }
 
+  public sendGameAction(gameType: MiniGameType, tableId: string, payload: Record<string, unknown>): void {
+    this.network.send({ type: 'game_action', gameType, tableId, payload });
+  }
+
   public interact(): void {
     this.sound.unlock();
-    const store = useGameStore.getState();
-
-    // If sitting or riding near nothing special, toggle
+    if (this.activeTableKind) {
+      this.leaveActiveMode();
+      return;
+    }
     if (this.sittingBenchId) {
       this.sittingBenchId = null;
       return;
     }
-
-    if (this.nearbyTarget) {
-      if (this.nearbyTarget.kind === 'venue') {
-        this.openVenue(this.nearbyTarget.trigger.id);
-        return;
-      }
-      const item = this.nearbyTarget.item;
-      if (item.kind === 'scooter') {
-        if (this.activeScooterId) {
-          this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
-          this.activeScooterId = null;
-        } else if (this.props.mountScooter(item.id)) {
-          this.activeScooterId = item.id;
-          this.sound.playScooterBell();
-          store.showToast('Elektrikli scootera bindin! [Space] zil çalar, [E] bırakır.');
-        }
-        return;
-      }
-      if (item.kind === 'bench') {
-        const seat = this.props.getBenchSeat(item.id);
-        if (seat) {
-          this.playerPos.copy(seat.position);
-          this.playerRotY = seat.rotationY;
-          this.sittingBenchId = item.id;
-          this.animState = 'sit';
-          store.showToast('Banka oturdun. Kalkmak için [E] veya [Space].');
-        }
-        return;
-      }
-      if (item.itemId) {
-        store.addItem(item.itemId, 3);
-        this.sound.playCrunch();
-        store.showToast(`Tezgahtan 3 adet ${getItemDef(item.itemId)?.name ?? item.label} aldın!`);
-        return;
-      }
+    if (this.closestAnchorId) {
+      this.interactByAnchorId(this.closestAnchorId);
+      return;
     }
-
     if (this.activeScooterId) {
       this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
       this.activeScooterId = null;
-      store.showToast('Scooterdan indin.');
+      this.localAvatar.setOnScooter(false);
     }
   }
 
-  public openVenue(venueId: VenueId): void {
+  private interactByAnchorId(id: string): void {
     const store = useGameStore.getState();
-    if (venueId === 'kahvehane') {
-      store.setActiveGameModal('kahvehane');
-    } else if (venueId === 'fairground') {
-      store.setActiveGameModal('fairground');
-    } else if (venueId === 'arcade') {
-      store.setActiveGameModal('arcade');
-    } else if (venueId === 'dj_stage') {
-      store.setIsDjPanelOpen(true);
-    } else if (venueId === 'gokart' || venueId === 'iceskating' || venueId === 'boxing' || venueId === 'snowball') {
+    this.sound.unlock();
+    if (document.pointerLockElement) document.exitPointerLock();
+
+    if (id.startsWith('kart_car_')) {
+      this.enter3DGame('gokart', true);
+      return;
+    }
+    if (id.startsWith('kahve_')) {
+      const rest = id.slice(6);
+      const sep = rest.indexOf('_');
+      const gType = rest.slice(0, sep) as 'okey' | 'tavla' | 'pisti' | 'batak';
+      const tableId = rest.slice(sep + 1);
+      this.enterKahvehaneTable(gType, tableId);
+      return;
+    }
+    if (id.startsWith('arcade_')) {
+      const rest = id.slice(7);
+      const sep = rest.indexOf('_');
+      const gType = rest.slice(0, sep) as 'airhockey' | 'foosball';
+      const tableId = rest.slice(sep + 1);
+      this.enterArcadeTable(gType, tableId);
+      return;
+    }
+    if (id.startsWith('fair_')) {
+      const booth = id.slice(5) as 'shooting' | 'ringtoss';
+      this.enterFairgroundBooth(booth);
+      return;
+    }
+    if (id === 'dj_deck') {
+      this.activeTableKind = 'dj_deck';
+      this.network.send({ type: 'dj_claim' });
+      for (const l of this.hudListeners) {
+        l.onTableBarChange?.({
+          kind: 'dj_deck',
+          title: '3D DJ Masası — Kontrol etmek için plak, pad ve butonlara tıkla!',
+        });
+      }
+      return;
+    }
+    if (id === 'venue_iceskating') {
+      this.enter3DGame('iceskating', true);
+      return;
+    }
+    if (id === 'venue_boxing') {
+      this.enter3DGame('boxing', true);
+      return;
+    }
+    if (id === 'venue_snowball') {
+      this.enter3DGame('snowball', true);
+      return;
+    }
+    if (id === 'wish_lantern') {
+      for (const l of this.hudListeners) l.onWishLanternRequest?.();
+      return;
+    }
+    if (id === 'raffle') {
+      this.network.send({ type: 'raffle_join' });
+      store.showToast('Yılbaşı çekilişine katıldın!');
+      return;
+    }
+    if (id === 'memory_board') {
+      this.triggerGroupPhoto();
+      return;
+    }
+    if (id === 'scoreboard') {
+      window.dispatchEvent(new CustomEvent('nilfcon:open-passport'));
+      return;
+    }
+    if (id.includes('gong')) {
+      this.venueProps.hitGong();
+      this.sound.playBoxingBell();
+      return;
+    }
+    if (id.includes('bag')) {
+      this.venueProps.punchBag();
+      this.sound.playPunchHit();
+      return;
+    }
+
+    // Check plaza interactive props (scooter, bench, firepit, stall)
+    const prop = this.props.getInteractables({
+      x: this.playerPos.x,
+      y: this.playerPos.y,
+      z: this.playerPos.z,
+    }).find((p) => p.id === id);
+    if (!prop) return;
+
+    if (prop.kind === 'scooter') {
+      if (this.activeScooterId) {
+        this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
+        this.activeScooterId = null;
+        this.localAvatar.setOnScooter(false);
+      } else if (this.props.mountScooter(prop.id)) {
+        this.activeScooterId = prop.id;
+        this.sittingBenchId = null;
+        this.localAvatar.setOnScooter(true);
+        this.sound.playScooterBell();
+        store.showToast('Elektrikli scootera bindin! [Space] zil · [E] in');
+      }
+      return;
+    }
+    if (prop.kind === 'bench') {
+      const seat = this.props.getBenchSeat(prop.id);
+      if (seat) {
+        this.playerPos.set(seat.position.x, seat.position.y - 0.04, seat.position.z);
+        this.playerRotY = seat.rotationY;
+        this.sittingBenchId = prop.id;
+        this.animState = 'sit';
+        store.showToast('Banka oturdun.');
+      }
+      return;
+    }
+    if (prop.kind === 'firepit') {
+      this.props.triggerFireWarmBurst(prop.id);
+      this.frozenUntilMs = 0;
+      this.localAvatar.setFrozen(false);
+      this.triggerTimedAnim('emote_cheer', 2.0);
+      this.sound.playSparkler();
+      this.recordPassport('firepit');
+      store.showToast('Ateş başında ısındın! Donma etkisi kalktı.');
+      return;
+    }
+    if (prop.itemId) {
+      store.addItem(prop.itemId, 3);
+      this.sound.playCrunch();
+      store.showToast(`Tezgahtan 3 adet ${getItemDef(prop.itemId)?.name ?? prop.label} aldın!`);
+    }
+  }
+
+  public enterKahvehaneTable(gameType: 'okey' | 'tavla' | 'pisti' | 'batak', tableId: string): void {
+    const store = useGameStore.getState();
+    this.leaveActiveMode();
+    this.sittingBenchId = null;
+    this.activeTableKind = 'kahvehane';
+    this.activeTableGameType = gameType;
+    this.activeTableId = tableId;
+    this.kahvehane3D.enterTable(gameType, tableId, store.playerId ?? 'local');
+    const seat = this.kahvehane3D.getSeatTransform();
+    if (seat) {
+      this.playerPos.copy(seat.position);
+      this.playerRotY = seat.rotationY;
+      this.animState = 'sit';
+    }
+    this.network.send({ type: 'game_join', gameType, tableId });
+    this.recordPassport('kahvehane');
+    for (const l of this.hudListeners) {
+      l.onTableBarChange?.({
+        kind: 'kahvehane',
+        title: this.kahvehane3D.getStatusText() || gameType.toUpperCase(),
+        gameType,
+      });
+    }
+  }
+
+  public enterArcadeTable(gameType: 'airhockey' | 'foosball', tableId: string): void {
+    this.leaveActiveMode();
+    this.activeTableKind = 'arcade';
+    this.activeTableGameType = gameType;
+    this.activeTableId = tableId;
+    this.arcade3D.enterTable(gameType, tableId);
+    const seat = this.arcade3D.getSeatTransform();
+    if (seat) {
+      this.playerPos.copy(seat.position);
+      this.playerRotY = seat.rotationY;
+    }
+    this.network.send({ type: 'game_join', gameType, tableId });
+    for (const l of this.hudListeners) {
+      l.onTableBarChange?.({
+        kind: 'arcade',
+        title: this.arcade3D.getStatusText() || gameType.toUpperCase(),
+        gameType,
+      });
+    }
+  }
+
+  public enterFairgroundBooth(booth: 'shooting' | 'ringtoss'): void {
+    this.leaveActiveMode();
+    this.activeTableKind = 'fairground';
+    this.fairground3D.enterBooth(booth);
+    for (const l of this.hudListeners) {
+      l.onTableBarChange?.({
+        kind: 'fairground',
+        title: this.fairground3D.getStatusText() || (booth === 'shooting' ? '3D Hedef Atışı' : '3D Halka Atma'),
+      });
+    }
+  }
+
+  public leaveActiveMode(): void {
+    if (this.activeTableKind === 'kahvehane') {
+      this.kahvehane3D.leaveTable();
+      if (this.activeTableGameType && this.activeTableId) {
+        this.network.send({
+          type: 'game_leave',
+          gameType: this.activeTableGameType,
+          tableId: this.activeTableId,
+        });
+      }
+    } else if (this.activeTableKind === 'arcade') {
+      this.arcade3D.leaveTable();
+      if (this.activeTableGameType && this.activeTableId) {
+        this.network.send({
+          type: 'game_leave',
+          gameType: this.activeTableGameType,
+          tableId: this.activeTableId,
+        });
+      }
+    } else if (this.activeTableKind === 'fairground') {
+      this.fairground3D.leaveBooth();
+    } else if (this.activeTableKind === 'dj_deck') {
+      this.network.send({ type: 'dj_release' });
+    }
+    this.activeTableKind = null;
+    this.activeTableGameType = null;
+    this.activeTableId = null;
+    for (const l of this.hudListeners) l.onTableBarChange?.(null);
+    this.leave3DGame(true);
+  }
+
+  public openVenue(venueId: VenueId): void {
+    if (venueId === 'kahvehane') this.enterKahvehaneTable('okey', 'okey-1');
+    else if (venueId === 'arcade') this.enterArcadeTable('airhockey', 'airhockey-1');
+    else if (venueId === 'fairground') this.enterFairgroundBooth('shooting');
+    else if (venueId === 'dj_stage') this.interactByAnchorId('dj_deck');
+    else if (venueId === 'gokart' || venueId === 'iceskating' || venueId === 'boxing' || venueId === 'snowball') {
       this.enter3DGame(venueId, true);
     }
   }
+
+  // ===== 3D Minigames (GoKart, IceSkating, Boxing, Snowball) =====
+  public setGoKartTouchInput(patch: Partial<GoKartTouchInput>): void { this.goKart?.setTouchInput(patch); }
+  public respawnGoKart(): void { this.goKart?.respawnOnTrack(); }
+  public setIceTouchSteer(steer: number): void { this.iceSkating?.setTouchInput({ steer }); }
+  public setIceTouchThrottle(throttle: number): void { this.iceSkating?.setTouchInput({ throttle }); }
+  public setIceTouchCarve(carve: boolean): void { this.iceSkating?.setTouchInput({ carve }); }
+  public triggerIcePush(): void { this.iceSkating?.triggerPush(); }
+  public setIceSpinHeld(held: boolean): void { this.iceSkating?.setSpinHeld(held); }
+  public selectIceMode(mode: IceSkatingMode): void { this.sendGameAction('iceskating', 'iceskating-1', { type: 'set_mode', mode }); }
+  public startSnowballCharge(): void { this.snowball?.startCharge(); }
+  public releaseSnowballCharge(): void { this.snowball?.releaseCharge(); }
+  public cancelSnowballCharge(): void { this.snowball?.cancelCharge(); }
 
   public enter3DGame(game: Exclude<Active3DGame, null>, sendJoin = true): void {
     const store = useGameStore.getState();
@@ -966,6 +1486,7 @@ export class WorldOrchestrator {
     if (this.activeScooterId) {
       this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
       this.activeScooterId = null;
+      this.localAvatar.setOnScooter(false);
     }
 
     if (game === 'gokart') {
@@ -976,19 +1497,11 @@ export class WorldOrchestrator {
           bindKeyboard: true,
           callbacks: {
             onCheckpoint: (checkpointIndex, x, z) => {
-              this.sendGameAction('gokart', 'gokart-1', {
-                type: 'checkpoint',
-                checkpointIndex,
-                x,
-                z,
-              });
+              this.sendGameAction('gokart', 'gokart-1', { type: 'checkpoint', checkpointIndex, x, z });
               this.sound.playCountdownTick();
             },
             onTelemetry: (sample) => {
-              this.sendGameAction('gokart', 'gokart-1', {
-                type: 'telemetry',
-                ...sample,
-              });
+              this.sendGameAction('gokart', 'gokart-1', { type: 'telemetry', ...sample });
             },
             onBarrierHit: () => this.sound.playCrunch(),
           },
@@ -997,54 +1510,33 @@ export class WorldOrchestrator {
       this.goKart.attachInput();
       this.localAvatar.group.visible = false;
       store.setActive3DGame('gokart');
-      if (sendJoin) {
-        this.network.send({ type: 'game_join', gameType: 'gokart', tableId: 'gokart-1' });
-      }
-      store.showToast(`${VENUES.gokart.name} pistine girdin! [W/A/S/D] Sür, [Space] Drift, [Shift] Nitro.`);
+      this.recordPassport('gokart');
+      if (sendJoin) this.network.send({ type: 'game_join', gameType: 'gokart', tableId: 'gokart-1' });
       return;
     }
 
     if (game === 'iceskating') {
       if (!this.iceSkating) {
-        const spawn = { x: VENUES.iceskating.center.x, y: 0.12, z: VENUES.iceskating.center.z + 5 };
         this.iceSkating = new IceSkatingController({
           scene: this.engine.scene,
           targetObject: this.localAvatar.group,
-          initialPosition: spawn,
-          onTelemetry: (payload) => {
-            this.sendGameAction('iceskating', 'iceskating-1', {
-              type: 'telemetry',
-              ...payload,
-            });
-          },
+          initialPosition: { x: VENUES.iceskating.center.x, y: 0.12, z: VENUES.iceskating.center.z + 6 },
+          onTelemetry: (p) => this.sendGameAction('iceskating', 'iceskating-1', { type: 'telemetry', ...p }),
           onTrickLanded: (ev) => {
             this.sound.playTargetDing();
-            this.sendGameAction('iceskating', 'iceskating-1', {
-              type: 'trick_landed',
-              trickName: ev.trickName,
-              spins: ev.spins,
-              basePoints: ev.basePoints,
-            });
+            this.sendGameAction('iceskating', 'iceskating-1', { type: 'trick_landed', ...ev });
           },
-          onTrickBail: () => {
-            this.sendGameAction('iceskating', 'iceskating-1', { type: 'trick_bail' });
-          },
-          onGateCrossed: (_idx, x, z) => {
+          onTrickBail: () => this.sendGameAction('iceskating', 'iceskating-1', { type: 'trick_bail' }),
+          onGateCrossed: (_i, x, z) => {
             this.sound.playCountdownTick();
-            this.sendGameAction('iceskating', 'iceskating-1', {
-              type: 'gate_check',
-              x,
-              z,
-            });
+            this.sendGameAction('iceskating', 'iceskating-1', { type: 'gate_check', x, z });
           },
         });
       }
       this.iceSkating.attachKeyboard();
       store.setActive3DGame('iceskating');
-      if (sendJoin) {
-        this.network.send({ type: 'game_join', gameType: 'iceskating', tableId: 'iceskating-1' });
-      }
-      store.showToast(`${VENUES.iceskating.name} pistine çıktın! [W/A/S/D] Kay, [Shift] Keskin Viraj, [Space] Piruet.`);
+      this.recordPassport('iceskating');
+      if (sendJoin) this.network.send({ type: 'game_join', gameType: 'iceskating', tableId: 'iceskating-1' });
       return;
     }
 
@@ -1058,46 +1550,24 @@ export class WorldOrchestrator {
           myPlayerId: store.playerId,
         });
       }
-      if (sendJoin) {
-        this.boxing.joinRing();
-      }
+      if (sendJoin) this.boxing.joinRing();
       store.setActive3DGame('boxing');
-      for (const l of this.hudListeners) {
-        l.onBoxingController?.(this.boxing);
-      }
-      store.showToast(`${VENUES.boxing.name} ringine çıktın! [J/K/L] Yumruk, [Shift] Gard, [Space] Kaçınma.`);
+      for (const l of this.hudListeners) l.onBoxingController?.(this.boxing);
       return;
     }
 
     if (game === 'snowball') {
       if (!this.snowball) {
         this.snowball = new SnowballController(this.engine.scene, {
-          onThrow: (payload) => {
-            this.sendGameAction('snowball', 'snowball_main', {
-              type: 'throw',
-              ...payload,
-            });
-          },
-          onTargetHit: (targetId) => {
-            this.sendGameAction('snowball', 'snowball_main', {
-              type: 'target_hit',
-              targetId,
-            });
-          },
+          onThrow: (p) => this.sendGameAction('snowball', 'snowball_main', { type: 'throw', ...p }),
+          onTargetHit: (targetId) => this.sendGameAction('snowball', 'snowball_main', { type: 'target_hit', targetId }),
           onSplatSound: () => this.sound.playSnowballSplat(),
           onTargetSound: () => this.sound.playTargetDing(),
         });
       }
-      const dx = this.playerPos.x - VENUES.snowball.center.x;
-      const dz = this.playerPos.z - VENUES.snowball.center.z;
-      if (Math.hypot(dx, dz) > VENUES.snowball.radius - 1) {
-        this.playerPos.set(VENUES.snowball.center.x, 0, VENUES.snowball.center.z + 6);
-      }
+      this.playerPos.set(VENUES.snowball.center.x, 0, VENUES.snowball.center.z + 10);
       store.setActive3DGame('snowball');
-      if (sendJoin) {
-        this.network.send({ type: 'game_join', gameType: 'snowball', tableId: 'snowball_main' });
-      }
-      store.showToast(`${VENUES.snowball.name} alanına girdin! [F] basılı tut & bırak veya HUD butonunu kullan.`);
+      if (sendJoin) this.network.send({ type: 'game_join', gameType: 'snowball', tableId: 'snowball_main' });
     }
   }
 
@@ -1106,52 +1576,33 @@ export class WorldOrchestrator {
     const active = store.active3DGame;
     if (!active) return;
 
-    if (active === 'gokart') {
-      if (this.goKart) {
-        this.goKart.detachInput();
-        this.goKart.dispose();
-        this.goKart = null;
-      }
+    if (active === 'gokart' && this.goKart) {
+      this.goKart.detachInput();
+      this.goKart.dispose();
+      this.goKart = null;
       this.goKartGridPlaced = false;
       this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
-      this.playerPos.set(VENUES.gokart.center.x + 19.6, 0, VENUES.gokart.center.z + 4.5);
-      this.playerVel.set(0, 0, 0);
-      if (sendLeave) {
-        this.network.send({ type: 'game_leave', gameType: 'gokart', tableId: 'gokart-1' });
-      }
-    } else if (active === 'iceskating') {
-      if (this.iceSkating) {
-        this.iceSkating.detachKeyboard();
-        this.iceSkating.dispose();
-        this.iceSkating = null;
-      }
-      this.playerPos.set(VENUES.iceskating.center.x - 11.2, 0, VENUES.iceskating.center.z);
-      this.playerVel.set(0, 0, 0);
-      if (sendLeave) {
-        this.network.send({ type: 'game_leave', gameType: 'iceskating', tableId: 'iceskating-1' });
-      }
-    } else if (active === 'boxing') {
-      if (this.boxing) {
-        if (sendLeave) this.boxing.leaveRing();
-        this.boxing.stopBagTraining();
-        this.boxing.dispose();
-        this.boxing = null;
-      }
-      for (const l of this.hudListeners) {
-        l.onBoxingController?.(null);
-      }
-      this.playerPos.set(VENUES.boxing.center.x + 5.8, 0, VENUES.boxing.center.z + 5.8);
-      this.playerVel.set(0, 0, 0);
-    } else if (active === 'snowball') {
-      if (this.snowball) {
-        this.snowball.dispose();
-        this.snowball = null;
-      }
-      if (sendLeave) {
-        this.network.send({ type: 'game_leave', gameType: 'snowball', tableId: 'snowball_main' });
-      }
+      this.playerPos.set(VENUES.gokart.center.x + 28, 0, VENUES.gokart.center.z);
+      if (sendLeave) this.network.send({ type: 'game_leave', gameType: 'gokart', tableId: 'gokart-1' });
+    } else if (active === 'iceskating' && this.iceSkating) {
+      this.iceSkating.detachKeyboard();
+      this.iceSkating.dispose();
+      this.iceSkating = null;
+      this.playerPos.set(VENUES.iceskating.center.x - 19, 0, VENUES.iceskating.center.z);
+      if (sendLeave) this.network.send({ type: 'game_leave', gameType: 'iceskating', tableId: 'iceskating-1' });
+    } else if (active === 'boxing' && this.boxing) {
+      if (sendLeave) this.boxing.leaveRing();
+      this.boxing.stopBagTraining();
+      this.boxing.dispose();
+      this.boxing = null;
+      for (const l of this.hudListeners) l.onBoxingController?.(null);
+      this.playerPos.set(VENUES.boxing.center.x + 8, 0, VENUES.boxing.center.z + 8);
+    } else if (active === 'snowball' && this.snowball) {
+      this.snowball.dispose();
+      this.snowball = null;
+      if (sendLeave) this.network.send({ type: 'game_leave', gameType: 'snowball', tableId: 'snowball_main' });
     }
-
+    this.playerVel.set(0, 0, 0);
     store.setActive3DGame(null);
   }
 
@@ -1162,31 +1613,25 @@ export class WorldOrchestrator {
         players: Array<GoKartRemoteRacer & { lap?: number; nextCheckpoint?: number }>;
       };
       this.goKart.setPhase(st.phase);
-      if (!this.goKartGridPlaced && typeof st.mySeatIndex === 'number') {
+      if ((!this.goKartGridPlaced || st.phase === 'countdown') && typeof st.mySeatIndex === 'number') {
         this.goKart.placeOnGrid(st.mySeatIndex);
         this.goKartGridPlaced = true;
-      } else if (st.phase === 'countdown' && typeof st.mySeatIndex === 'number') {
-        this.goKart.placeOnGrid(st.mySeatIndex);
       }
       const me = st.players?.find((p) => p.playerId === store.playerId);
       if (me && typeof me.lap === 'number' && typeof me.nextCheckpoint === 'number') {
         this.goKart.syncServerProgress(me.lap, me.nextCheckpoint);
       }
-      if (Array.isArray(st.players)) {
-        this.goKart.syncRemoteRacers(st.players, store.playerId);
-      }
+      if (Array.isArray(st.players)) this.goKart.syncRemoteRacers(st.players, store.playerId);
     } else if (gameType === 'iceskating' && this.iceSkating) {
       const st = state as unknown as IceSkatingServerView & {
         gates?: SlalomGateDef[];
         self?: { nextGateIndex?: number; gatesPassed?: number; finished?: boolean };
       };
       if (st.mode !== 'free' && Array.isArray(st.gates) && st.gates.length > 0) {
-        const raceActive =
-          st.phase === 'racing' || (st.mode === 'time_trial' && !st.self?.finished);
         this.iceSkating.setActiveGates(
           st.gates,
           st.self?.nextGateIndex ?? 0,
-          raceActive,
+          st.phase === 'racing' || (st.mode === 'time_trial' && !st.self?.finished),
           st.self?.gatesPassed ?? 0
         );
       } else {
@@ -1196,26 +1641,22 @@ export class WorldOrchestrator {
       const st = state as unknown as SnowballServerState;
       this.snowball.syncServerState(st);
       if (typeof st.myFrozenUntilMs === 'number') {
-        const isFrozenNow = st.myFrozenUntilMs > Date.now();
+        const isFrozenNow = st.myFrozenUntilMs > this.network.getServerNowMs();
         this.frozenUntilMs = isFrozenNow ? st.myFrozenUntilMs : 0;
         this.localAvatar.setFrozen(isFrozenNow);
       }
     }
   }
 
-  public teleportToVenue(venueId: VenueId): void {
-    const v = VENUES[venueId];
-    if (!v) return;
-    this.playerPos.set(v.center.x, 0, v.center.z + 6);
-    this.sittingBenchId = null;
-    this.lookYaw = Math.PI;
-  }
+  // ===== Input Isolation & Pointer Lock =====
 
-  public getPlacedCameras(): PlacedCamera[] {
-    return useGameStore.getState().placedCameras;
+  private getNDC(e: PointerEvent): { x: number; y: number } {
+    const rect = this.engine.getCanvas().getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      y: -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+    };
   }
-
-  // ===== Input Handlers =====
 
   private isTypingTarget(el: EventTarget | null): boolean {
     if (!(el instanceof HTMLElement)) return false;
@@ -1232,13 +1673,14 @@ export class WorldOrchestrator {
     if (!store.isAuthenticated) return;
 
     if (code === 'Escape') {
-      if (
+      if (this.activeTableKind) {
+        this.leaveActiveMode();
+      } else if (
         store.inventoryOpen ||
         store.avatarModalOpen ||
         store.settingsOpen ||
         store.directorOpen ||
-        store.activeGameModal !== null ||
-        store.isDjPanelOpen
+        store.activeGameModal !== null
       ) {
         store.closeAllOverlays();
       } else if (store.active3DGame !== null) {
@@ -1247,26 +1689,15 @@ export class WorldOrchestrator {
       return;
     }
 
-    // Never fire plaza hotbar / interaction / camera / jump shortcuts while a modal or DJ panel is open
-    const modalOpen =
-      store.inventoryOpen ||
-      store.avatarModalOpen ||
-      store.settingsOpen ||
-      store.activeGameModal !== null ||
-      store.isDjPanelOpen;
-    if (modalOpen) return;
-
-    // 3D minigames with their own dedicated keybindings (GoKart, IceSkating, Boxing) own the keyboard
-    if (
-      store.active3DGame === 'gokart' ||
-      store.active3DGame === 'iceskating' ||
-      store.active3DGame === 'boxing'
-    ) {
+    const owner = this.getInputOwner();
+    if (owner === 'table_game' && this.activeTableKind === 'arcade' && code === 'Space') {
+      e.preventDefault();
+      this.arcade3D.handleSpinKick();
       return;
     }
+    if (owner !== 'world' && owner !== 'snowball') return;
 
-    // Snowball arena quick-charge key [F]
-    if (store.active3DGame === 'snowball' && code === 'KeyF' && !e.repeat) {
+    if (owner === 'snowball' && code === 'KeyF' && !e.repeat) {
       this.snowball?.startCharge();
       return;
     }
@@ -1301,28 +1732,93 @@ export class WorldOrchestrator {
   }
 
   private handlePointerDown(e: PointerEvent): void {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const store = useGameStore.getState();
+    if (!store.isAuthenticated) return;
+    this.sound.unlock();
+    const ndc = this.getNDC(e);
+    const owner = this.getInputOwner();
+
+    // Direct 3D table / booth / DJ deck raycast interaction!
+    if (owner === 'table_game') {
+      if (this.activeTableKind === 'kahvehane') {
+        this.kahvehane3D.handlePointerDown(ndc.x, ndc.y, this.engine.camera);
+      } else if (this.activeTableKind === 'arcade') {
+        this.arcade3D.handlePointerDown(ndc.x, ndc.y, this.engine.camera);
+      }
+      return;
+    }
+    if (owner === 'fairground') {
+      this.fairground3D.handlePointerDown(ndc.x, ndc.y, this.engine.camera);
+      return;
+    }
+    if (owner === 'dj_deck') {
+      this.djDeck.handlePointerDown(ndc.x, ndc.y, this.engine.camera);
+      return;
+    }
+
+    // Clicking on the 3D DJ deck even while walking near it triggers it directly!
+    if (owner === 'world' && this.djDeck.handlePointerDown(ndc.x, ndc.y, this.engine.camera)) {
+      return;
+    }
+
+    // Request Pointer Lock on desktop left-click in world mode
+    if (owner === 'world' && e.button === 0 && e.pointerType === 'mouse' && !detectIsMobile()) {
+      if (document.pointerLockElement !== this.engine.getCanvas()) {
+        this.engine.getCanvas().requestPointerLock?.();
+      }
+    }
+
     this.isPointerDragging = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
   }
 
   private handlePointerMove(e: PointerEvent): void {
+    const owner = this.getInputOwner();
+    if (owner === 'table_game') {
+      const rect = this.engine.getCanvas().getBoundingClientRect();
+      const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      const ny = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      if (this.activeTableKind === 'kahvehane') this.kahvehane3D.handlePointerMove(nx, ny, this.engine.camera);
+      if (this.activeTableKind === 'arcade') this.arcade3D.handlePointerMove(nx, ny, this.engine.camera);
+      return;
+    }
+    if (owner === 'dj_deck') {
+      const rect = this.engine.getCanvas().getBoundingClientRect();
+      const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      const ny = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      this.djDeck.handlePointerMove(nx, ny, this.engine.camera);
+      return;
+    }
+
+    if (this.pointerLocked) {
+      this.lookYaw -= e.movementX * 0.0028;
+      this.lookPitch = Math.max(-0.25, Math.min(1.08, this.lookPitch + e.movementY * 0.0024));
+      return;
+    }
     if (!this.isPointerDragging) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.lookYaw -= dx * 0.0052;
-    this.lookPitch = Math.max(-0.25, Math.min(1.12, this.lookPitch + dy * 0.0044));
+    this.lookPitch = Math.max(-0.25, Math.min(1.08, this.lookPitch + dy * 0.0044));
   }
 
-  private handlePointerUp(): void {
+  private handlePointerUp(e?: PointerEvent): void {
     this.isPointerDragging = false;
+    const rect = this.engine.getCanvas().getBoundingClientRect();
+    const cx = e ? e.clientX : this.lastPointerX;
+    const cy = e ? e.clientY : this.lastPointerY;
+    const nx = ((cx - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ny = -((cy - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    this.kahvehane3D.handlePointerUp(nx, ny, this.engine.camera);
+    this.djDeck.handlePointerUp();
   }
 
   private handleWheel(e: WheelEvent): void {
-    this.orbitDistance = Math.max(3.2, Math.min(14, this.orbitDistance + e.deltaY * 0.006));
+    if (this.getInputOwner() !== 'world') return;
+    this.orbitDistance = Math.max(3.4, Math.min(16, this.orbitDistance + e.deltaY * 0.006));
   }
 
   private handleResize(): void {
@@ -1343,107 +1839,176 @@ export class WorldOrchestrator {
     const store = useGameStore.getState();
     const serverNowMs = this.network.getServerNowMs();
 
-    // Update solar sky & real 1:1 UTC+3 lighting
-    const solar = this.sky.update(serverNowMs, dt, store.solarState.hourOverride);
+    // Update sky with player-following 2048px shadows!
+    const solar = this.sky.update(serverNowMs, dt, store.solarState.hourOverride, {
+      x: this.playerPos.x,
+      z: this.playerPos.z,
+    });
 
-    // Update celebration window
-    if (this.isCelebrating && nowPerf > this.celebrationEndsAtMs) {
-      this.isCelebrating = false;
-    }
+    if (this.isCelebrating && nowPerf > this.celebrationEndsAtMs) this.isCelebrating = false;
 
-    // World modules
     this.terrain.update(this.elapsedTime, solar.nightFactor);
     this.tower.update(dt, serverNowMs, solar.nightFactor, this.isCelebrating || store.isNewYear);
-    const eqBands = this.sound.getFrequencyBands(16);
+
+    const djDist = this.playerPos.distanceTo(
+      new THREE.Vector3(VENUES.dj_stage.center.x, 0, VENUES.dj_stage.center.z)
+    );
+    this.sound.setDjListenerDistance(djDist);
+    this.ytSync.setListenerDistance(djDist);
+
+    const eqBands =
+      store.djState.mode === 'youtube' && store.djState.isPlaying
+        ? Array.from({ length: 16 }, (_, i) =>
+            Math.min(1, Math.max(0.1, this.ytSync.getEnergyEstimate() * (0.6 + 0.4 * Math.sin(this.elapsedTime * 6 + i))))
+          )
+        : this.sound.getFrequencyBands(16);
+
     this.venues.update(dt, this.elapsedTime, solar.nightFactor, eqBands, store.djState.strobeActive);
     this.djStage.update(dt, this.elapsedTime, store.djState);
+    this.djDeck.update(dt, this.elapsedTime, store.djState);
     this.pond.update(dt, this.elapsedTime, solar);
     this.birds.update(dt, this.elapsedTime, { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z }, solar.nightFactor);
     this.props.update(dt, this.elapsedTime, solar.nightFactor);
     this.itemEffects.update(dt);
     this.fireworks.update(dt, this.elapsedTime, this.engine.camera.position);
 
-    // Spatial DJ audio falloff
-    const djDist = this.playerPos.distanceTo(
-      new THREE.Vector3(VENUES.dj_stage.center.x, 0, VENUES.dj_stage.center.z)
-    );
-    this.sound.setDjListenerDistance(djDist);
+    // Festive social world systems
+    const allPlayers = Object.values(store.players);
+    this.wishLanterns.update(dt, this.elapsedTime);
+    this.chainHalay.update(dt, this.elapsedTime, store.djState.bpm, allPlayers);
+    this.raffle.update(dt, this.elapsedTime);
+    this.memoryBoard.update(dt, this.elapsedTime);
+    this.venueProps.update(dt, this.elapsedTime);
+    this.scoreboards.update(dt, this.elapsedTime);
+    this.fireJam.update(dt, serverNowMs, 1, this.sound);
 
-    // Lobby rotating hero camera vs active player control
     if (!store.isAuthenticated) {
-      const a = this.elapsedTime * 0.1;
-      const r = 34;
-      this.engine.camera.position.set(Math.sin(a) * r, 13.5, Math.cos(a) * r - 4);
-      this.engine.camera.lookAt(0, 5.5, -14);
+      this.labels.setVisible(false);
+      const a = this.elapsedTime * 0.08;
+      const r = 46;
+      this.engine.camera.position.set(Math.sin(a) * r, 15.5, Math.cos(a) * r - 4);
+      this.engine.camera.lookAt(0, 5.2, -16);
       this.engine.render(dt);
       return;
     }
 
-    // Update local player movement or active 3D minigame controller
-    const active3D = store.active3DGame;
-    this.minigameHudTimer += dt;
-    const emitHud = this.minigameHudTimer >= 0.06;
-    if (emitHud) this.minigameHudTimer = 0;
-
-    if (active3D === 'gokart' && this.goKart) {
-      this.goKart.update(dt, serverNowMs);
-      const gkSnap = this.goKart.getHudSnapshot();
-      this.playerPos.copy(gkSnap.position);
-      this.playerRotY = gkSnap.rotationY;
-      this.animState = 'kart';
-      this.localAvatar.group.visible = false;
-      if (emitHud) {
-        for (const l of this.hudListeners) l.onGoKartHud?.(gkSnap);
-      }
-    } else if (active3D === 'iceskating' && this.iceSkating) {
-      const iceSnap = this.iceSkating.update(dt);
-      const tel = this.iceSkating.getTelemetry();
-      this.playerPos.set(tel.x, tel.y, tel.z);
-      this.playerRotY = tel.rotY;
-      this.animState = 'skate';
-      this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
-      this.localAvatar.setAnimation('skate');
-      this.localAvatar.update(dt, nowPerf * 0.001, tel.speed);
-      this.localNametag.update(dt);
-      if (emitHud) {
-        for (const l of this.hudListeners) l.onIceHud?.(iceSnap);
-      }
-    } else if (active3D === 'boxing' && this.boxing) {
-      this.boxing.update(dt, this.engine.camera);
-      const ft = this.boxing.getLocalFighterWorldTransform();
-      if (ft) {
-        this.playerPos.set(ft.x, ft.y, ft.z);
-        this.playerRotY = ft.rotationY;
-      }
-      this.animState = 'boxing';
-      this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
-      this.localAvatar.group.position.copy(this.playerPos);
-      this.localAvatar.group.rotation.y = this.playerRotY;
-      this.localAvatar.setAnimation('boxing');
-      this.localAvatar.update(dt, nowPerf * 0.001, 0);
-      this.localNametag.update(dt);
+    // Active 3D table game cameras vs free movement
+    if (this.activeTableKind === 'kahvehane') {
+      this.kahvehane3D.update(dt, this.engine.camera);
+      this.labels.setVisible(false);
+    } else if (this.activeTableKind === 'arcade') {
+      this.arcade3D.update(dt, this.engine.camera);
+      this.labels.setVisible(false);
+    } else if (this.activeTableKind === 'fairground') {
+      this.fairground3D.update(dt, this.engine.camera);
+      this.labels.setVisible(false);
     } else {
-      this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
-      this.updateLocalPlayer(dt, nowPerf);
-      if (active3D === 'snowball' && this.snowball) {
-        this.snowball.update(
-          dt,
-          serverNowMs,
-          { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
-          this.lookYaw,
-          Math.max(-0.2, 0.28 - this.lookPitch * 0.65)
-        );
-        if (emitHud) {
-          const sbSnap = this.snowball.getHudSnapshot();
-          for (const l of this.hudListeners) l.onSnowballHud?.(sbSnap);
+      // Regular world / 3D minigames
+      const active3D = store.active3DGame;
+      this.minigameHudTimer += dt;
+      const emitHud = this.minigameHudTimer >= 0.06;
+      if (emitHud) this.minigameHudTimer = 0;
+
+      if (active3D === 'gokart' && this.goKart) {
+        this.goKart.update(dt, serverNowMs);
+        const gkSnap = this.goKart.getHudSnapshot();
+        this.playerPos.copy(gkSnap.position);
+        this.playerRotY = gkSnap.rotationY;
+        this.animState = 'kart';
+        this.localAvatar.group.visible = false;
+        if (emitHud) for (const l of this.hudListeners) l.onGoKartHud?.(gkSnap);
+      } else if (active3D === 'iceskating' && this.iceSkating) {
+        const iceSnap = this.iceSkating.update(dt);
+        const tel = this.iceSkating.getTelemetry();
+        this.playerPos.set(tel.x, tel.y, tel.z);
+        this.playerRotY = tel.rotY;
+        this.animState = 'skate';
+        this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
+        this.localAvatar.setAnimation('skate');
+        this.localAvatar.update(dt, nowPerf * 0.001, tel.speed);
+        this.localNametag.update(dt);
+        if (emitHud) for (const l of this.hudListeners) l.onIceHud?.(iceSnap);
+      } else if (active3D === 'boxing' && this.boxing) {
+        this.boxing.update(dt, this.engine.camera);
+        const ft = this.boxing.getLocalFighterWorldTransform();
+        if (ft) {
+          this.playerPos.set(ft.x, ft.y, ft.z);
+          this.playerRotY = ft.rotationY;
         }
+        this.animState = 'boxing';
+        this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
+        this.localAvatar.group.position.copy(this.playerPos);
+        this.localAvatar.group.rotation.y = this.playerRotY;
+        this.localAvatar.setAnimation('boxing');
+        this.localAvatar.update(dt, nowPerf * 0.001, 0);
+        this.localNametag.update(dt);
+      } else {
+        this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
+        this.updateLocalPlayer(dt, nowPerf, serverNowMs);
+        if (active3D === 'snowball' && this.snowball) {
+          this.snowball.update(
+            dt,
+            serverNowMs,
+            { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+            this.lookYaw,
+            Math.max(-0.2, 0.28 - this.lookPitch * 0.65)
+          );
+          if (emitHud) {
+            const sbSnap = this.snowball.getHudSnapshot();
+            for (const l of this.hudListeners) l.onSnowballHud?.(sbSnap);
+          }
+        }
+      }
+
+      // Camera positioning
+      const camMode = store.cameraMode;
+      if (camMode === 'third_person' && active3D === 'gokart' && this.goKart) {
+        this.goKart.updateCamera(this.engine.camera, dt);
+      } else if (camMode === 'third_person') {
+        const shake = active3D === 'boxing' && this.boxing ? this.boxing.getCameraShakeOffset() : null;
+        const targetX = this.playerPos.x + (shake ? shake.x : 0);
+        const targetY = this.playerPos.y + 1.45 + (shake ? shake.y : 0);
+        const targetZ = this.playerPos.z + (shake ? shake.z : 0);
+        const cosP = Math.cos(this.lookPitch);
+        const sinP = Math.sin(this.lookPitch);
+        const cx = targetX - Math.sin(this.lookYaw) * cosP * this.orbitDistance;
+        const cy = Math.max(0.8, targetY + sinP * this.orbitDistance);
+        const cz = targetZ - Math.cos(this.lookYaw) * cosP * this.orbitDistance;
+        this.engine.camera.position.lerp(new THREE.Vector3(cx, cy, cz), Math.min(1, dt * 10));
+        this.engine.camera.lookAt(targetX, targetY, targetZ);
+        this.engine.camera.fov = THREE.MathUtils.lerp(this.engine.camera.fov, store.zoomFov, dt * 8);
+        this.engine.camera.updateProjectionMatrix();
+      } else {
+        this.cameraStudio.update(
+          dt,
+          this.elapsedTime,
+          { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+          this.playerRotY,
+          this.lookYaw,
+          this.lookPitch
+        );
+      }
+
+      // Diegetic floating 3D world labels (shown cleanly on both desktop and mobile!)
+      const showLabels = this.getInputOwner() === 'world';
+      this.labels.setVisible(showLabels);
+      if (showLabels) {
+        const rect = this.engine.getCanvas().getBoundingClientRect();
+        this.labels.update(this.engine.camera, this.playerPos, rect.width, rect.height);
+        this.closestAnchorId = this.labels.getClosestId();
       }
     }
 
-    // Update remote avatars + pets
-    this.updateRemotePlayers(dt);
+    // Dance prestige ticking near DJ stage!
+    if (this.activeDance && djDist < 22) {
+      this.dancePrestigeTimer += dt;
+      if (this.dancePrestigeTimer >= 1.6) {
+        this.dancePrestigeTimer = 0;
+        this.network.send({ type: 'dance_prestige_tick', dance: this.activeDance });
+      }
+    }
 
-    // Update local pet
+    this.updateRemotePlayers(dt);
     this.pets.syncOwnerPet(
       store.playerId ?? 'local',
       store.avatar.pet,
@@ -1451,62 +2016,20 @@ export class WorldOrchestrator {
       { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
       this.playerRotY
     );
-    this.pets.update(dt, this.elapsedTime, {
-      x: this.playerPos.x,
-      y: this.playerPos.y,
-      z: this.playerPos.z,
-    });
+    this.pets.update(dt, this.elapsedTime, { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z });
 
-    // Camera positioning (GoKart chase camera vs third-person orbit vs Handheld POV / Vlog / Tripod)
-    const camMode = store.cameraMode;
-    if (camMode === 'third_person' && active3D === 'gokart' && this.goKart) {
-      this.goKart.updateCamera(this.engine.camera, dt);
-    } else if (camMode === 'third_person') {
-      const shake = active3D === 'boxing' && this.boxing ? this.boxing.getCameraShakeOffset() : null;
-      const targetX = this.playerPos.x + (shake ? shake.x : 0);
-      const targetY = this.playerPos.y + 1.45 + (shake ? shake.y : 0);
-      const targetZ = this.playerPos.z + (shake ? shake.z : 0);
-      const cosP = Math.cos(this.lookPitch);
-      const sinP = Math.sin(this.lookPitch);
-      const cx = targetX - Math.sin(this.lookYaw) * cosP * this.orbitDistance;
-      const cy = Math.max(0.8, targetY + sinP * this.orbitDistance);
-      const cz = targetZ - Math.cos(this.lookYaw) * cosP * this.orbitDistance;
-      this.engine.camera.position.lerp(new THREE.Vector3(cx, cy, cz), Math.min(1, dt * 10));
-      this.engine.camera.lookAt(targetX, targetY, targetZ);
-      this.engine.camera.fov = THREE.MathUtils.lerp(this.engine.camera.fov, store.zoomFov, dt * 8);
-      this.engine.camera.updateProjectionMatrix();
-    } else {
-      this.cameraStudio.update(
-        dt,
-        this.elapsedTime,
-        { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
-        this.playerRotY,
-        this.lookYaw,
-        this.lookPitch
-      );
-    }
-
-    // Periodic UI & network sync
     this.netSendTimer += dt;
     if (this.netSendTimer >= 0.05) {
       this.netSendTimer = 0;
-      const activeItemId = store.hotbar[store.activeHotbarSlot] ?? null;
       this.network.send({
         type: 'player_move',
         position: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
         rotationY: this.playerRotY,
         velocity: { x: this.playerVel.x, y: this.playerVel.y, z: this.playerVel.z },
         animState: this.animState,
-        equippedItemId: activeItemId,
+        equippedItemId: store.hotbar[store.activeHotbarSlot] ?? null,
         onScooter: Boolean(this.activeScooterId),
       });
-      if (active3D === 'snowball' && this.snowball) {
-        this.sendGameAction('snowball', 'snowball_main', {
-          type: 'move',
-          position: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
-          rotationY: this.playerRotY,
-        });
-      }
     }
 
     this.uiSyncTimer += dt;
@@ -1522,47 +2045,39 @@ export class WorldOrchestrator {
       if (this.cameraStudio.isRecording()) {
         store.setRecordingSec(this.cameraStudio.getRecordingDurationSec());
       }
-      this.updateNearbyPrompt();
+      store.setActiveVenue(djDist < 20 ? 'dj_stage' : 'plaza');
     }
 
     this.engine.render(dt);
   };
 
-  private updateLocalPlayer(dt: number, nowPerf: number): void {
-    const store = useGameStore.getState();
-    const isFrozen = Date.now() < this.frozenUntilMs;
-    if (!isFrozen && this.localAvatar) {
-      this.localAvatar.setFrozen(false);
-    }
+  private updateLocalPlayer(dt: number, nowPerf: number, serverNowMs: number): void {
+    const owner = this.getInputOwner();
+    const isFrozen = serverNowMs < this.frozenUntilMs;
+    if (!isFrozen) this.localAvatar.setFrozen(false);
 
     let moveX = this.mobileMove.x;
     let moveZ = -this.mobileMove.y;
-    let sprint = this.mobileMove.sprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const sprint = this.mobileMove.sprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
 
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ -= 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
 
-    const modalBlocking =
-      store.inventoryOpen ||
-      store.avatarModalOpen ||
-      store.settingsOpen ||
-      store.activeGameModal !== null ||
-      store.isDjPanelOpen;
-
-    if (modalBlocking || isFrozen || this.sittingBenchId) {
+    if ((owner !== 'world' && owner !== 'snowball') || isFrozen || this.sittingBenchId) {
       moveX = 0;
       moveZ = 0;
     }
 
     const inputLen = Math.hypot(moveX, moveZ);
-    const maxSpeed = this.activeScooterId ? 11.2 : sprint ? 8.2 : 5.4;
+    const maxSpeed = this.activeScooterId ? 13.5 : sprint ? 9.2 : 6.0;
 
     if (inputLen > 0.05) {
+      this.activeDance = null;
+      this.localAvatar.setDanceStyle(null);
       const nx = moveX / Math.max(1, inputLen);
       const nz = moveZ / Math.max(1, inputLen);
-      // Camera-relative movement direction
       const fwdX = Math.sin(this.lookYaw);
       const fwdZ = Math.cos(this.lookYaw);
       const rightX = -fwdZ;
@@ -1571,7 +2086,6 @@ export class WorldOrchestrator {
       const wz = fwdZ * nz + rightZ * nx;
       const targetRot = Math.atan2(wx, wz);
 
-      // Smooth yaw turn
       let diff = targetRot - this.playerRotY;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -1581,7 +2095,6 @@ export class WorldOrchestrator {
       this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, wz * maxSpeed, dt * 10);
       this.sittingBenchId = null;
 
-      // Snow footsteps audio
       if (this.grounded && !this.activeScooterId) {
         this.stepSoundTimer -= dt;
         if (this.stepSoundTimer <= 0) {
@@ -1594,14 +2107,12 @@ export class WorldOrchestrator {
       this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, dt * 12);
     }
 
-    // Gravity
     this.playerVel.y -= 18 * dt;
     this.playerPos.x += this.playerVel.x * dt;
     this.playerPos.y += this.playerVel.y * dt;
     this.playerPos.z += this.playerVel.z * dt;
 
-    // Collisions
-    const resolved = this.engine.collision.resolve(this.playerPos.x, this.playerPos.z, 0.52, 84);
+    const resolved = this.engine.collision.resolve(this.playerPos.x, this.playerPos.z, 0.52, 152);
     this.playerPos.x = resolved.x;
     this.playerPos.z = resolved.z;
 
@@ -1612,27 +2123,18 @@ export class WorldOrchestrator {
       this.grounded = true;
     }
 
-    // Animation state
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
-    if (this.emoteTimer > 0) {
-      this.emoteTimer -= dt;
-    } else if (this.sittingBenchId) {
-      this.animState = 'sit';
-    } else if (this.activeScooterId) {
-      this.animState = 'scooter';
-    } else if (!this.grounded) {
-      this.animState = 'jump';
-    } else if (store.cameraMode === 'handheld_pov' || store.cameraMode === 'handheld_vlog') {
-      this.animState = 'hold_camera';
-    } else if (horizSpeed > 6.2) {
-      this.animState = 'run';
-    } else if (horizSpeed > 0.35) {
-      this.animState = 'walk';
-    } else if (this.localBubblePending) {
-      this.animState = 'emote_wave';
-    } else {
-      this.animState = 'idle';
-    }
+    if (this.emoteTimer > 0) this.emoteTimer -= dt;
+    else if (this.sittingBenchId) this.animState = 'sit';
+    else if (this.isDjActiveLocal) this.animState = 'dj';
+    else if (this.activeDance) this.animState = this.activeDance === 'halay' ? 'emote_halay' : this.activeDance === 'clap' ? 'emote_clap' : 'emote_dance';
+    else if (this.activeScooterId) this.animState = 'scooter';
+    else if (!this.grounded) this.animState = 'jump';
+    else if (useGameStore.getState().cameraMode === 'handheld_pov' || useGameStore.getState().cameraMode === 'handheld_vlog') this.animState = 'hold_camera';
+    else if (horizSpeed > 6.6) this.animState = 'run';
+    else if (horizSpeed > 0.35) this.animState = 'walk';
+    else if (this.localBubblePending) this.animState = 'emote_wave';
+    else this.animState = 'idle';
 
     this.localAvatar.group.position.copy(this.playerPos);
     this.localAvatar.group.rotation.y = this.playerRotY;
@@ -1657,7 +2159,7 @@ export class WorldOrchestrator {
         const nametag = new NametagSystem();
         nametag.attach(mesh.group, p.name, p.avatar.nametagColor, p.avatar.title);
         this.engine.scene.add(mesh.group);
-        entry = { mesh, nametag, lastBubbleAt: 0, lastConfigKey: cfgKey };
+        entry = { mesh, nametag, lastConfigKey: cfgKey };
         this.remoteAvatars.set(p.id, entry);
       } else if (entry.lastConfigKey !== cfgKey) {
         entry.mesh.updateConfig(p.avatar);
@@ -1669,12 +2171,13 @@ export class WorldOrchestrator {
       entry.mesh.group.rotation.y = p.rotationY;
       entry.mesh.setAnimation(p.animState);
       entry.mesh.setEquippedItem(p.equippedItemId);
+      entry.mesh.setOnScooter(p.onScooter);
+      entry.mesh.setDjMode(store.djState.activeDjId === p.id);
+      entry.mesh.setCrown(Boolean(p.crownCategory));
+      entry.mesh.setDanceStyle((p.activeDance as DanceType | null) ?? null);
       entry.mesh.setFrozen(p.isFrozen);
-      const speed = Math.hypot(p.velocity.x, p.velocity.z);
-      entry.mesh.update(dt, this.elapsedTime, speed);
+      entry.mesh.update(dt, this.elapsedTime, Math.hypot(p.velocity.x, p.velocity.z));
       entry.nametag.update(dt);
-
-      // Update remote pet
       this.pets.syncOwnerPet(p.id, p.avatar.pet, p.avatar.petName || 'Dost', p.position, p.rotationY);
     }
 
@@ -1683,38 +2186,6 @@ export class WorldOrchestrator {
         this.disposeRemoteAvatar(id);
         this.pets.removeOwnerPet(id);
       }
-    }
-  }
-
-  private updateNearbyPrompt(): void {
-    const store = useGameStore.getState();
-    let bestVenue: { trigger: VenueTrigger; dist: number } | null = null;
-    for (const t of this.venueTriggers) {
-      const d = Math.hypot(this.playerPos.x - t.position.x, this.playerPos.z - t.position.z);
-      if (d < t.radius && (!bestVenue || d < bestVenue.dist)) {
-        bestVenue = { trigger: t, dist: d };
-      }
-    }
-
-    const props = this.props.getInteractables({
-      x: this.playerPos.x,
-      y: this.playerPos.y,
-      z: this.playerPos.z,
-    });
-    const bestProp = props[0] ?? null;
-
-    if (bestVenue) {
-      this.nearbyTarget = { kind: 'venue', trigger: bestVenue.trigger };
-      store.setActiveVenue(bestVenue.trigger.id);
-      store.setNearbyPrompt({ label: bestVenue.trigger.label, actionKey: 'E' });
-    } else if (bestProp) {
-      this.nearbyTarget = { kind: 'prop', item: bestProp };
-      store.setActiveVenue('plaza');
-      store.setNearbyPrompt({ label: bestProp.label, actionKey: 'E' });
-    } else {
-      this.nearbyTarget = null;
-      store.setActiveVenue('plaza');
-      store.setNearbyPrompt(null);
     }
   }
 
@@ -1727,33 +2198,45 @@ export class WorldOrchestrator {
     this.remoteAvatars.delete(id);
   }
 
-  public getRemotePlayers(): PlayerState[] {
-    return Object.values(useGameStore.getState().players);
+  public getCurrentAnchorCount(): number {
+    return this.currentAnchors.length;
   }
 
   public dispose(): void {
     this.disposed = true;
     window.cancelAnimationFrame(this.rafId);
-    if (this.groupPhotoTimer !== null) {
-      window.clearInterval(this.groupPhotoTimer);
-    }
+    if (this.groupPhotoTimer !== null) window.clearInterval(this.groupPhotoTimer);
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('resize', this.onResizeBound);
-    const canvas = this.engine.getCanvas();
-    canvas.removeEventListener('pointerdown', this.onPointerDownBound);
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
+    window.removeEventListener('nilfcon:dance', this.onDanceEventBound);
+    window.removeEventListener('nilfcon:dj-takeover', this.onTakeoverEventBound);
+    const canvas = this.engine.getCanvas();
+    canvas.removeEventListener('pointerdown', this.onPointerDownBound);
     canvas.removeEventListener('wheel', this.onWheelBound);
+    canvas.removeEventListener('contextmenu', this.onContextMenuBound);
 
-    this.leave3DGame(false);
-    for (const id of Array.from(this.remoteAvatars.keys())) {
-      this.disposeRemoteAvatar(id);
-    }
+    this.leaveActiveMode();
+    for (const id of Array.from(this.remoteAvatars.keys())) this.disposeRemoteAvatar(id);
+    this.labels.dispose();
+    this.scoreboards.dispose();
+    this.venueProps.dispose();
+    this.memoryBoard.dispose();
+    this.raffle.dispose();
+    this.chainHalay.dispose();
+    this.wishLanterns.dispose();
+    this.fairground3D.dispose();
+    this.arcade3D.dispose();
+    this.kahvehane3D.dispose();
+    this.djDeck.dispose();
+    this.djStage.dispose();
+    this.ytSync.dispose();
     this.localNametag.dispose();
     this.localAvatar.dispose();
     this.cameraStudio.dispose();
-    this.djStage.dispose();
     this.props.dispose();
     this.itemEffects.dispose();
     this.pets.dispose();

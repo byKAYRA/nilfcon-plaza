@@ -478,6 +478,100 @@ wss.on('connection', (ws: WebSocket) => {
         break;
       }
 
+      case 'dj_force_takeover': {
+        const res = room.forceTakeoverDj(playerId, nowMs);
+        if (res.ok) {
+          broadcast({ type: 'dj_sync', dj: res.dj });
+          if (res.replacedName) {
+            const p = room.getPlayer(playerId);
+            const sys = room.addChat(playerId, `🔥 ${p?.name ?? 'DJ'} yüksek prestijiyle DJ masasını ${res.replacedName}'den devraldı!`, true, nowMs);
+            if (sys) broadcast({ type: 'chat_message', message: sys });
+          }
+        } else {
+          send(ws, { type: 'dj_takeover_denied', reason: res.error });
+        }
+        break;
+      }
+
+      case 'dj_set_youtube': {
+        const res = room.setDjYouTube(playerId, msg.url, msg.title, nowMs);
+        if (res.ok) {
+          broadcast({ type: 'dj_sync', dj: res.dj });
+        } else {
+          send(ws, { type: 'dj_takeover_denied', reason: res.error });
+        }
+        break;
+      }
+
+      case 'dance_prestige_tick': {
+        const res = room.tickDancePrestige(playerId, msg.dance, nowMs);
+        if (res.ok && res.player) {
+          room.recordLeaderboardScore('dance', playerId, res.player.prestige, `${res.player.prestige} Prestij`);
+          if (res.djUpdated) {
+            broadcast({ type: 'dj_sync', dj: room.getDjState() });
+          }
+          broadcast({ type: 'leaderboard_sync', entries: room.getLeaderboards() });
+        }
+        break;
+      }
+
+      case 'wish_lantern_launch': {
+        const lantern = room.launchWishLantern(playerId, msg.text, msg.origin, nowMs);
+        if (lantern) {
+          broadcast({ type: 'wish_lanterns_sync', lanterns: room.getWishLanterns() });
+        }
+        break;
+      }
+
+      case 'halay_start': {
+        const p = room.startHalay(playerId);
+        if (p) broadcast({ type: 'player_joined', player: p });
+        break;
+      }
+
+      case 'halay_join': {
+        const p = room.joinHalay(playerId, msg.leaderId);
+        if (p) broadcast({ type: 'player_joined', player: p });
+        break;
+      }
+
+      case 'halay_leave': {
+        const p = room.leaveHalay(playerId);
+        if (p) broadcast({ type: 'player_joined', player: p });
+        break;
+      }
+
+      case 'raffle_join': {
+        broadcast({ type: 'raffle_sync', raffle: room.joinRaffle(playerId, nowMs) });
+        break;
+      }
+
+      case 'raffle_draw': {
+        const result = room.drawRaffle(nowMs);
+        if (result) {
+          broadcast({ type: 'raffle_sync', raffle: result });
+        }
+        break;
+      }
+
+      case 'memory_photo_pin': {
+        const photo = room.pinMemoryPhoto(playerId, msg.dataUrl, msg.caption, nowMs);
+        if (photo) {
+          broadcast({ type: 'memory_photos_sync', photos: room.getMemoryPhotos() });
+        }
+        break;
+      }
+
+      case 'mini_event_start': {
+        broadcast({ type: 'mini_event_sync', event: room.startMiniEvent(msg.kind, nowMs) });
+        break;
+      }
+
+      case 'passport_stamp': {
+        room.stampPassport(playerId, msg.stampId);
+        break;
+      }
+
       case 'midnight_rehearsal': {
         if (nowMs - lastRehearsalMs >= REHEARSAL_COOLDOWN_MS) {
           lastRehearsalMs = nowMs;

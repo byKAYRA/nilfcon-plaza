@@ -9,7 +9,7 @@ import {
   ToneMappingMode,
   VignetteEffect,
 } from 'postprocessing';
-import type { QualityPreset } from '@nilfcon/shared';
+import { PLAZA_HALF, type QualityPreset } from '@nilfcon/shared';
 import { PBRTextureFactory } from './PBRTextureFactory';
 
 export interface ColliderBox {
@@ -50,7 +50,7 @@ export class SpatialCollision {
     this.circles = this.circles.filter((c) => !c.id.startsWith(prefix));
   }
 
-  resolve(x: number, z: number, playerRadius = 0.52, maxBound = 84): { x: number; z: number } {
+  resolve(x: number, z: number, playerRadius = 0.52, maxBound = PLAZA_HALF - 8): { x: number; z: number } {
     let rx = Math.max(-maxBound, Math.min(maxBound, x));
     let rz = Math.max(-maxBound, Math.min(maxBound, z));
 
@@ -136,7 +136,7 @@ export class EngineCore {
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(58, w / Math.max(1, h), 0.12, 340);
+    this.camera = new THREE.PerspectiveCamera(58, w / Math.max(1, h), 0.12, 480);
     this.camera.position.set(0, 7.5, 22);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -149,6 +149,7 @@ export class EngineCore {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = true;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     PBRTextureFactory.setMaxAnisotropy(maxAniso);
@@ -207,14 +208,17 @@ export class EngineCore {
     if (preset === 'ultra') {
       this.dprCap = Math.min(window.devicePixelRatio || 1, 2);
       this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.setupPostProcessing(true, true);
     } else if (preset === 'high') {
       this.dprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 1.75);
       this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.setupPostProcessing(true, !isMobile);
     } else if (preset === 'balanced') {
       this.dprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5);
       this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.setupPostProcessing(!isMobile, false);
     } else {
       this.dprCap = 1.0;

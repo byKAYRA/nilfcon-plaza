@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   Backpack,
+  BookOpen,
   Camera,
+  Crown,
   Download,
+  MousePointer2,
   Settings,
+  Sparkles,
   User,
   Users,
   Video,
@@ -11,9 +15,24 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { getCountdownSnapshot, getItemDef, LENS_LABELS } from '@nilfcon/shared';
+import {
+  getCountdownSnapshot,
+  getItemDef,
+  LENS_LABELS,
+  VENUES,
+  type DanceType,
+} from '@nilfcon/shared';
 import { getGameActions, useGameStore } from '@/store/useGameStore';
 import { Minimap } from '@/ui/Minimap';
+
+const DJ_DANCE_BUTTONS: { id: DanceType; label: string }[] = [
+  { id: 'halay', label: 'Halay' },
+  { id: 'breakdance', label: 'Break' },
+  { id: 'robot', label: 'Robot' },
+  { id: 'disco', label: 'Disco' },
+  { id: 'kolbasti', label: 'Kolbastı' },
+  { id: 'clap', label: 'Alkış' },
+];
 
 function formatRecTime(totalSec: number): string {
   const s = Math.max(0, Math.floor(totalSec));
@@ -26,10 +45,12 @@ export const HUD: React.FC = () => {
   const serverOffsetMs = useGameStore((s) => s.serverOffsetMs);
   const solarState = useGameStore((s) => s.solarState);
   const players = useGameStore((s) => s.players);
+  const playerId = useGameStore((s) => s.playerId);
+  const activeVenue = useGameStore((s) => s.activeVenue);
+  const djState = useGameStore((s) => s.djState);
   const inventory = useGameStore((s) => s.inventory);
   const hotbar = useGameStore((s) => s.hotbar);
   const activeHotbarSlot = useGameStore((s) => s.activeHotbarSlot);
-  const nearbyPrompt = useGameStore((s) => s.nearbyPrompt);
   const soundMuted = useGameStore((s) => s.soundMuted);
   const directorOpen = useGameStore((s) => s.directorOpen);
   const lensFilter = useGameStore((s) => s.lensFilter);
@@ -39,6 +60,13 @@ export const HUD: React.FC = () => {
   const groupPhotoFlash = useGameStore((s) => s.groupPhotoFlash);
   const groupPhotoCountdown = useGameStore((s) => s.groupPhotoCountdown);
   const lastGroupPhotoUrl = useGameStore((s) => s.lastGroupPhotoUrl);
+  const isMobile = useGameStore((s) => s.isMobile);
+  const active3DGame = useGameStore((s) => s.active3DGame);
+  const activeGameModal = useGameStore((s) => s.activeGameModal);
+  const avatarModalOpen = useGameStore((s) => s.avatarModalOpen);
+  const settingsOpen = useGameStore((s) => s.settingsOpen);
+  const inventoryOpen = useGameStore((s) => s.inventoryOpen);
+  const isDjPanelOpen = useGameStore((s) => s.isDjPanelOpen);
   const toast = useGameStore((s) => s.toast);
 
   const setActiveHotbarSlot = useGameStore((s) => s.setActiveHotbarSlot);
@@ -50,8 +78,12 @@ export const HUD: React.FC = () => {
   const setLastGroupPhotoUrl = useGameStore((s) => s.setLastGroupPhotoUrl);
   const showToast = useGameStore((s) => s.showToast);
 
-  // Authoritative UTC+3 tick synced via serverOffsetMs (never raw local timezone)
+  // Authoritative UTC+3 tick synced via serverOffsetMs
   const [nowServerMs, setNowServerMs] = useState(() => Date.now() + serverOffsetMs);
+  const [isPointerLocked, setIsPointerLocked] = useState(() =>
+    typeof document !== 'undefined' ? Boolean(document.pointerLockElement) : false
+  );
+  const [selectedDance, setSelectedDance] = useState<DanceType | null>(null);
 
   useEffect(() => {
     setNowServerMs(Date.now() + serverOffsetMs);
@@ -61,8 +93,48 @@ export const HUD: React.FC = () => {
     return () => window.clearInterval(id);
   }, [serverOffsetMs]);
 
+  useEffect(() => {
+    const onPointerLockChange = () => {
+      setIsPointerLocked(Boolean(document.pointerLockElement));
+    };
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+    return () => document.removeEventListener('pointerlockchange', onPointerLockChange);
+  }, []);
+
   const countdown = getCountdownSnapshot(nowServerMs);
-  const onlineCount = Math.max(1, Object.values(players).filter((p) => p.connected !== false).length);
+  const onlineCount = Math.max(
+    1,
+    Object.values(players).filter((p) => p.connected !== false).length
+  );
+
+  const myPlayer = playerId ? players[playerId] : undefined;
+  const myPrestige = myPlayer?.prestige ?? 0;
+
+  const isNearDjStage = (() => {
+    if (activeVenue === 'dj_stage') return true;
+    if (!myPlayer) return false;
+    const dx = myPlayer.position.x - VENUES.dj_stage.center.x;
+    const dz = myPlayer.position.z - VENUES.dj_stage.center.z;
+    const r = VENUES.dj_stage.radius + 4;
+    return dx * dx + dz * dz <= r * r;
+  })();
+
+  const canForceTakeover =
+    djState.activeDjId !== null &&
+    djState.activeDjId !== playerId &&
+    myPrestige > djState.activeDjPrestige;
+
+  const anyModalOpen =
+    inventoryOpen ||
+    avatarModalOpen ||
+    settingsOpen ||
+    activeGameModal !== null ||
+    isDjPanelOpen ||
+    active3DGame !== null;
+
+  const showPointerHint = !isMobile && !isPointerLocked && !anyModalOpen;
+  const showDjStrip = isNearDjStage && !anyModalOpen;
+  const activeDanceId = (myPlayer?.activeDance as DanceType | null | undefined) ?? selectedDance;
 
   const handleGroupPhoto = () => {
     const fn = getGameActions().onTriggerGroupPhoto;
@@ -73,6 +145,23 @@ export const HUD: React.FC = () => {
     }
   };
 
+  const handleOpenPassport = () => {
+    window.dispatchEvent(new CustomEvent('nilfcon:open-passport', { cancelable: true }));
+  };
+
+  const handleOpenMiniEvent = () => {
+    window.dispatchEvent(new CustomEvent('nilfcon:open-mini-event', { cancelable: true }));
+  };
+
+  const handleDanceClick = (dance: DanceType) => {
+    setSelectedDance(dance);
+    window.dispatchEvent(new CustomEvent('nilfcon:dance', { detail: { dance } }));
+  };
+
+  const handleForceTakeover = () => {
+    window.dispatchEvent(new CustomEvent('nilfcon:dj-takeover'));
+  };
+
   const handleHotbarClick = (slotIndex: number, itemId: string | null) => {
     setActiveHotbarSlot(slotIndex);
     if (itemId) {
@@ -80,12 +169,13 @@ export const HUD: React.FC = () => {
     }
   };
 
-  const handlePromptClick = () => {
-    getGameActions().onInteract?.();
-  };
-
   const getQty = (itemId: string): number =>
     inventory.find((s) => s.itemId === itemId)?.qty ?? 0;
+
+  const clockShort =
+    solarState.turkeyClockText !== '--:--:--'
+      ? solarState.turkeyClockText.slice(0, 5)
+      : countdown.turkeyClockText.slice(0, 5);
 
   return (
     <>
@@ -103,12 +193,12 @@ export const HUD: React.FC = () => {
         </div>
       )}
 
-      {/* Main HUD Layer (leaves >90% of viewport clean) */}
+      {/* Main Editorial HUD Layer (clean, breathable, >90% viewport open) */}
       <div className="nc-hud">
-        {/* Top-Left: Online Friends, Quick Group Photo, Director Studio */}
+        {/* Top-Left: Online count, Group Photo, Director Studio, Pointer Lock hint */}
         <div className="nc-hud-top-left">
           <div className="nc-hud-top-row nc-hud-interactive">
-            <div className="nc-badge" title="Çevrimiçi NilfCon arkadaşları">
+            <div className="nc-badge" title="Çevrimiçi katılımcılar">
               <span className="nc-dot-online" />
               <Users size={13} color="var(--nc-brass)" />
               <span className="nc-mono">{onlineCount}</span>
@@ -121,7 +211,7 @@ export const HUD: React.FC = () => {
               title="3-2-1 flaşlı toplu fotoğraf çek"
             >
               <Camera size={14} />
-              <span className="nc-btn-label-hide-mobile">Toplu Fotoğraf</span>
+              <span className="nc-btn-label-hide-mobile">📸 Toplu Fotoğraf</span>
             </button>
 
             <button
@@ -129,11 +219,18 @@ export const HUD: React.FC = () => {
               className={`nc-btn nc-btn-sm ${directorOpen ? 'nc-btn-active' : 'nc-btn-ghost'}`}
               onClick={() => setDirectorOpen(!directorOpen)}
               title="Yönetmen Stüdyosu & Kamera"
+              aria-label="Yönetmen Stüdyosu"
             >
               <Video size={14} />
-              <span className="nc-btn-label-hide-mobile">Stüdyo</span>
             </button>
           </div>
+
+          {showPointerHint && (
+            <div className="nc-pointer-hint" role="note">
+              <MousePointer2 size={12} color="var(--nc-brass)" />
+              <span>Tıkla: Fare Kilitle · ESC: İmleç</span>
+            </div>
+          )}
 
           {isRecording && (
             <div
@@ -148,7 +245,7 @@ export const HUD: React.FC = () => {
           )}
         </div>
 
-        {/* Top-Center: Authoritative UTC+3 2027 Countdown Pill */}
+        {/* Top-Center: Slim brass-accented UTC+3 2027 Countdown pill */}
         <div className="nc-hud-top-center">
           <div className="nc-countdown-pill" aria-live="polite">
             <span className="nc-eyebrow" style={{ fontSize: 10 }}>
@@ -158,14 +255,12 @@ export const HUD: React.FC = () => {
               {countdown.isNewYear ? 'MUTLU YILLAR 2027!' : countdown.formatted}
             </span>
             <span className="nc-countdown-meta">
-              <span className="nc-mono">{solarState.turkeyClockText !== '--:--:--' ? solarState.turkeyClockText.slice(0, 5) : countdown.turkeyClockText.slice(0, 5)}</span>
-              <span>·</span>
-              <span>{solarState.phaseLabel}</span>
+              <span className="nc-mono">{clockShort}</span>
             </span>
           </div>
         </div>
 
-        {/* Top-Right: Minimap + Avatar / Settings / Sound */}
+        {/* Top-Right: Minimap + Avatar, Pasaport, Mini-Etkinlik, Ses, Ayarlar */}
         <div className="nc-hud-top-right">
           <div className="nc-hud-top-row nc-hud-interactive">
             <button
@@ -176,6 +271,24 @@ export const HUD: React.FC = () => {
               onClick={() => setAvatarModalOpen(true)}
             >
               <User size={16} />
+            </button>
+            <button
+              type="button"
+              className="nc-btn nc-btn-ghost nc-btn-icon"
+              aria-label="Pasaport"
+              title="Pasaport"
+              onClick={handleOpenPassport}
+            >
+              <BookOpen size={16} />
+            </button>
+            <button
+              type="button"
+              className="nc-btn nc-btn-ghost nc-btn-icon"
+              aria-label="Mini-Etkinlik"
+              title="Mini-Etkinlik"
+              onClick={handleOpenMiniEvent}
+            >
+              <Sparkles size={16} />
             </button>
             <button
               type="button"
@@ -199,19 +312,51 @@ export const HUD: React.FC = () => {
           <Minimap onClick={() => setSettingsOpen(true)} />
         </div>
 
-        {/* Bottom-Center: Contextual Prompt + 6-Slot Hotbar + Bag */}
+        {/* Bottom-Center: Minimal 1-line DJ Dance & Prestige strip (near DJ stage) + 6-Slot Hotbar */}
         <div className="nc-hud-bottom-center">
-          {nearbyPrompt && (
-            <button
-              type="button"
-              className="nc-prompt-pill"
-              onClick={handlePromptClick}
-            >
-              <span className="nc-keycap">{nearbyPrompt.actionKey}</span>
-              <span>{nearbyPrompt.label}</span>
-            </button>
+          {showDjStrip && (
+            <div className="nc-dj-strip nc-hud-interactive" role="toolbar" aria-label="DJ Dans ve Prestij">
+              <div className="nc-dj-strip-dances">
+                {DJ_DANCE_BUTTONS.map((d) => {
+                  const active = activeDanceId === d.id;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      className={`nc-dj-dance-btn ${active ? 'is-active' : ''}`}
+                      onClick={() => handleDanceClick(d.id)}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="nc-dj-strip-divider" />
+
+              <div className="nc-dj-prestige" title="Dans Prestij Puanı">
+                <Crown size={12} color="var(--nc-brass)" />
+                <span className="nc-mono">{myPrestige}</span>
+                {djState.activeDjId && (
+                  <span className="nc-dj-prestige-sep">
+                    / <span className="nc-mono">{djState.activeDjPrestige}</span>
+                  </span>
+                )}
+              </div>
+
+              {canForceTakeover && (
+                <button
+                  type="button"
+                  className="nc-btn nc-btn-crimson nc-btn-sm nc-dj-takeover-btn"
+                  onClick={handleForceTakeover}
+                >
+                  Zorla Devral
+                </button>
+              )}
+            </div>
           )}
 
+          {/* Compact 6-slot Hotbar + Inventory icon (no 2D interaction box!) */}
           <div className="nc-hotbar nc-hud-interactive" role="toolbar" aria-label="Hızlı Erişim Çubuğu">
             {hotbar.map((itemId, idx) => {
               const def = getItemDef(itemId);
@@ -223,7 +368,11 @@ export const HUD: React.FC = () => {
                   type="button"
                   className={`nc-hotbar-slot ${active ? 'is-active' : ''}`}
                   title={def ? `${def.name} (${idx + 1})` : `Boş Slot (${idx + 1})`}
-                  aria-label={def ? `${def.name}, ${def.consumable ? qty + ' adet' : 'ekipman'}` : `Boş slot ${idx + 1}`}
+                  aria-label={
+                    def
+                      ? `${def.name}, ${def.consumable ? qty + ' adet' : 'ekipman'}`
+                      : `Boş slot ${idx + 1}`
+                  }
                   onClick={() => handleHotbarClick(idx, itemId)}
                 >
                   <span className="nc-hotbar-num">{idx + 1}</span>

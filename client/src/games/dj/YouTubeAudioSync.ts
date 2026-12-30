@@ -1,0 +1,481 @@
+import type { DJState } from '@nilfcon/shared';
+
+interface YTPlayerVars {
+  autoplay?: 0 | 1;
+  controls?: 0 | 1;
+  disablekb?: 0 | 1;
+  fs?: 0 | 1;
+  iv_load_policy?: 1 | 3;
+  modestbranding?: 0 | 1;
+  playsinline?: 0 | 1;
+  rel?: 0 | 1;
+  enablejsapi?: 0 | 1;
+  origin?: string;
+}
+
+interface YTPlayerEvent {
+  target: YTPlayer;
+  data?: number;
+}
+
+interface YTPlayer {
+  loadVideoById(options: { videoId: string; startSeconds?: number }): void;
+  cueVideoById(options: { videoId: string; startSeconds?: number }): void;
+  playVideo(): void;
+  pauseVideo(): void;
+  stopVideo(): void;
+  seekTo(seconds: number, allowSeekAhead: boolean): void;
+  setVolume(volume: number): void;
+  getVolume(): number;
+  mute(): void;
+  unMute(): void;
+  isMuted(): boolean;
+  setPlaybackRate(suggestedRate: number): void;
+  getPlaybackRate(): number;
+  getCurrentTime(): number;
+  getPlayerState(): number;
+  destroy(): void;
+}
+
+interface YTNamespace {
+  Player: new (
+    element: HTMLElement | string,
+    options: {
+      width?: string | number;
+      height?: string | number;
+      videoId?: string;
+      playerVars?: YTPlayerVars;
+      events?: {
+        onReady?: (event: YTPlayerEvent) => void;
+        onStateChange?: (event: YTPlayerEvent) => void;
+        onError?: (event: YTPlayerEvent) => void;
+      };
+    }
+  ) => YTPlayer;
+  PlayerState?: {
+    UNSTARTED: number;
+    ENDED: number;
+    PLAYING: number;
+    PAUSED: number;
+    BUFFERING: number;
+    CUED: number;
+  };
+}
+
+interface YTWindow extends Window {
+  YT?: YTNamespace;
+  onYouTubeIframeAPIReady?: () => void;
+}
+
+const YT_SCRIPT_ID = 'nilfcon-yt-iframe-api';
+const YT_SCRIPT_SRC = 'https://www.youtube.com/iframe_api';
+
+const STATE_PLAYING = 1;
+const STATE_BUFFERING = 3;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function normalizeRate(rate: number): number {
+  if (!Number.isFinite(rate)) return 1;
+  return clamp(rate, 0.75, 1.5);
+}
+
+/**
+ * Spatialized, lazy-loaded YouTube IFrame API audio synchronizer for the NilfCon DJ Stage.
+ * - Never injects the YouTube script or creates an iframe until a DJ explicitly sets a YouTube track.
+ * - Zero audio on initial join.
+ * - Smoothly attenuates volume based on distance across the 320m plaza.
+ */
+export class YouTubeAudioSync {
+  private container: HTMLDivElement | null = null;
+  private hostEl: HTMLDivElement | null = null;
+  private player: YTPlayer | null = null;
+
+  private scriptRequested = false;
+  private playerCreating = false;
+  private playerReady = false;
+  private disposed = false;
+
+  private pendingDj: DJState | null = null;
+  private pendingServerNowMs = 0;
+
+  private currentVideoId: string | null = null;
+  private currentMode: DJState['mode'] = 'preset';
+  private isPlaying = false;
+  private playbackRate = 1;
+  private bpm = 118;
+  private djVolume = 0.65;
+
+  private masterVolume = 0.8;
+  private muted = false;
+  private listenerDistance = 28;
+  private spatialGain = 0.6;
+
+  private lastAppliedVolume = -1;
+  private lastAppliedMuted: boolean | null = null;
+  private lastSeekAtMs = 0;
+  private lastRateApplied = 1;
+
+  private energyClockSec = 0;
+  private lastEnergySampleMs = 0;
+  private smoothedEnergy = 0;
+
+  /**
+   * Synchronizes the hidden YouTube player with the authoritative DJState and server clock.
+   */
+  public sync(dj: DJState, serverNowMs: number): void {
+    if (this.disposed) return;
+
+    this.pendingDj = dj;
+    this.pendingServerNowMs = serverNowMs;
+    this.currentMode = dj.mode;
+    this.isPlaying = dj.isPlaying;
+    this.playbackRate = normalizeRate(dj.playbackRate);
+    this.bpm = clamp(Number.isFinite(dj.bpm) ? dj.bpm : 118, 60, 180);
+    this.djVolume = clamp(Number.isFinite(dj.volume) ? dj.volume : 0.65, 0, 1);
+
+    const hasYouTubeTrack = dj.mode === 'youtube' && Boolean(dj.youtubeVideoId);
+
+    if (!hasYouTubeTrack) {
+      // Do not load YouTube API on initial join or when playing preset/live synth mode
+      if (this.playerReady && this.player) {
+        try {
+          const st = this.player.getPlayerState();
+          if (st === STATE_PLAYING || st === STATE_BUFFERING) {
+            this.player.pauseVideo();
+          }
+          this.player.mute();
+        } catch {
+          // Ignore transient IFrame errors
+        }
+      }
+      this.currentVideoId = null;
+      this.lastAppliedMuted = true;
+      return;
+    }
+
+    const videoId = dj.youtubeVideoId as string;
+
+    // Lazy-load YouTube IFrame API only once a YouTube track is actually active
+    if (!this.player) {
+      this.ensureApiAndPlayer(videoId);
+      return;
+    }
+
+    if (!this.playerReady) {
+      return;
+    }
+
+    const targetSec = this.computeTargetSeconds(dj, serverNowMs);
+    this.applyVolumeNow();
+
+    try {
+      if (this.currentVideoId !== videoId) {
+        this.currentVideoId = videoId;
+        this.lastSeekAtMs = performance.now();
+        if (dj.isPlaying) {
+          this.player.loadVideoById({ videoId, startSeconds: targetSec });
+        } else {
+          this.player.cueVideoById({ videoId, startSeconds: targetSec });
+        }
+        this.applyPlaybackRate(this.playbackRate);
+        return;
+      }
+
+      if (Math.abs(this.lastRateApplied - this.playbackRate) > 0.01) {
+        this.applyPlaybackRate(this.playbackRate);
+      }
+
+      const playerState = this.player.getPlayerState();
+      const nowPerf = performance.now();
+
+      if (dj.isPlaying) {
+        if (playerState !== STATE_PLAYING && playerState !== STATE_BUFFERING) {
+          this.player.playVideo();
+        }
+        const currentTime = this.safeGetCurrentTime();
+        if (currentTime !== null && Math.abs(currentTime - targetSec) > 2.2 && nowPerf - this.lastSeekAtMs > 2500) {
+          this.lastSeekAtMs = nowPerf;
+          this.player.seekTo(targetSec, true);
+        }
+      } else {
+        if (playerState === STATE_PLAYING || playerState === STATE_BUFFERING) {
+          this.player.pauseVideo();
+        }
+        const currentTime = this.safeGetCurrentTime();
+        if (currentTime !== null && Math.abs(currentTime - targetSec) > 0.85 && nowPerf - this.lastSeekAtMs > 2000) {
+          this.lastSeekAtMs = nowPerf;
+          this.player.seekTo(targetSec, true);
+        }
+      }
+    } catch {
+      // Ignore transient YouTube IFrame API errors
+    }
+  }
+
+  /**
+   * Smoothly scales YouTube volume based on listener distance to the DJ stage (320m plaza).
+   */
+  public setListenerDistance(dist: number): void {
+    this.listenerDistance = Math.max(0, Number.isFinite(dist) ? dist : 0);
+    // Punchy full level within 12m, smooth falloff across 12..140m down to gentle ambient whisper
+    const normalized = clamp((this.listenerDistance - 12) / 128, 0, 1);
+    const curve = Math.pow(1 - normalized, 1.85);
+    this.spatialGain = normalized >= 1 ? 0.02 : Math.max(0.03, curve);
+    this.applyVolumeNow();
+  }
+
+  /**
+   * Updates the global master volume and mute toggle.
+   */
+  public setMasterVolume(vol: number, muted: boolean): void {
+    this.masterVolume = clamp(Number.isFinite(vol) ? vol : 0.8, 0, 1);
+    this.muted = Boolean(muted);
+    this.applyVolumeNow();
+  }
+
+  /**
+   * Returns a smooth animated beat pulse estimate (0..1) for driving 3D equalizer bars
+   * when YouTube audio is playing (cross-origin IFrame audio cannot be read by Web Audio AnalyserNode).
+   */
+  public getEnergyEstimate(): number {
+    const nowMs = performance.now();
+    const dt =
+      this.lastEnergySampleMs > 0
+        ? clamp((nowMs - this.lastEnergySampleMs) / 1000, 0.001, 0.1)
+        : 0.016;
+    this.lastEnergySampleMs = nowMs;
+
+    const active = this.currentMode === 'youtube' && Boolean(this.currentVideoId) && this.isPlaying;
+    if (!active) {
+      this.smoothedEnergy += (0 - this.smoothedEnergy) * Math.min(1, dt * 6);
+      return this.smoothedEnergy;
+    }
+
+    const effectiveBpm = this.bpm * this.playbackRate;
+    this.energyClockSec = (this.energyClockSec + dt * (effectiveBpm / 60)) % 1024;
+
+    const beatFrac = this.energyClockSec % 1;
+    const kick = Math.pow(Math.max(0, 1 - beatFrac * 2.35), 2.1);
+    const groove = 0.24 + Math.abs(Math.sin(this.energyClockSec * Math.PI * 0.5)) * 0.34;
+    const shimmer = 0.08 * Math.sin(this.energyClockSec * Math.PI * 4.0) + 0.08;
+    const loudness = clamp(this.djVolume * (this.muted ? 0.35 : 1), 0.2, 1);
+    const target = clamp((groove + kick * 0.48 + shimmer) * loudness, 0.08, 1);
+
+    this.smoothedEnergy += (target - this.smoothedEnergy) * Math.min(1, dt * 11);
+    return this.smoothedEnergy;
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.playerReady = false;
+    this.playerCreating = false;
+    this.pendingDj = null;
+    this.currentVideoId = null;
+
+    if (this.player) {
+      try {
+        this.player.stopVideo();
+      } catch {
+        // Ignore
+      }
+      try {
+        this.player.destroy();
+      } catch {
+        // Ignore
+      }
+      this.player = null;
+    }
+
+    if (this.container && this.container.parentNode) {
+      this.container.parentNode.removeChild(this.container);
+    }
+    this.container = null;
+    this.hostEl = null;
+  }
+
+  private computeTargetSeconds(dj: DJState, serverNowMs: number): number {
+    const baseOffset = Math.max(0, Number.isFinite(dj.playbackOffsetSec) ? dj.playbackOffsetSec : 0);
+    const rate = normalizeRate(dj.playbackRate);
+    if (!dj.isPlaying || dj.playbackStartedAtMs <= 0) {
+      return baseOffset;
+    }
+    const elapsedSec = Math.max(0, (serverNowMs - dj.playbackStartedAtMs) / 1000);
+    return baseOffset + elapsedSec * rate;
+  }
+
+  private ensureApiAndPlayer(initialVideoId: string): void {
+    if (this.disposed || this.player || this.playerCreating) return;
+
+    const win = window as YTWindow;
+    if (win.YT && typeof win.YT.Player === 'function') {
+      this.createPlayer(win.YT, initialVideoId);
+      return;
+    }
+
+    if (this.scriptRequested) return;
+    this.scriptRequested = true;
+
+    const previousReady = win.onYouTubeIframeAPIReady;
+    win.onYouTubeIframeAPIReady = () => {
+      if (typeof previousReady === 'function') {
+        try {
+          previousReady();
+        } catch {
+          // Ignore external listener failure
+        }
+      }
+      if (this.disposed) return;
+      const yt = win.YT;
+      const latestVideoId =
+        this.pendingDj?.mode === 'youtube' && this.pendingDj.youtubeVideoId
+          ? this.pendingDj.youtubeVideoId
+          : initialVideoId;
+      if (yt && typeof yt.Player === 'function') {
+        this.createPlayer(yt, latestVideoId);
+      }
+    };
+
+    if (!document.getElementById(YT_SCRIPT_ID)) {
+      const script = document.createElement('script');
+      script.id = YT_SCRIPT_ID;
+      script.src = YT_SCRIPT_SRC;
+      script.async = true;
+      script.defer = true;
+      const firstScript = document.getElementsByTagName('script')[0];
+      if (firstScript && firstScript.parentNode) {
+        firstScript.parentNode.insertBefore(script, firstScript);
+      } else {
+        document.head.appendChild(script);
+      }
+    }
+  }
+
+  private createPlayer(yt: YTNamespace, initialVideoId: string): void {
+    if (this.disposed || this.player || this.playerCreating) return;
+    this.playerCreating = true;
+
+    if (!this.container) {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('aria-hidden', 'true');
+      wrapper.style.position = 'fixed';
+      wrapper.style.left = '-9999px';
+      wrapper.style.top = '-9999px';
+      wrapper.style.width = '1px';
+      wrapper.style.height = '1px';
+      wrapper.style.overflow = 'hidden';
+      wrapper.style.opacity = '0.01';
+      wrapper.style.pointerEvents = 'none';
+      wrapper.style.zIndex = '-1';
+
+      const inner = document.createElement('div');
+      inner.style.width = '1px';
+      inner.style.height = '1px';
+      wrapper.appendChild(inner);
+      document.body.appendChild(wrapper);
+
+      this.container = wrapper;
+      this.hostEl = inner;
+    }
+
+    if (!this.hostEl) {
+      this.playerCreating = false;
+      return;
+    }
+
+    const origin =
+      typeof window !== 'undefined' && window.location && window.location.origin
+        ? window.location.origin
+        : undefined;
+
+    this.currentVideoId = initialVideoId;
+
+    this.player = new yt.Player(this.hostEl, {
+      width: 1,
+      height: 1,
+      videoId: initialVideoId,
+      playerVars: {
+        autoplay: 0,
+        controls: 0,
+        disablekb: 1,
+        fs: 0,
+        iv_load_policy: 3,
+        modestbranding: 1,
+        playsinline: 1,
+        rel: 0,
+        enablejsapi: 1,
+        ...(origin ? { origin } : {}),
+      },
+      events: {
+        onReady: () => {
+          this.playerCreating = false;
+          if (this.disposed) return;
+          this.playerReady = true;
+          this.lastAppliedVolume = -1;
+          this.lastAppliedMuted = null;
+          this.applyVolumeNow();
+          if (this.pendingDj) {
+            // Reset currentVideoId so sync loads/cues cleanly at the exact server offset
+            const latest = this.pendingDj;
+            this.currentVideoId = null;
+            this.sync(latest, this.pendingServerNowMs);
+          }
+        },
+        onError: () => {
+          // Non-fatal: e.g., embedding disabled by video owner
+        },
+      },
+    });
+  }
+
+  private applyPlaybackRate(rate: number): void {
+    if (!this.player || !this.playerReady) return;
+    const clamped = normalizeRate(rate);
+    try {
+      this.player.setPlaybackRate(clamped);
+      this.lastRateApplied = clamped;
+    } catch {
+      // Ignore unsupported rate errors
+    }
+  }
+
+  private applyVolumeNow(): void {
+    if (!this.player || !this.playerReady) return;
+
+    const shouldPlayAudible =
+      this.currentMode === 'youtube' && Boolean(this.currentVideoId) && this.isPlaying;
+    const effectiveMuted = this.muted || !shouldPlayAudible;
+    const targetVol = Math.round(clamp(this.djVolume * this.masterVolume * this.spatialGain, 0, 1) * 100);
+
+    try {
+      if (this.lastAppliedMuted !== effectiveMuted) {
+        if (effectiveMuted) {
+          this.player.mute();
+        } else {
+          this.player.unMute();
+        }
+        this.lastAppliedMuted = effectiveMuted;
+      }
+
+      if (this.lastAppliedVolume !== targetVol) {
+        this.player.setVolume(targetVol);
+        this.lastAppliedVolume = targetVol;
+      }
+    } catch {
+      // Ignore transient IFrame errors
+    }
+  }
+
+  private safeGetCurrentTime(): number | null {
+    if (!this.player || !this.playerReady) return null;
+    try {
+      const t = this.player.getCurrentTime();
+      return Number.isFinite(t) ? t : null;
+    } catch {
+      return null;
+    }
+  }
+}

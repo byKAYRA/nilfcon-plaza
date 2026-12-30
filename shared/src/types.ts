@@ -96,7 +96,7 @@ export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   pet: 'tekir',
   petName: 'Pamuk',
   nametagColor: '#D4A259',
-  title: 'NilfCon Müdavimi',
+  title: '',
   chibiScale: 1,
 };
 
@@ -114,6 +114,10 @@ export interface PlayerState {
   seatInfo: PlayerSeatInfo | null;
   lastActiveMs: number;
   connected: boolean;
+  prestige: number;
+  activeDance: string | null;
+  halayLeaderId: string | null;
+  crownCategory: string | null;
   bubbleText?: string;
   bubbleMegaphone?: boolean;
   bubbleExpiresAt?: number;
@@ -165,7 +169,8 @@ export interface ChatMessage {
 export interface DJState {
   activeDjId: string | null;
   activeDjName: string | null;
-  mode: 'preset' | 'live';
+  activeDjPrestige: number;
+  mode: 'preset' | 'live' | 'youtube';
   trackId: string;
   bpm: number;
   crossfader: number; // -1..1
@@ -175,7 +180,83 @@ export interface DJState {
   strobeActive: boolean;
   fogActive: boolean;
   volume: number; // 0..1
+  youtubeUrl: string | null;
+  youtubeVideoId: string | null;
+  youtubeTitle: string | null;
+  playbackStartedAtMs: number;
+  playbackOffsetSec: number;
+  playbackRate: number; // 0.75..1.5
   updatedAt: number;
+}
+
+export interface WishLantern {
+  id: string;
+  authorName: string;
+  text: string;
+  origin: Vec3;
+  createdAt: number;
+  color: string;
+}
+
+export interface MemoryPhoto {
+  id: string;
+  authorName: string;
+  dataUrl: string;
+  caption: string;
+  createdAt: number;
+}
+
+export interface RaffleState {
+  status: 'idle' | 'open' | 'drawing' | 'done';
+  participants: { playerId: string; name: string }[];
+  winnerId: string | null;
+  winnerName: string | null;
+  prizeLabel: string;
+  updatedAt: number;
+}
+
+export interface LeaderboardEntry {
+  playerId: string;
+  name: string;
+  score: number;
+  label: string;
+}
+
+export interface PlazaMiniEventState {
+  active: boolean;
+  kind: 'gokart_gp' | 'snowball_clash' | 'ice_hunt' | 'dj_dance_off' | null;
+  title: string;
+  startedAtMs: number;
+  endsAtMs: number;
+}
+
+export type DanceType = 'halay' | 'breakdance' | 'robot' | 'disco' | 'kolbasti' | 'clap';
+
+export function extractYouTubeVideoId(url: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  // Plain 11-char ID
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.split('/').filter(Boolean)[0];
+      return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
+      const v = parsed.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      const embedIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts' || p === 'live');
+      if (embedIdx !== -1 && parts[embedIdx + 1] && /^[a-zA-Z0-9_-]{11}$/.test(parts[embedIdx + 1])) {
+        return parts[embedIdx + 1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export interface VenueMeta {
@@ -188,7 +269,7 @@ export interface VenueMeta {
   color: string;
 }
 
-export const PLAZA_SIZE = 180;
+export const PLAZA_SIZE = 320;
 export const PLAZA_HALF = PLAZA_SIZE / 2;
 
 export const VENUES: Record<VenueId, VenueMeta> = {
@@ -196,8 +277,8 @@ export const VENUES: Record<VenueId, VenueMeta> = {
     id: 'plaza',
     name: 'NilfCon Meydanı',
     shortName: 'Meydan',
-    center: { x: 0, y: 0, z: 4 },
-    radius: 22,
+    center: { x: 0, y: 0, z: 12 },
+    radius: 36,
     interactionLabel: 'Meydan',
     color: '#D4A259',
   },
@@ -205,26 +286,26 @@ export const VENUES: Record<VenueId, VenueMeta> = {
     id: 'dj_stage',
     name: 'NilfCon DJ Sahnesi',
     shortName: 'DJ Sahnesi',
-    center: { x: 0, y: 0, z: -40 },
-    radius: 11,
-    interactionLabel: 'DJ Kabinine Geç',
+    center: { x: 0, y: 0, z: -68 },
+    radius: 16,
+    interactionLabel: 'DJ Masasını Kullan',
     color: '#E07A5F',
   },
   kahvehane: {
     id: 'kahvehane',
     name: 'NilfCon Kahvehanesi',
     shortName: 'Kahvehane',
-    center: { x: -34, y: 0, z: 0 },
-    radius: 11,
-    interactionLabel: 'Kahvehaneye Gir (Okey / Tavla / Kağıt)',
+    center: { x: -64, y: 0, z: 0 },
+    radius: 18,
+    interactionLabel: 'Kahvehane (3D Masalar)',
     color: '#C24136',
   },
   boxing: {
     id: 'boxing',
     name: 'NilfCon Boks Ringi',
     shortName: 'Boks Ringi',
-    center: { x: -32, y: 0, z: -32 },
-    radius: 9.5,
+    center: { x: -60, y: 0, z: -56 },
+    radius: 13,
     interactionLabel: 'Boks Ringine Çık',
     color: '#B83227',
   },
@@ -232,17 +313,17 @@ export const VENUES: Record<VenueId, VenueMeta> = {
     id: 'gokart',
     name: 'NilfCon Karting GP',
     shortName: 'Karting',
-    center: { x: -46, y: 0, z: 38 },
-    radius: 13,
-    interactionLabel: 'Karting Pistine Gir',
+    center: { x: -88, y: 0, z: 72 },
+    radius: 46,
+    interactionLabel: 'Karta Bin & Yarış',
     color: '#D4A259',
   },
   iceskating: {
     id: 'iceskating',
     name: 'NilfCon Buz Pateni Pisti',
     shortName: 'Buz Pisti',
-    center: { x: 35, y: 0, z: 2 },
-    radius: 15,
+    center: { x: 68, y: 0, z: 4 },
+    radius: 21,
     interactionLabel: 'Buz Patenlerini Giy',
     color: '#7FB7BE',
   },
@@ -250,8 +331,8 @@ export const VENUES: Record<VenueId, VenueMeta> = {
     id: 'snowball',
     name: 'NilfCon Kartopu Arenası',
     shortName: 'Kartopu',
-    center: { x: 34, y: 0, z: -32 },
-    radius: 12,
+    center: { x: 64, y: 0, z: -56 },
+    radius: 24,
     interactionLabel: 'Kartopu Arenasına Gir',
     color: '#8DA9C4',
   },
@@ -259,25 +340,25 @@ export const VENUES: Record<VenueId, VenueMeta> = {
     id: 'fairground',
     name: 'NilfCon Kış Panayırı',
     shortName: 'Panayır',
-    center: { x: 34, y: 0, z: 34 },
-    radius: 11,
-    interactionLabel: 'Panayır Oyunlarını Aç',
+    center: { x: 62, y: 0, z: 60 },
+    radius: 18,
+    interactionLabel: 'Panayır Tezgahları',
     color: '#C95A3A',
   },
   arcade: {
     id: 'arcade',
     name: 'NilfCon Arcade Salonu',
     shortName: 'Arcade',
-    center: { x: 0, y: 0, z: 40 },
-    radius: 11,
-    interactionLabel: 'Langırt & Hava Hokeyi',
+    center: { x: 0, y: 0, z: 68 },
+    radius: 18,
+    interactionLabel: 'Arcade (3D Masalar)',
     color: '#2D5447',
   },
 };
 
-export const TOWER_POSITION: Vec3 = { x: 0, y: 0, z: -18 };
-export const POND_POSITION: Vec3 = { x: 0, y: 0, z: 4 };
-export const POND_RADIUS = 7.2;
+export const TOWER_POSITION: Vec3 = { x: 0, y: 0, z: -24 };
+export const POND_POSITION: Vec3 = { x: 0, y: 0, z: 12 };
+export const POND_RADIUS = 8.4;
 
 export const LENS_LABELS: Record<LensFilter, string> = {
   natural: 'Doğal (Temiz)',
@@ -289,15 +370,22 @@ export const LENS_LABELS: Record<LensFilter, string> = {
 export const DEFAULT_DJ_STATE: DJState = {
   activeDjId: null,
   activeDjName: null,
+  activeDjPrestige: 0,
   mode: 'preset',
   trackId: 'nilfcon_synthwave',
   bpm: 118,
   crossfader: 0,
   lowPassHz: 18000,
   highPassHz: 20,
-  isPlaying: true,
+  isPlaying: false,
   strobeActive: false,
   fogActive: false,
   volume: 0.65,
+  youtubeUrl: null,
+  youtubeVideoId: null,
+  youtubeTitle: null,
+  playbackStartedAtMs: 0,
+  playbackOffsetSec: 0,
+  playbackRate: 1,
   updatedAt: 0,
 };

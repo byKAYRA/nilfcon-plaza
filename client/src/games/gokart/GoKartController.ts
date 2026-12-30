@@ -12,11 +12,11 @@ export const GOKART_LIVERY_COLORS: readonly string[] = [
 
 export const GOKART_TOTAL_LAPS = 3;
 export const GOKART_CHECKPOINT_COUNT = 6;
-const TRACK_HALF_WIDTH = 3.55;
-const BARRIER_HALF_WIDTH = 4.45; // Soft tire-barrier bounce edge
-const CURB_START_OFFSET = 3.35;
-const KART_COLLISION_RADIUS = 0.92;
-const SPEED_DISPLAY_SCALE = 4.4; // m/s -> arcade km/h readout (~86 km/h base, ~112 km/h nitro)
+const TRACK_HALF_WIDTH = 4.2;
+const BARRIER_HALF_WIDTH = 5.25; // Soft tire-barrier bounce edge matched to 84m×58m GP circuit
+const CURB_START_OFFSET = 3.85;
+const KART_COLLISION_RADIUS = 0.96;
+const SPEED_DISPLAY_SCALE = 3.9; // m/s -> arcade km/h readout (~92 km/h base, ~120 km/h nitro)
 
 export interface GoKartTouchInput {
   gas: boolean;
@@ -144,6 +144,7 @@ interface TrackSample {
   px: number;
   pz: number;
   t: number; // 0..1 around loop
+  arcMeters: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -608,6 +609,11 @@ export class GoKartController {
   private readonly callbacks: GoKartControllerCallbacks;
   private readonly trackSamples: TrackSample[] = [];
   private readonly checkpoints: GoKartCheckpointGate[] = [];
+  private readonly trackCenter = new THREE.Vector3(GOKART_TRACK_CENTER.x, 0, GOKART_TRACK_CENTER.z);
+  private trackLengthMeters = 120;
+  private infieldSafeRadius = 10;
+  private readonly startLightMats: THREE.MeshStandardMaterial[] = [];
+  private readonly startLightGroup = new THREE.Group();
   private readonly remoteKarts = new Map<string, RemoteKartInstance>();
   private readonly particles: Particle[] = [];
   private readonly particleGeo: THREE.BufferGeometry;
@@ -718,6 +724,9 @@ export class GoKartController {
     this.nextGateRing.visible = false;
     this.group.add(this.nextGateRing);
 
+    // 5-light F1 countdown bar suspended over the start line during countdown
+    this.buildStartLightBar();
+
     // Particle pool for drift sparks, snow puffs & nitro flame
     this.particleGeo = new THREE.SphereGeometry(0.11, 6, 5);
     for (let i = 0; i < 64; i++) {
@@ -752,8 +761,31 @@ export class GoKartController {
   }
 
   private buildTrackSamples(): void {
-    const pts = getGoKartTrackPoints(128);
+    const pts = getGoKartTrackPoints(192);
     const n = pts.length;
+    this.trackSamples.length = 0;
+    this.checkpoints.length = 0;
+
+    // Compute exact circuit centroid & total arc length dynamically
+    let cx = 0;
+    let cz = 0;
+    let totalLen = 0;
+    const cumArc: number[] = [0];
+    for (let i = 0; i < n; i++) {
+      cx += pts[i].x;
+      cz += pts[i].z;
+      if (i > 0) {
+        totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+        cumArc.push(totalLen);
+      }
+    }
+    if (n > 1) {
+      totalLen += Math.hypot(pts[0].x - pts[n - 1].x, pts[0].z - pts[n - 1].z);
+    }
+    this.trackCenter.set(cx / Math.max(1, n), 0, cz / Math.max(1, n));
+    this.trackLengthMeters = Math.max(40, totalLen);
+
+    let minDistToCenter = Infinity;
     for (let i = 0; i < n; i++) {
       const p = pts[i];
       const prev = pts[(i - 1 + n) % n];
@@ -763,6 +795,9 @@ export class GoKartController {
       const len = Math.hypot(tx, tz) || 1;
       const ntx = tx / len;
       const ntz = tz / len;
+      const dc = Math.hypot(p.x - this.trackCenter.x, p.z - this.trackCenter.z);
+      if (dc < minDistToCenter) minDistToCenter = dc;
+
       this.trackSamples.push({
         x: p.x,
         z: p.z,
@@ -770,13 +805,24 @@ export class GoKartController {
         tz: ntz,
         px: -ntz,
         pz: ntx,
-        t: i / n,
+        t: cumArc[i] / this.trackLengthMeters,
+        arcMeters: cumArc[i],
       });
     }
 
-    // 6 ordered checkpoint gates matching GoKartServer.ts parametric formula
+    // Safe infield barrier radius scales cleanly with circuit size (small oval vs 84m×58m GP)
+    this.infieldSafeRadius = Math.max(8.5, Math.min(minDistToCenter - BARRIER_HALF_WIDTH - 2.0, minDistToCenter * 0.65));
+
+    // 6 ordered checkpoint gates evenly distributed by arc length around the GP circuit
     for (let i = 0; i < GOKART_CHECKPOINT_COUNT; i++) {
-      const sampleIdx = Math.floor((i / GOKART_CHECKPOINT_COUNT) * n);
+      const targetArc = (i / GOKART_CHECKPOINT_COUNT) * this.trackLengthMeters;
+      let sampleIdx = 0;
+      for (let j = 0; j < n; j++) {
+        if (this.trackSamples[j].arcMeters >= targetArc) {
+          sampleIdx = j;
+          break;
+        }
+      }
       const s = this.trackSamples[sampleIdx];
       this.checkpoints.push({
         index: i,
@@ -785,6 +831,61 @@ export class GoKartController {
         yaw: Math.atan2(s.tx, s.tz),
       });
     }
+  }
+
+  private buildStartLightBar(): void {
+    if (this.trackSamples.length === 0) return;
+    const s0 = this.trackSamples[0];
+    this.startLightGroup.position.set(s0.x, 4.1, s0.z);
+    this.startLightGroup.rotation.y = Math.atan2(s0.tx, s0.tz);
+
+    const housing = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 0.72, 0.34),
+      new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.48, metalness: 0.4 })
+    );
+    this.startLightGroup.add(housing);
+
+    const bulbGeo = new THREE.CircleGeometry(0.22, 16);
+    for (let i = 0; i < 5; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: '#2A1412',
+        emissive: new THREE.Color('#C24136'),
+        emissiveIntensity: 0.12,
+        roughness: 0.25,
+        toneMapped: false,
+      });
+      this.startLightMats.push(mat);
+      const lensF = new THREE.Mesh(bulbGeo, mat);
+      lensF.position.set((i - 2) * 0.62, 0, -0.18);
+      lensF.rotation.y = Math.PI;
+      const lensB = new THREE.Mesh(bulbGeo, mat);
+      lensB.position.set((i - 2) * 0.62, 0, 0.18);
+      this.startLightGroup.add(lensF, lensB);
+    }
+
+    this.startLightGroup.visible = false;
+    this.group.add(this.startLightGroup);
+  }
+
+  public setCountdownLights(litCount: number, isGo = false): void {
+    this.startLightGroup.visible = this.phase === 'countdown' || isGo;
+    for (let i = 0; i < this.startLightMats.length; i++) {
+      const m = this.startLightMats[i];
+      if (isGo) {
+        m.emissive.set('#2D8F6F');
+        m.emissiveIntensity = 2.6;
+      } else if (i < litCount) {
+        m.emissive.set('#C24136');
+        m.emissiveIntensity = 2.6;
+      } else {
+        m.emissive.set('#C24136');
+        m.emissiveIntensity = 0.08;
+      }
+    }
+  }
+
+  public getCheckpointGates(): GoKartCheckpointGate[] {
+    return this.checkpoints.map((g) => ({ ...g }));
   }
 
   public attachInput(): void {
@@ -846,6 +947,11 @@ export class GoKartController {
       this.finishOrbitAngle = 0;
     }
     this.nextGateRing.visible = phase === 'racing';
+    this.startLightGroup.visible = phase === 'countdown';
+    if (phase === 'racing') {
+      this.setCountdownLights(5, true);
+      this.startLightGroup.visible = false;
+    }
   }
 
   public syncServerProgress(lap: number, nextCheckpoint: number): void {
@@ -861,11 +967,21 @@ export class GoKartController {
   public placeOnGrid(seatIndex: number): void {
     const row = Math.floor(seatIndex / 2);
     const col = seatIndex % 2 === 0 ? -1 : 1;
-    const total = this.trackSamples.length;
-    const offsetSteps = Math.round((0.045 + row * 0.055) / ((Math.PI * 2) / total));
-    const idx = ((total - offsetSteps) % total + total) % total;
-    const s = this.trackSamples[idx];
-    const lateral = col * 1.45;
+    // Place grid karts cleanly by arc-length meters behind the start/finish gantry
+    const metersBehindStart = 3.6 + row * 3.8;
+    const targetArc =
+      ((this.trackLengthMeters - metersBehindStart) % this.trackLengthMeters + this.trackLengthMeters) %
+      this.trackLengthMeters;
+    let s = this.trackSamples[0];
+    let bestDiff = Infinity;
+    for (let i = 0; i < this.trackSamples.length; i++) {
+      const d = Math.abs(this.trackSamples[i].arcMeters - targetArc);
+      if (d < bestDiff) {
+        bestDiff = d;
+        s = this.trackSamples[i];
+      }
+    }
+    const lateral = col * 1.7;
     this.pos.set(s.x + s.px * lateral, this.sampleRoadHeight(lateral), s.z + s.pz * lateral);
     this.yaw = Math.atan2(s.tx, s.tz);
     this.vel.set(0, 0, 0);
@@ -1061,10 +1177,10 @@ export class GoKartController {
         this.camShake = Math.min(0.14, this.camShake + dt * 0.7);
       }
 
-      const maxSpeed = this.isBoosting ? 25.4 : this.isTouchingCurb ? 16.8 : 19.6;
-      const accel = this.isBoosting ? 24.5 : 15.2;
-      const brakeForce = 22.0;
-      const reverseMax = -6.8;
+      const maxSpeed = this.isBoosting ? 30.8 : this.isTouchingCurb ? 19.6 : 23.6;
+      const accel = this.isBoosting ? 28.5 : 17.8;
+      const brakeForce = 24.0;
+      const reverseMax = -8.0;
 
       if (gas) {
         this.speed += accel * dt;
@@ -1255,15 +1371,15 @@ export class GoKartController {
       }
     }
 
-    // Clamp far from infield pit building just in case
+    // Clamp far from infield pit building dynamically scaled for the circuit
     const distFromCenter = Math.hypot(
-      this.pos.x - GOKART_TRACK_CENTER.x,
-      this.pos.z - GOKART_TRACK_CENTER.z
+      this.pos.x - this.trackCenter.x,
+      this.pos.z - this.trackCenter.z
     );
-    if (distFromCenter < 8.5) {
-      const push = (8.5 - distFromCenter) / (distFromCenter || 1);
-      this.pos.x += (this.pos.x - GOKART_TRACK_CENTER.x) * push;
-      this.pos.z += (this.pos.z - GOKART_TRACK_CENTER.z) * push;
+    if (distFromCenter < this.infieldSafeRadius) {
+      const push = (this.infieldSafeRadius - distFromCenter) / (distFromCenter || 1);
+      this.pos.x += (this.pos.x - this.trackCenter.x) * push;
+      this.pos.z += (this.pos.z - this.trackCenter.z) * push;
     }
   }
 
@@ -1290,7 +1406,7 @@ export class GoKartController {
     const gate = this.checkpoints[this.nextCheckpoint];
     if (!gate) return;
     const dist = Math.hypot(this.pos.x - gate.x, this.pos.z - gate.z);
-    if (dist <= 6.2 && nowMs - this.lastCheckpointEmitMs >= 1100) {
+    if (dist <= 7.8 && nowMs - this.lastCheckpointEmitMs >= 1000) {
       this.lastCheckpointEmitMs = nowMs;
       const passedIdx = this.nextCheckpoint;
       this.callbacks.onCheckpoint?.(passedIdx, this.pos.x, this.pos.z);
@@ -1425,14 +1541,14 @@ export class GoKartController {
       this.tmpVec.set(this.pos.x + ox, this.pos.y + 2.4, this.pos.z + oz);
       this.tmpVec2.set(this.pos.x + sinY * 1.4, this.pos.y + 0.75, this.pos.z + cosY * 1.4);
     } else {
-      // Dynamic arcade chase camera
-      const dist = this.isBoosting ? 6.4 : 5.7;
-      const height = this.isBoosting ? 2.55 : 2.75;
+      // Dynamic arcade chase camera tuned for the spacious 84m×58m GP circuit
+      const dist = this.isBoosting ? 7.3 : 6.4;
+      const height = this.isBoosting ? 2.75 : 2.95;
       this.tmpVec.set(this.pos.x - sinY * dist, this.pos.y + height, this.pos.z - cosY * dist);
       this.tmpVec2.set(
-        this.pos.x + sinY * 3.6,
-        this.pos.y + 0.92,
-        this.pos.z + cosY * 3.6
+        this.pos.x + sinY * 4.4,
+        this.pos.y + 0.96,
+        this.pos.z + cosY * 4.4
       );
     }
 
@@ -1451,7 +1567,7 @@ export class GoKartController {
     camera.position.set(this.camPos.x + shakeX, this.camPos.y + shakeY, this.camPos.z);
     camera.lookAt(this.camLook);
 
-    const targetFov = this.isBoosting ? 64 : 54 + clamp(Math.abs(this.speed) / 22, 0, 1) * 5;
+    const targetFov = this.isBoosting ? 68 : 56 + clamp(Math.abs(this.speed) / 26, 0, 1) * 6;
     if (Math.abs(camera.fov - targetFov) > 0.08) {
       camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6));
       camera.updateProjectionMatrix();
@@ -1481,6 +1597,13 @@ export class GoKartController {
     this.clearRemoteRacers();
     this.nextGateGeo.dispose();
     this.nextGateMat.dispose();
+    this.startLightGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) m.dispose();
+      }
+    });
     this.particleGeo.dispose();
     for (const p of this.particles) p.mat.dispose();
     this.group.parent?.remove(this.group);

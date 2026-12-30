@@ -3,23 +3,26 @@ import { VENUES, type VenueId } from '@nilfcon/shared';
 import { PBRTextureFactory } from '@/engine/PBRTextureFactory';
 import type { SpatialCollision } from '@/engine/EngineCore';
 
-export const GOKART_TRACK_CENTER = { x: -46, y: 0, z: 38 } as const;
+export const GOKART_TRACK_CENTER = {
+  x: VENUES.gokart.center.x,
+  y: VENUES.gokart.center.y,
+  z: VENUES.gokart.center.z,
+} as const;
 
 /**
- * Closed-loop centerline points for the NilfCon Karting GP asphalt circuit.
- * Sweeping oval with a gentle flowing chicane (~21.5m x 15.5m outer reach),
- * staying cleanly inside the plaza world boundary and away from other venues.
+ * Closed-loop centerline points for the expanded 4x NilfCon Karting GP asphalt circuit.
+ * Sweeping ~84m × 58m ellipse with a flowing chicane around (-88, 0, 72),
+ * staying cleanly flat and well inside PLAZA_HALF = 160.
  */
 export function getGoKartTrackPoints(segments = 64): THREE.Vector3[] {
   const pts: THREE.Vector3[] = [];
   for (let i = 0; i < segments; i++) {
     const t = (i / segments) * Math.PI * 2;
-    const rx = 19.6 + Math.sin(t * 2) * 1.4;
-    const rz = 13.6 + Math.cos(t * 2) * 1.1;
-    // Slight chicane kink on the far back straight (around t = PI)
-    const chicane = Math.sin(t * 4) * 0.95;
+    const rx = 38.0 + Math.sin(t * 2) * 2.8;
+    const rz = 26.2 + Math.cos(t * 2) * 2.0;
+    const chicane = Math.sin(t * 4) * 1.9;
     const x = GOKART_TRACK_CENTER.x + Math.cos(t) * rx;
-    const z = GOKART_TRACK_CENTER.z + Math.sin(t) * (rz + chicane * 0.45);
+    const z = GOKART_TRACK_CENTER.z + Math.sin(t) * (rz + chicane * 0.48);
     pts.push(new THREE.Vector3(x, 0, z));
   }
   return pts;
@@ -33,6 +36,14 @@ export interface VenueTrigger {
   position: THREE.Vector3;
   radius: number;
   color: string;
+  parkedKartPositions?: THREE.Vector3[];
+}
+
+export interface WorldAnchor {
+  id: string;
+  label: string;
+  position: THREE.Vector3;
+  kind: string;
 }
 
 interface SignOptions {
@@ -72,23 +83,81 @@ interface MovingSpotRig {
   homeTargetX: number;
 }
 
-function makeSignTexture(
+function localToWorld(
+  originX: number,
+  originZ: number,
+  rotY: number,
+  lx: number,
+  lz: number
+): { x: number; z: number } {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  return {
+    x: originX + lx * cos + lz * sin,
+    z: originZ - lx * sin + lz * cos,
+  };
+}
+
+function addLocalWallBox(
+  collision: SpatialCollision | undefined,
+  id: string,
+  originX: number,
+  originZ: number,
+  rotY: number,
+  minLX: number,
+  maxLX: number,
+  minLZ: number,
+  maxLZ: number,
+  maxY: number
+): void {
+  if (!collision) return;
+  const p1 = localToWorld(originX, originZ, rotY, minLX, minLZ);
+  const p2 = localToWorld(originX, originZ, rotY, maxLX, maxLZ);
+  collision.addBox({
+    id,
+    minX: Math.min(p1.x, p2.x),
+    maxX: Math.max(p1.x, p2.x),
+    minZ: Math.min(p1.z, p2.z),
+    maxZ: Math.max(p1.z, p2.z),
+    maxY,
+  });
+}
+
+function drawFittedCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  initialPx: number,
+  weight: string,
+  minPx = 18
+): void {
+  let px = initialPx;
+  ctx.font = `${weight} ${px}px "Segoe UI", system-ui, sans-serif`;
+  const w = ctx.measureText(text).width;
+  if (w > maxWidth && w > 0) {
+    px = Math.max(minPx, Math.floor((initialPx * maxWidth) / w));
+    ctx.font = `${weight} ${px}px "Segoe UI", system-ui, sans-serif`;
+  }
+  ctx.fillText(text, x, y);
+}
+
+function paintSignCanvas(
+  canvas: HTMLCanvasElement,
   title: string,
-  subtitle = '',
+  subtitle: string,
   opts: SignOptions = {}
-): THREE.CanvasTexture {
-  const w = opts.width ?? 512;
-  const h = opts.height ?? 160;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+): void {
+  const w = canvas.width;
+  const h = canvas.height;
   const ctx = canvas.getContext('2d')!;
 
-  const bg = opts.bg ?? '#2b1815';
-  const bgBottom = opts.bgBottom ?? '#1a0f0e';
-  const border = opts.border ?? '#d4a259';
-  const titleColor = opts.titleColor ?? '#ffefd1';
-  const subtitleColor = opts.subtitleColor ?? '#e0be7c';
+  const bg = opts.bg ?? '#1C2128';
+  const bgBottom = opts.bgBottom ?? '#14171C';
+  const border = opts.border ?? '#D4A259';
+  const titleColor = opts.titleColor ?? '#F4EFE6';
+  const subtitleColor = opts.subtitleColor ?? '#D4A259';
 
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, bg);
@@ -96,12 +165,11 @@ function makeSignTexture(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Brass double border & corner rivets
   ctx.strokeStyle = border;
   ctx.lineWidth = 8;
   ctx.strokeRect(8, 8, w - 16, h - 16);
   ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(255,235,180,0.45)';
+  ctx.strokeStyle = 'rgba(244, 239, 230, 0.35)';
   ctx.strokeRect(18, 18, w - 36, h - 36);
 
   ctx.fillStyle = border;
@@ -117,21 +185,26 @@ function makeSignTexture(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = titleColor;
-  ctx.shadowColor = 'rgba(255,190,90,0.45)';
+  ctx.shadowColor = 'rgba(212, 162, 89, 0.38)';
   ctx.shadowBlur = 10;
 
+  const safeW = w - 68;
   if (subtitle) {
-    ctx.font = `bold ${Math.round(h * 0.30)}px "Segoe UI", system-ui, sans-serif`;
-    ctx.fillText(title, w / 2, h * 0.41);
+    drawFittedCanvasText(ctx, title, w / 2, h * 0.4, safeW, Math.round(h * 0.31), 'bold', 22);
     ctx.shadowBlur = 0;
     ctx.fillStyle = subtitleColor;
-    ctx.font = `600 ${Math.round(h * 0.16)}px "Segoe UI", system-ui, sans-serif`;
-    ctx.fillText(subtitle, w / 2, h * 0.72);
+    drawFittedCanvasText(ctx, subtitle, w / 2, h * 0.72, safeW, Math.round(h * 0.16), '600', 14);
   } else {
-    ctx.font = `bold ${Math.round(h * 0.34)}px "Segoe UI", system-ui, sans-serif`;
-    ctx.fillText(title, w / 2, h * 0.52);
+    drawFittedCanvasText(ctx, title, w / 2, h * 0.52, safeW, Math.round(h * 0.36), 'bold', 24);
   }
+  ctx.shadowBlur = 0;
+}
 
+function makeSignTexture(title: string, subtitle = '', opts: SignOptions = {}): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = opts.width ?? 640;
+  canvas.height = opts.height ?? 180;
+  paintSignCanvas(canvas, title, subtitle, opts);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -146,6 +219,12 @@ export class VenueArchitectures {
   public readonly gantryLights: THREE.MeshStandardMaterial[] = [];
   public readonly nightLightMaterials: THREE.MeshStandardMaterial[] = [];
   public readonly warmPointLights: THREE.PointLight[] = [];
+
+  public readonly parkedKarts: THREE.Group[] = [];
+  public readonly parkedKartPositions: THREE.Vector3[] = [];
+  public readonly deckCenter = new THREE.Vector3(0, 1.1, -68.6);
+  public gongPosition = new THREE.Vector3();
+  public heavyBagPosition = new THREE.Vector3();
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -163,14 +242,18 @@ export class VenueArchitectures {
   private readonly warmBulbMat: THREE.MeshStandardMaterial;
   private readonly emberMat: THREE.MeshStandardMaterial;
 
+  private djSignCanvas: HTMLCanvasElement | null = null;
+  private djSignTexture: THREE.CanvasTexture | null = null;
+  private lastDjSignName = '__UNSET__';
+
   constructor(collision?: SpatialCollision) {
     this.group.name = 'VenueArchitectures';
 
     this.warmWindowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#ffe2aa',
-        emissive: new THREE.Color('#ffaa44'),
-        emissiveIntensity: 1.55,
+        color: '#F4EFE6',
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 1.45,
         roughness: 0.28,
         metalness: 0.05,
         toneMapped: false,
@@ -180,8 +263,8 @@ export class VenueArchitectures {
 
     this.warmBulbMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#fff3d4',
-        emissive: new THREE.Color('#ffbe58'),
+        color: '#F4EFE6',
+        emissive: new THREE.Color('#FFBE63'),
         emissiveIntensity: 1.85,
         roughness: 0.2,
         toneMapped: false,
@@ -191,8 +274,8 @@ export class VenueArchitectures {
 
     this.emberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#ff9642',
-        emissive: new THREE.Color('#ff4d1a'),
+        color: '#E07A5F',
+        emissive: new THREE.Color('#C24136'),
         emissiveIntensity: 2.2,
         roughness: 0.4,
         toneMapped: false,
@@ -207,7 +290,7 @@ export class VenueArchitectures {
     this.buildFairground(collision);
     this.buildArcadeHall(collision);
     this.buildDJStage(collision);
-    // Vendor stalls are built interactively by PlazaInteractiveProps to avoid duplicate meshes and tree/firepit overlaps.
+    // Vendor stalls are handled by PlazaInteractiveProps — intentionally NOT built here.
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -255,10 +338,10 @@ export class VenueArchitectures {
       new THREE.MeshStandardMaterial({
         map: tex,
         emissiveMap: tex,
-        emissive: new THREE.Color('#fff2d6'),
+        emissive: new THREE.Color('#F4EFE6'),
         emissiveIntensity: 0.65,
         roughness: 0.35,
-        metalness: 0.15,
+        metalness: 0.14,
       })
     );
     this.nightLightMaterials.push(faceMat);
@@ -294,12 +377,12 @@ export class VenueArchitectures {
       new THREE.MeshStandardMaterial({
         color,
         transparent: true,
-        opacity: 0.38,
+        opacity: 0.36,
         roughness: 1,
         depthWrite: false,
       })
     );
-    const geo = this.trackGeo(new THREE.SphereGeometry(0.28, 8, 6));
+    const geo = this.trackGeo(new THREE.SphereGeometry(0.32, 8, 6));
     for (let i = 0; i < count; i++) {
       const m = new THREE.Mesh(geo, mat);
       m.position.copy(origin);
@@ -307,9 +390,9 @@ export class VenueArchitectures {
       this.smokePuffs.push({
         mesh: m,
         origin: origin.clone(),
-        phase: (i / count) * 1.0,
-        speed: 0.24 + (i % 3) * 0.04,
-        driftX: 0.55 + (i % 2) * 0.25,
+        phase: i / count,
+        speed: 0.22 + (i % 3) * 0.04,
+        driftX: 0.65 + (i % 2) * 0.25,
         driftZ: -0.25 + (i % 3) * 0.18,
         maxRise,
         baseScale,
@@ -317,256 +400,416 @@ export class VenueArchitectures {
     }
   }
 
-  // ─── 1. NİLFCON KAHVEHANESİ (-34, 0, 0) ────────────────────────────────────
+  // ─── 1. NİLFCON KAHVEHANESİ (-64, 0, 0) — Enterable 18m×14m interior ──────
   private buildKahvehane(collision?: SpatialCollision): void {
     const c = VENUES.kahvehane.center;
+    const rotY = Math.PI / 2; // local +Z faces East (+X) toward plaza; local -X faces South (+Z)
     const g = new THREE.Group();
     g.name = 'Venue_Kahvehane';
     g.position.set(c.x, c.y, c.z);
-    // Local +Z faces East (+X) toward the central plaza!
-    g.rotation.y = Math.PI / 2;
+    g.rotation.y = rotY;
 
-    const plasterMat = this.trackMat(PBRTextureFactory.createMaterial('brick_plaster', 2.4, 2));
+    const plasterMat = this.trackMat(PBRTextureFactory.createMaterial('brick_plaster', 3, 1.5));
     const darkWoodMat = this.trackMat(PBRTextureFactory.createMaterial('wood_dark', 1.5, 2));
-    const plankMat = this.trackMat(PBRTextureFactory.createMaterial('wood_plank', 3, 2));
-    const slateMat = this.trackMat(PBRTextureFactory.createMaterial('roof_slate', 3, 2));
-    const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 2.5, 2.5));
-    const stoneMat = this.trackMat(PBRTextureFactory.createMaterial('stone_wall', 2, 1));
-    const brassMat = this.trackMat(PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.85, roughness: 0.3 }));
-    const awningMat = this.trackMat(PBRTextureFactory.createMaterial('tent_stripe', 3.5, 1));
-    const feltMat = this.trackMat(PBRTextureFactory.createMaterial('felt_green', 1, 1));
-    const tavlaMat = this.trackMat(PBRTextureFactory.createMaterial('tavla_wood', 1, 1));
+    const plankMat = this.trackMat(PBRTextureFactory.createMaterial('wood_plank', 5, 4));
+    const slateMat = this.trackMat(PBRTextureFactory.createMaterial('roof_slate', 4, 2.5));
+    const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 3, 3));
+    const stoneMat = this.trackMat(PBRTextureFactory.createMaterial('stone_wall', 3, 1));
+    const brassMat = this.trackMat(
+      PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.85, roughness: 0.3 })
+    );
+    const copperMat = this.trackMat(
+      PBRTextureFactory.createMaterial('brass', 1, 1, { color: '#C97B4B', metalness: 0.88, roughness: 0.26 })
+    );
+    const awningMat = this.trackMat(PBRTextureFactory.createMaterial('tent_stripe', 5, 1));
+    const ironMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#1C2128', roughness: 0.45, metalness: 0.78 })
+    );
 
-    // Raised timber veranda deck
-    const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(11.6, 0.36, 10.6)), plankMat);
-    deck.position.set(0, 0.18, 0.4);
-    deck.castShadow = true;
-    deck.receiveShadow = true;
-    g.add(deck);
+    const wallH = 4.5;
+    const wallT = 0.45;
+    const halfW = 9.0; // 18m wide
+    const halfD = 7.0; // 14m deep
 
-    // Front veranda steps facing plaza
-    const step = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.4, 0.18, 0.7)), stoneMat);
-    step.position.set(0, 0.09, 6.0);
-    step.receiveShadow = true;
-    g.add(step);
+    // Interior warm wood plank floor (walkable, flush with ground)
+    const floor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.6, 0.14, 14.6)), plankMat);
+    floor.position.set(0, 0.05, 0);
+    floor.receiveShadow = true;
+    g.add(floor);
 
-    // Ground floor masonry/brick body
-    const lowerBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10.2, 3.6, 6.4)), plasterMat);
-    lowerBody.position.set(0, 2.16, -1.5);
-    lowerBody.castShadow = true;
-    lowerBody.receiveShadow = true;
-    g.add(lowerBody);
+    // Subtle stone perimeter entry threshold facing East plaza
+    const eastThreshold = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.6, 0.12, 1.4)), stoneMat);
+    eastThreshold.position.set(0, 0.04, halfD + 0.55);
+    eastThreshold.receiveShadow = true;
+    g.add(eastThreshold);
 
-    // Second story projecting slightly + traditional Turkish cumba (bay window)
-    const upperBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10.6, 3.25, 7.0)), plasterMat);
-    upperBody.position.set(0, 5.58, -1.2);
-    upperBody.castShadow = true;
-    upperBody.receiveShadow = true;
-    g.add(upperBody);
+    // Subtle stone threshold facing South side door
+    const southThreshold = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.4, 0.12, 4.6)), stoneMat);
+    southThreshold.position.set(-halfW - 0.55, 0.04, 0);
+    southThreshold.receiveShadow = true;
+    g.add(southThreshold);
 
-    // Iconic projecting central cumba bay window with curved wooden brackets
-    const cumba = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.4, 2.95, 1.35)), plasterMat);
-    cumba.position.set(0, 5.45, 2.85);
-    cumba.castShadow = true;
-    g.add(cumba);
+    // Back wall (local z = -7, full 18m wide)
+    const backWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.0 + wallT, wallH, wallT)), plasterMat);
+    backWall.position.set(0, wallH / 2, -halfD);
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
+    g.add(backWall);
 
-    // Wooden brackets (eliböğründe) supporting the cumba
-    const bracketGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 1.15, 0.95));
-    for (const bx of [-1.75, -0.6, 0.6, 1.75]) {
-      const br = new THREE.Mesh(bracketGeo, darkWoodMat);
-      br.position.set(bx, 3.65, 2.5);
-      br.rotation.x = 0.55;
-      g.add(br);
+    // North wall (local x = +9, full 14m deep)
+    const northWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(wallT, wallH, 14.0)), plasterMat);
+    northWall.position.set(halfW, wallH / 2, 0);
+    northWall.castShadow = true;
+    northWall.receiveShadow = true;
+    g.add(northWall);
+
+    // East front wall (local z = +7) with WIDE 4.8m OPEN doorway (x: -2.4..2.4)
+    const frontSegW = 6.6;
+    for (const side of [-1, 1]) {
+      const seg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(frontSegW, wallH, wallT)), plasterMat);
+      seg.position.set(side * (2.4 + frontSegW / 2), wallH / 2, halfD);
+      seg.castShadow = true;
+      seg.receiveShadow = true;
+      g.add(seg);
+
+      // Warm glowing front facade windows
+      const winFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 1.9, 0.2)), darkWoodMat);
+      winFrame.position.set(side * 5.7, 2.35, halfD + 0.18);
+      g.add(winFrame);
+      const winGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.25, 1.55, 0.12)), this.warmWindowMat);
+      winGlass.position.set(side * 5.7, 2.35, halfD + 0.22);
+      g.add(winGlass);
+    }
+    // East doorway wooden header beam (high at y=3.65 so player walks straight through!)
+    const eastLint = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.2, 0.9, wallT + 0.12)), darkWoodMat);
+    eastLint.position.set(0, 4.05, halfD);
+    g.add(eastLint);
+    for (const dx of [-2.45, 2.45]) {
+      const jamb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 3.65, wallT + 0.14)), darkWoodMat);
+      jamb.position.set(dx, 1.825, halfD);
+      g.add(jamb);
     }
 
-    // Timber Ottoman facade framing strips
-    for (const fx of [-5.15, -2.2, 2.2, 5.15]) {
-      const beam = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 6.8, 0.24)), darkWoodMat);
-      beam.position.set(fx, 3.7, 1.72);
+    // South side wall (local x = -9) with WIDE 3.8m OPEN doorway (z: -1.9..1.9)
+    const southSegD = 5.1;
+    for (const side of [-1, 1]) {
+      const seg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(wallT, wallH, southSegD)), plasterMat);
+      seg.position.set(-halfW, wallH / 2, side * (1.9 + southSegD / 2));
+      seg.castShadow = true;
+      seg.receiveShadow = true;
+      g.add(seg);
+    }
+    const southLint = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(wallT + 0.12, 0.9, 4.2)), darkWoodMat);
+    southLint.position.set(-halfW, 4.05, 0);
+    g.add(southLint);
+    for (const dz of [-1.95, 1.95]) {
+      const jamb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(wallT + 0.14, 3.65, 0.28)), darkWoodMat);
+      jamb.position.set(-halfW, 1.825, dz);
+      g.add(jamb);
+    }
+
+    // Corner Ottoman dark-timber pilasters
+    const cornerGeo = this.trackGeo(new THREE.BoxGeometry(0.55, 4.65, 0.55));
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const post = new THREE.Mesh(cornerGeo, darkWoodMat);
+        post.position.set(sx * halfW, 2.32, sz * halfD);
+        post.castShadow = true;
+        g.add(post);
+      }
+    }
+
+    // ─── Cozy Interior: Soba Stove, Tea Counter & Hanging Brass Lanterns ────
+    // Traditional cast-iron stove (soba) tucked near back-left corner
+    const stove = new THREE.Group();
+    stove.position.set(-6.6, 0.12, -5.0);
+    const hearth = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.9, 0.1, 1.9)), stoneMat);
+    hearth.position.y = 0.05;
+    stove.add(hearth);
+    const stoveBody = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.52, 0.58, 1.35, 12)), ironMat);
+    stoveBody.position.y = 0.78;
+    stoveBody.castShadow = true;
+    stove.add(stoveBody);
+    const stoveDoor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 0.46, 0.12)), this.emberMat);
+    stoveDoor.position.set(0, 0.68, 0.52);
+    stove.add(stoveDoor);
+    const flue = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 3.4, 8)), ironMat);
+    flue.position.y = 3.1;
+    stove.add(flue);
+    this.addWarmLight(stove, '#D4A259', 2.8, 16, 0, 1.0, 0.8);
+    g.add(stove);
+
+    // Traditional tea counter (çay ocağı) along the back wall
+    const counter = new THREE.Group();
+    counter.position.set(2.4, 0.12, -5.65);
+    const cBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 1.12, 1.25)), darkWoodMat);
+    cBase.position.y = 0.56;
+    cBase.castShadow = true;
+    cBase.receiveShadow = true;
+    counter.add(cBase);
+    const cTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.4, 0.1, 1.4)), plankMat);
+    cTop.position.y = 1.16;
+    counter.add(cTop);
+    // Gleaming copper samovar (semaver)
+    const samovar = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.92, 14)), copperMat);
+    samovar.position.set(-1.6, 1.66, 0);
+    counter.add(samovar);
+    const samCap = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.25, 10, 8)), copperMat);
+    samCap.position.set(-1.6, 2.18, 0);
+    counter.add(samCap);
+    // Tulip tea glasses row on counter
+    const teaMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#C24136', emissive: '#6E1810', emissiveIntensity: 0.4, roughness: 0.2 })
+    );
+    const glassGeo = this.trackGeo(new THREE.CylinderGeometry(0.055, 0.038, 0.16, 8));
+    for (let i = 0; i < 6; i++) {
+      const gl = new THREE.Mesh(glassGeo, teaMat);
+      gl.position.set(0.2 + i * 0.38, 1.29, 0.25);
+      counter.add(gl);
+    }
+    g.add(counter);
+
+    // Interior ceiling cross-beams & 4 warm hanging brass lanterns
+    for (const bx of [-4.5, 0, 4.5]) {
+      const beam = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.26, 0.3, 14.0)), darkWoodMat);
+      beam.position.set(bx, 4.45, 0);
       g.add(beam);
     }
-    const band = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10.9, 0.22, 7.3)), darkWoodMat);
-    band.position.set(0, 3.96, -1.2);
-    g.add(band);
-
-    // Warm glowing arched/latticed windows (ground + cumba + flanks)
-    const winGeo = this.trackGeo(new THREE.BoxGeometry(1.55, 1.65, 0.14));
-    const winFrameGeo = this.trackGeo(new THREE.BoxGeometry(1.75, 1.85, 0.18));
-    for (const wx of [-3.5, 3.5]) {
-      // Ground windows
-      const f1 = new THREE.Mesh(winFrameGeo, darkWoodMat);
-      f1.position.set(wx, 2.25, 1.72);
-      g.add(f1);
-      const w1 = new THREE.Mesh(winGeo, this.warmWindowMat);
-      w1.position.set(wx, 2.25, 1.76);
-      g.add(w1);
-
-      // Upper windows
-      const f2 = new THREE.Mesh(winFrameGeo, darkWoodMat);
-      f2.position.set(wx, 5.55, 2.32);
-      g.add(f2);
-      const w2 = new THREE.Mesh(winGeo, this.warmWindowMat);
-      w2.position.set(wx, 5.55, 2.36);
-      g.add(w2);
-    }
-    // Cumba panoramic 3-pane warm glowing windows
-    for (const wx of [-1.25, 0, 1.25]) {
-      const cw = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 1.65, 0.12)), this.warmWindowMat);
-      cw.position.set(wx, 5.45, 3.54);
-      g.add(cw);
-      const cf = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.08, 1.78, 0.08)), darkWoodMat);
-      cf.position.set(wx, 5.45, 3.52);
-      g.add(cf);
+    for (const lx of [-4.2, 4.2]) {
+      for (const lz of [-2.4, 2.4]) {
+        const cord = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.85, 5)), ironMat);
+        cord.position.set(lx, 4.02, lz);
+        g.add(cord);
+        const globe = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.22, 10, 8)), this.warmBulbMat);
+        globe.position.set(lx, 3.55, lz);
+        g.add(globe);
+      }
     }
 
-    // Welcoming double doorway with brass handles
-    const doorFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.35, 2.85, 0.28)), darkWoodMat);
-    doorFrame.position.set(0, 1.78, 1.72);
-    g.add(doorFrame);
-    const doorGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.85, 2.25, 0.12)), this.warmWindowMat);
-    doorGlass.position.set(0, 1.88, 1.78);
-    g.add(doorGlass);
-    for (const hx of [-0.14, 0.14]) {
-      const handle = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.06, 8, 6)), brassMat);
-      handle.position.set(hx, 1.45, 1.9);
-      g.add(handle);
-    }
-
-    // Striped crimson-cream awning over front veranda
-    const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10.8, 0.16, 3.0)), awningMat);
-    awning.position.set(0, 3.55, 3.15);
-    awning.rotation.x = 0.28;
+    // Exterior striped crimson-cream awning over front entrance
+    const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(17.6, 0.16, 3.2)), awningMat);
+    awning.position.set(0, 3.9, halfD + 1.5);
+    awning.rotation.x = 0.24;
     awning.castShadow = true;
     g.add(awning);
-    const awningSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10.7, 0.09, 2.4)), snowMat);
-    awningSnow.position.set(0, 3.68, 3.0);
-    awningSnow.rotation.x = 0.28;
+    const awningSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(17.4, 0.1, 2.6)), snowMat);
+    awningSnow.position.set(0, 4.04, halfD + 1.38);
+    awningSnow.rotation.x = 0.24;
     g.add(awningSnow);
 
-    // Veranda wooden support posts
-    const vPostGeo = this.trackGeo(new THREE.BoxGeometry(0.22, 3.05, 0.22));
-    for (const px of [-4.8, -2.15, 2.15, 4.8]) {
+    // Veranda wooden support posts (flanking wide open center path!)
+    const vPostGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 3.45, 0.24));
+    for (const px of [-8.2, -3.4, 3.4, 8.2]) {
       const post = new THREE.Mesh(vPostGeo, darkWoodMat);
-      post.position.set(px, 1.88, 4.45);
+      post.position.set(px, 1.72, halfD + 2.75);
       post.castShadow = true;
       g.add(post);
     }
 
-    // Pitched slate roof with generous overhanging snow cap
-    const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(8.5, 3.25, 4)), slateMat);
-    roof.scale.set(1.06, 1, 0.8);
-    roof.position.set(0, 8.8, -0.9);
+    // ─── Upper Cumba Story & Grand Snow-Capped Slate Roof (above y = 4.6m) ───
+    const upperBand = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.8, 0.28, 14.8)), darkWoodMat);
+    upperBand.position.set(0, 4.62, 0);
+    g.add(upperBand);
+
+    const upperBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.2, 2.9, 14.2)), plasterMat);
+    upperBody.position.set(0, 6.2, 0);
+    upperBody.castShadow = true;
+    upperBody.receiveShadow = true;
+    g.add(upperBody);
+
+    // Iconic projecting central Turkish cumba overlooking plaza
+    const cumba = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.2, 2.6, 1.4)), plasterMat);
+    cumba.position.set(0, 6.1, halfD + 0.7);
+    cumba.castShadow = true;
+    g.add(cumba);
+    for (const wx of [-1.8, 0, 1.8]) {
+      const cw = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 1.5, 0.12)), this.warmWindowMat);
+      cw.position.set(wx, 6.1, halfD + 1.42);
+      g.add(cw);
+    }
+
+    const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.8, 4.4, 4)), slateMat);
+    roof.scale.set(1.12, 1, 0.88);
+    roof.position.set(0, 9.8, 0);
     roof.rotation.y = Math.PI / 4;
     roof.castShadow = true;
     g.add(roof);
 
-    const roofSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(8.62, 1.35, 4)), snowMat);
-    roofSnow.scale.set(1.06, 1, 0.8);
-    roofSnow.position.set(0, 9.8, -0.9);
+    const roofSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.95, 1.8, 4)), snowMat);
+    roofSnow.scale.set(1.12, 1, 0.88);
+    roofSnow.position.set(0, 11.1, 0);
     roofSnow.rotation.y = Math.PI / 4;
     g.add(roofSnow);
 
-    // Brick chimney with animated drifting smoke puffs
-    const chimney = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 2.4, 0.95)), plasterMat);
-    chimney.position.set(3.2, 9.2, -1.8);
+    // Brick chimney matching interior stove with animated smoke puffs
+    const chimney = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.05, 2.8, 1.05)), plasterMat);
+    chimney.position.set(-6.6, 9.9, -5.0);
     chimney.castShadow = true;
     g.add(chimney);
-    const chimCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.22, 1.18)), stoneMat);
-    chimCap.position.set(3.2, 10.45, -1.8);
+    const chimCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.28, 0.24, 1.28)), stoneMat);
+    chimCap.position.set(-6.6, 11.35, -5.0);
     g.add(chimCap);
-    this.spawnSmokeCluster(g, new THREE.Vector3(3.2, 10.75, -1.8), 6, '#e8eef5', 1.35, 4.8);
+    this.spawnSmokeCluster(g, new THREE.Vector3(-6.6, 11.65, -5.0), 6, '#F4EFE6', 1.45, 5.2);
 
-    // Outdoor veranda café tables + stools + tulip tea glasses
-    const tableSpots = [
-      { x: -3.5, z: 3.4, game: 'okey' },
-      { x: 3.5, z: 3.4, game: 'tavla' },
-      { x: -3.4, z: 5.0, game: 'felt' },
-      { x: 3.4, z: 5.0, game: 'okey' },
-    ];
-    const legGeo = this.trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 0.72, 6));
-    const topGeo = this.trackGeo(new THREE.BoxGeometry(1.05, 0.08, 0.85));
-    const stoolGeo = this.trackGeo(new THREE.BoxGeometry(0.36, 0.06, 0.36));
-    const sLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.4, 5));
-    const teaGlassGeo = this.trackGeo(new THREE.CylinderGeometry(0.035, 0.025, 0.1, 8));
-    const teaMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#b53122', emissive: '#59110a', emissiveIntensity: 0.35, roughness: 0.2 }));
-
-    for (const ts of tableSpots) {
-      const tb = new THREE.Group();
-      tb.position.set(ts.x, 0.36, ts.z);
-      const tMat = ts.game === 'tavla' ? tavlaMat : ts.game === 'felt' ? feltMat : plankMat;
-      const top = new THREE.Mesh(topGeo, tMat);
-      top.position.y = 0.74;
-      top.castShadow = true;
-      tb.add(top);
-      const leg = new THREE.Mesh(legGeo, darkWoodMat);
-      leg.position.y = 0.36;
-      tb.add(leg);
-
-      // Tiny Turkish tea glasses
-      const glass = new THREE.Mesh(teaGlassGeo, teaMat);
-      glass.position.set(0.28, 0.83, 0.18);
-      tb.add(glass);
-
-      // Little wooden stools (tabure)
-      for (const sx of [-0.72, 0.72]) {
-        const stool = new THREE.Mesh(stoolGeo, darkWoodMat);
-        stool.position.set(sx, 0.42, 0);
-        tb.add(stool);
-        const sleg = new THREE.Mesh(sLegGeo, darkWoodMat);
-        sleg.position.set(sx, 0.2, 0);
-        tb.add(sleg);
-      }
-      g.add(tb);
-    }
-
-    // Crisp red-brass 3D sign
+    // Crisp red-brass 3D sign above front doorway
     const sign = this.createSignBoard(
       'NİLFCON KAHVEHANESİ',
       'Okey · Tavla · Pişti · Batak',
-      6.4,
-      1.75,
-      { bg: '#6e1f1b', bgBottom: '#3c100f', border: '#e0b15e', titleColor: '#fff2d8' }
+      7.4,
+      1.85,
+      { bg: '#6E1F1B', bgBottom: '#3C100F', border: '#D4A259', titleColor: '#F4EFE6' }
     );
-    sign.position.set(0, 7.65, 3.6);
+    sign.position.set(0, 5.05, halfD + 1.55);
     g.add(sign);
 
-    this.addWarmLight(g, '#ffad52', 3.2, 18, 0, 3.2, 4.6);
+    this.addWarmLight(g, '#FFBE6B', 3.4, 24, 0, 3.6, 1.5);
+    this.addWarmLight(g, '#FFBE6B', 2.4, 18, 0, 3.4, halfD + 2.8);
     this.group.add(g);
 
-    // Collision box for building core (leave front veranda steps open for approach!)
-    collision?.addBox({
-      id: 'kahvehane_core',
-      minX: c.x - 4.8,
-      maxX: c.x + 1.4,
-      minZ: c.z - 5.2,
-      maxZ: c.z + 5.2,
-      maxY: 10.5,
-    });
+    // Doorway-aware 4-wall SpatialCollision (East & South doors left WIDE OPEN!)
+    const t = wallT * 0.5;
+    addLocalWallBox(collision, 'kahve_wall_back', c.x, c.z, rotY, -halfW - t, halfW + t, -halfD - t, -halfD + t, 8.0);
+    addLocalWallBox(collision, 'kahve_wall_north', c.x, c.z, rotY, halfW - t, halfW + t, -halfD - t, halfD + t, 8.0);
+    // East front wall split around x = -2.4..2.4 doorway
+    addLocalWallBox(collision, 'kahve_wall_east_s', c.x, c.z, rotY, -halfW - t, -2.4, halfD - t, halfD + t, 8.0);
+    addLocalWallBox(collision, 'kahve_wall_east_n', c.x, c.z, rotY, 2.4, halfW + t, halfD - t, halfD + t, 8.0);
+    // South side wall split around z = -1.9..1.9 doorway
+    addLocalWallBox(collision, 'kahve_wall_south_w', c.x, c.z, rotY, -halfW - t, -halfW + t, -halfD - t, -1.9, 8.0);
+    addLocalWallBox(collision, 'kahve_wall_south_e', c.x, c.z, rotY, -halfW - t, -halfW + t, 1.9, halfD + t, 8.0);
+    // Interior stove & tea counter tucked away from walking lanes & tables
+    const stoveWorld = localToWorld(c.x, c.z, rotY, -6.6, -5.0);
+    collision?.addCircle({ id: 'kahve_stove', x: stoveWorld.x, z: stoveWorld.z, radius: 0.9 });
+    addLocalWallBox(collision, 'kahve_counter', c.x, c.z, rotY, -1.2, 6.0, -6.35, -4.95, 1.4);
   }
 
-  // ─── 2. NİLFCON KARTİNG GP (-46, 0, 38) ────────────────────────────────────
+  // ─── 2. NİLFCON KARTİNG GP (-88, 0, 72) — 4x larger + 4 parked 3D karts ───
+  private createParkedGoKart(bodyColor: string): THREE.Group {
+    const kart = new THREE.Group();
+    const bodyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.34, metalness: 0.42 })
+    );
+    const chassisMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.55, metalness: 0.68 })
+    );
+    const rubberMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#1C2128', roughness: 0.92, metalness: 0.05 })
+    );
+    const brassMat = this.trackMat(
+      PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.88, roughness: 0.25 })
+    );
+    const seatMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#242930', roughness: 0.82 })
+    );
+
+    // Lower floorpan chassis
+    const pan = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.14, 2.25)), chassisMat);
+    pan.position.y = 0.24;
+    pan.castShadow = true;
+    kart.add(pan);
+
+    // Sculpted aerodynamic nose cone
+    const nose = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.92, 0.28, 0.88)), bodyMat);
+    nose.position.set(0, 0.4, 0.72);
+    nose.rotation.x = 0.18;
+    nose.castShadow = true;
+    kart.add(nose);
+
+    // Front bumper bar
+    const frontBumper = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.36, 0.14, 0.16)), chassisMat);
+    frontBumper.position.set(0, 0.28, 1.24);
+    kart.add(frontBumper);
+
+    // Sidepods
+    for (const sx of [-1, 1]) {
+      const pod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 0.28, 1.15)), bodyMat);
+      pod.position.set(sx * 0.66, 0.36, -0.05);
+      pod.castShadow = true;
+      kart.add(pod);
+    }
+
+    // Rear engine cowling & dual brass exhausts
+    const cowl = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.68, 0.34, 0.62)), bodyMat);
+    cowl.position.set(0, 0.5, -0.78);
+    cowl.castShadow = true;
+    kart.add(cowl);
+
+    for (const ex of [-0.22, 0.22]) {
+      const pipe = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 0.42, 8)), brassMat);
+      pipe.rotation.x = Math.PI / 2 - 0.18;
+      pipe.position.set(ex, 0.48, -1.16);
+      kart.add(pipe);
+    }
+
+    // Rear wing spoiler
+    const wing = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.32, 0.06, 0.32)), bodyMat);
+    wing.position.set(0, 0.86, -1.04);
+    wing.rotation.x = 0.16;
+    wing.castShadow = true;
+    kart.add(wing);
+    for (const sx of [-0.42, 0.42]) {
+      const strut = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.06, 0.38, 0.14)), chassisMat);
+      strut.position.set(sx, 0.68, -1.02);
+      kart.add(strut);
+    }
+
+    // Bucket seat & steering wheel
+    const seatBack = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.54, 0.52, 0.14)), seatMat);
+    seatBack.position.set(0, 0.56, -0.34);
+    seatBack.rotation.x = -0.24;
+    kart.add(seatBack);
+    const steerCol = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.032, 0.038, 0.52, 8)), chassisMat);
+    steerCol.rotation.x = 0.65;
+    steerCol.position.set(0, 0.58, 0.32);
+    kart.add(steerCol);
+    const steerWheel = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.14, 0.025, 6, 12)), rubberMat);
+    steerWheel.rotation.x = -0.9;
+    steerWheel.position.set(0, 0.72, 0.16);
+    kart.add(steerWheel);
+
+    // 4 wide slick racing wheels with brass rims
+    const wheelPositions: [number, number, number, number][] = [
+      [-0.7, 0.24, 0.78, 0.23],
+      [0.7, 0.24, 0.78, 0.23],
+      [-0.76, 0.28, -0.78, 0.28],
+      [0.76, 0.28, -0.78, 0.28],
+    ];
+    for (const [wx, wy, wz, wr] of wheelPositions) {
+      const tire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(wr, wr, 0.26, 14)), rubberMat);
+      tire.rotation.z = Math.PI / 2;
+      tire.position.set(wx, wy, wz);
+      tire.castShadow = true;
+      kart.add(tire);
+
+      const rim = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(wr * 0.55, wr * 0.55, 0.28, 10)), brassMat);
+      rim.rotation.z = Math.PI / 2;
+      rim.position.set(wx, wy, wz);
+      kart.add(rim);
+    }
+
+    return kart;
+  }
+
   private buildGoKartCircuit(collision?: SpatialCollision): void {
     const g = new THREE.Group();
     g.name = 'Venue_GoKart';
 
-    const pts = getGoKartTrackPoints(72);
-    const halfWidth = 3.55;
+    const pts = getGoKartTrackPoints(96);
+    const halfWidth = 4.6; // Generous 9.2m wide racing lane!
     const asphaltMat = this.trackMat(
-      PBRTextureFactory.createMaterial('asphalt', 1, 22, {
+      PBRTextureFactory.createMaterial('asphalt', 1, 36, {
         roughness: 0.88,
         metalness: 0.04,
       })
     );
-    const curbRedMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#c4322a', roughness: 0.65 }));
-    const curbWhiteMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#eef1f5', roughness: 0.7 }));
-    const tireBlackMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1e2126', roughness: 0.92 }));
-    const tireAccentMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#c83b32', roughness: 0.85 }));
-    const steelMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#2b333d', metalness: 0.75, roughness: 0.42 }));
+    const curbRedMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#C24136', roughness: 0.65 }));
+    const curbWhiteMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#F4EFE6', roughness: 0.7 }));
+    const tireBlackMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.92 }));
+    const tireAccentMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#C24136', roughness: 0.85 }));
+    const steelMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1C2128', metalness: 0.75, roughness: 0.42 }));
     const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 2, 2));
     const darkWoodMat = this.trackMat(PBRTextureFactory.createMaterial('wood_dark', 1.5, 2));
     const stoneMat = this.trackMat(PBRTextureFactory.createMaterial('stone_wall', 2, 2));
 
-    // Build seamless ribbon geometry with road UVs
     const n = pts.length;
     const positions: number[] = [];
     const uvs: number[] = [];
@@ -580,7 +823,6 @@ export class VenueArchitectures {
       const tangent = next.clone().sub(prev).normalize();
       const perp = new THREE.Vector3(-tangent.z, 0, tangent.x);
 
-      // Gentle subtle banking on outer rim
       const left = p.clone().addScaledVector(perp, -halfWidth);
       const right = p.clone().addScaledVector(perp, halfWidth);
       left.y = 0.05;
@@ -596,7 +838,6 @@ export class VenueArchitectures {
         const b = a + 1;
         const cIdx = a + 2;
         const d = a + 3;
-        // Counter-clockwise winding viewed from above so normal faces +Y
         indices.push(a, b, cIdx, b, d, cIdx);
       }
     }
@@ -610,16 +851,16 @@ export class VenueArchitectures {
     roadMesh.receiveShadow = true;
     g.add(roadMesh);
 
-    // Instanced alternating red/white rumble curbs & outer tire barriers
-    const curbGeo = this.trackGeo(new THREE.BoxGeometry(0.62, 0.14, 1.45));
-    const curbRedInst = new THREE.InstancedMesh(curbGeo, curbRedMat, n);
-    const curbWhiteInst = new THREE.InstancedMesh(curbGeo, curbWhiteMat, n);
+    // Instanced alternating red/white curbs & outer tire barriers
+    const curbGeo = this.trackGeo(new THREE.BoxGeometry(0.75, 0.16, 1.9));
+    const curbRedInst = new THREE.InstancedMesh(curbGeo, curbRedMat, n * 2);
+    const curbWhiteInst = new THREE.InstancedMesh(curbGeo, curbWhiteMat, n * 2);
     let rIdx = 0;
     let wIdx = 0;
 
-    const tireGeo = this.trackGeo(new THREE.TorusGeometry(0.36, 0.16, 7, 12));
+    const tireGeo = this.trackGeo(new THREE.TorusGeometry(0.42, 0.18, 7, 12));
     tireGeo.rotateX(Math.PI / 2);
-    const maxTires = 180;
+    const maxTires = 260;
     const tireBlackInst = new THREE.InstancedMesh(tireGeo, tireBlackMat, maxTires);
     const tireRedInst = new THREE.InstancedMesh(tireGeo, tireAccentMat, maxTires);
     let tbIdx = 0;
@@ -635,25 +876,24 @@ export class VenueArchitectures {
       const perp = new THREE.Vector3(-tangent.z, 0, tangent.x);
       const yaw = Math.atan2(tangent.x, tangent.z);
 
-      // Alternating inner & outer curbs
       for (const side of [-1, 1]) {
-        const cp = p.clone().addScaledVector(perp, side * (halfWidth + 0.3));
+        const cp = p.clone().addScaledVector(perp, side * (halfWidth + 0.36));
         dummy.position.set(cp.x, 0.08, cp.z);
         dummy.rotation.set(0, yaw, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        if ((i + (side > 0 ? 1 : 0)) % 2 === 0 && rIdx < n) {
+        if ((i + (side > 0 ? 1 : 0)) % 2 === 0 && rIdx < n * 2) {
           curbRedInst.setMatrixAt(rIdx++, dummy.matrix);
-        } else if (wIdx < n) {
+        } else if (wIdx < n * 2) {
           curbWhiteInst.setMatrixAt(wIdx++, dummy.matrix);
         }
       }
 
-      // Outer tire barrier stacks (leave subtle gap near start/pit side for pedestrian access)
-      if (i % 2 === 0 && Math.abs(i - 0) > 3 && i < n - 3) {
-        const tp = p.clone().addScaledVector(perp, halfWidth + 1.05);
+      // Outer tire barrier stacks (leave pedestrian entrance gap near start gantry at index 0)
+      if (i % 2 === 0 && i > 4 && i < n - 4) {
+        const tp = p.clone().addScaledVector(perp, halfWidth + 1.25);
         for (let stack = 0; stack < 2; stack++) {
-          dummy.position.set(tp.x, 0.18 + stack * 0.32, tp.z);
+          dummy.position.set(tp.x, 0.2 + stack * 0.35, tp.z);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
@@ -676,7 +916,7 @@ export class VenueArchitectures {
       g.add(inst);
     }
 
-    // Checkered Start/Finish line + F1 5-light gantry at track index 0
+    // Checkered Start/Finish line + F1 5-light gantry at track index 0 (east side facing plaza!)
     const startPt = pts[0];
     const startTan = pts[1].clone().sub(pts[n - 1]).normalize();
     const startYaw = Math.atan2(startTan.x, startTan.z);
@@ -685,50 +925,47 @@ export class VenueArchitectures {
     startGroup.position.set(startPt.x, 0, startPt.z);
     startGroup.rotation.y = startYaw;
 
-    // Checkered line canvas texture
     const chkC = document.createElement('canvas');
     chkC.width = 256;
     chkC.height = 64;
     const chkCtx = chkC.getContext('2d')!;
     for (let cx = 0; cx < 16; cx++) {
       for (let cy = 0; cy < 4; cy++) {
-        chkCtx.fillStyle = (cx + cy) % 2 === 0 ? '#f4f6f8' : '#181c22';
+        chkCtx.fillStyle = (cx + cy) % 2 === 0 ? '#F4EFE6' : '#14171C';
         chkCtx.fillRect(cx * 16, cy * 16, 16, 16);
       }
     }
     const chkTex = this.trackTex(new THREE.CanvasTexture(chkC));
     chkTex.colorSpace = THREE.SRGBColorSpace;
     const chkLine = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(halfWidth * 1.98, 1.5)),
+      this.trackGeo(new THREE.PlaneGeometry(halfWidth * 1.98, 1.85)),
       this.trackMat(new THREE.MeshStandardMaterial({ map: chkTex, roughness: 0.78 }))
     );
     chkLine.rotation.x = -Math.PI / 2;
     chkLine.position.y = 0.13;
     startGroup.add(chkLine);
 
-    // Gantry steel pillars & overhead truss bridge
     for (const sx of [-1, 1]) {
-      const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.45, 5.4, 0.45)), steelMat);
-      leg.position.set(sx * (halfWidth + 0.9), 2.7, 0);
+      const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.55, 6.2, 0.55)), steelMat);
+      leg.position.set(sx * (halfWidth + 1.05), 3.1, 0);
       leg.castShadow = true;
       startGroup.add(leg);
     }
-    const bridge = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfWidth * 2 + 2.4, 0.72, 0.65)), steelMat);
-    bridge.position.set(0, 5.3, 0);
+    const bridge = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfWidth * 2 + 2.8, 0.82, 0.75)), steelMat);
+    bridge.position.set(0, 6.1, 0);
     bridge.castShadow = true;
     startGroup.add(bridge);
 
-    // 5 animated F1-style start gantry lights
     for (let l = 0; l < 5; l++) {
-      const pod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.55, 0.85, 0.36)), steelMat);
-      const lx = (l - 2) * 0.9;
-      pod.position.set(lx, 4.55, 0);
+      const pod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.62, 0.92, 0.4)), steelMat);
+      const lx = (l - 2) * 1.08;
+      pod.position.set(lx, 5.25, 0);
       startGroup.add(pod);
 
       const lm = this.trackMat(
         new THREE.MeshStandardMaterial({
-          color: '#331212',
-          emissive: new THREE.Color('#ff2b2b'),
+          color: '#2B1414',
+          emissive: new THREE.Color('#C24136'),
           emissiveIntensity: 0.08,
           roughness: 0.25,
           toneMapped: false,
@@ -736,97 +973,122 @@ export class VenueArchitectures {
       );
       this.gantryLights.push(lm);
 
-      const lensGeo = this.trackGeo(new THREE.CircleGeometry(0.18, 12));
+      const lensGeo = this.trackGeo(new THREE.CircleGeometry(0.2, 12));
       const fLens = new THREE.Mesh(lensGeo, lm);
-      fLens.position.set(lx, 4.55, 0.19);
+      fLens.position.set(lx, 5.25, 0.22);
       startGroup.add(fLens);
       const bLens = new THREE.Mesh(lensGeo, lm);
-      bLens.position.set(lx, 4.55, -0.19);
+      bLens.position.set(lx, 5.25, -0.22);
       bLens.rotation.y = Math.PI;
       startGroup.add(bLens);
     }
 
-    const gpSign = this.createSignBoard('NİLFCON KARTİNG GP', 'Başlangıç / Bitiş', 4.8, 1.15, {
-      bg: '#1c2430',
-      bgBottom: '#10151c',
-      border: '#d4a259',
+    const gpSign = this.createSignBoard('NİLFCON KARTİNG GP', 'Başlangıç / Bitiş · 4x Büyük Pist', 6.2, 1.35, {
+      bg: '#1C2128',
+      bgBottom: '#14171C',
+      border: '#D4A259',
+      titleColor: '#F4EFE6',
     });
-    gpSign.position.set(0, 6.25, 0);
+    gpSign.position.set(0, 7.18, 0);
     startGroup.add(gpSign);
     g.add(startGroup);
 
-    // Pit garage & timing tower inside the track infield!
+    // ─── 4 Parked Detailed 3D Go-Karts Near Pit / Start Grid ────────────────
+    const kartColors = ['#C24136', '#2D5447', '#D4A259', '#324A5F'];
+    const parkedOffsets = [
+      { idx: 94, lat: -1.9 },
+      { idx: 94, lat: 1.9 },
+      { idx: 91, lat: -1.9 },
+      { idx: 91, lat: 1.9 },
+    ];
+    parkedOffsets.forEach((po, kIdx) => {
+      const p = pts[po.idx % n];
+      const next = pts[(po.idx + 1) % n];
+      const prev = pts[(po.idx - 1 + n) % n];
+      const tan = next.clone().sub(prev).normalize();
+      const perp = new THREE.Vector3(-tan.z, 0, tan.x);
+      const pos = p.clone().addScaledVector(perp, po.lat);
+      pos.y = 0.08;
+
+      const kart = this.createParkedGoKart(kartColors[kIdx % kartColors.length]);
+      kart.position.copy(pos);
+      kart.rotation.y = Math.atan2(tan.x, tan.z);
+      g.add(kart);
+
+      this.parkedKarts.push(kart);
+      this.parkedKartPositions.push(pos.clone());
+    });
+
+    // Infield pit garage & 2-story Race Control Timing Tower
     const pit = new THREE.Group();
-    pit.position.set(GOKART_TRACK_CENTER.x - 1.5, 0, GOKART_TRACK_CENTER.z - 2.0);
-    const pitBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10.5, 3.2, 5.2)), stoneMat);
-    pitBase.position.y = 1.6;
+    pit.position.set(GOKART_TRACK_CENTER.x - 2.0, 0, GOKART_TRACK_CENTER.z - 2.0);
+    const pitBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16.0, 3.6, 7.0)), stoneMat);
+    pitBase.position.y = 1.8;
     pitBase.castShadow = true;
     pitBase.receiveShadow = true;
     pit.add(pitBase);
 
-    const pitBay = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.6, 2.3, 0.2)), this.warmWindowMat);
-    pitBay.position.set(0, 1.35, 2.58);
+    const pitBay = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(13.2, 2.5, 0.24)), this.warmWindowMat);
+    pitBay.position.set(0, 1.5, 3.48);
     pit.add(pitBay);
 
-    const pitRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(11.4, 0.35, 6.2)), darkWoodMat);
-    pitRoof.position.y = 3.35;
+    const pitRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(17.0, 0.4, 8.2)), darkWoodMat);
+    pitRoof.position.y = 3.78;
     pitRoof.castShadow = true;
     pit.add(pitRoof);
-    const pitSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(11.3, 0.16, 6.1)), snowMat);
-    pitSnow.position.y = 3.58;
+    const pitSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16.8, 0.18, 8.0)), snowMat);
+    pitSnow.position.y = 4.04;
     pit.add(pitSnow);
 
-    // Two-story Race Control Timing Tower beside pit garage
-    const towerBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.1, 5.2, 3.1)), steelMat);
-    towerBase.position.set(7.4, 2.6, 0);
+    const towerBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 6.4, 3.8)), steelMat);
+    towerBase.position.set(11.2, 3.2, 0);
     towerBase.castShadow = true;
     pit.add(towerBase);
-
-    const cabin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 2.1, 3.8)), this.warmWindowMat);
-    cabin.position.set(7.4, 6.25, 0);
+    const cabin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.6, 2.4, 4.6)), this.warmWindowMat);
+    cabin.position.set(11.2, 7.55, 0);
     pit.add(cabin);
-    const cabinRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.2, 0.35, 4.2)), steelMat);
-    cabinRoof.position.set(7.4, 7.45, 0);
+    const cabinRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.1, 0.38, 5.1)), steelMat);
+    cabinRoof.position.set(11.2, 8.92, 0);
     pit.add(cabinRoof);
-    const cabinSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.15, 0.18, 4.15)), snowMat);
-    cabinSnow.position.set(7.4, 7.7, 0);
+    const cabinSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.0, 0.2, 5.0)), snowMat);
+    cabinSnow.position.set(11.2, 9.2, 0);
     pit.add(cabinSnow);
 
-    this.timingBeacon.position.set(7.4, 8.2, 0);
-    const bPole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 0.8, 6)), steelMat);
+    this.timingBeacon.position.set(11.2, 9.75, 0);
+    const bPole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 0.9, 6)), steelMat);
     this.timingBeacon.add(bPole);
-    const bBulb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.22, 8, 6)), this.emberMat);
-    bBulb.position.y = 0.45;
+    const bBulb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.24, 8, 6)), this.emberMat);
+    bBulb.position.y = 0.5;
     this.timingBeacon.add(bBulb);
     pit.add(this.timingBeacon);
 
-    this.addWarmLight(pit, '#ffd182', 2.8, 18, 0, 2.8, 4.2);
+    this.addWarmLight(pit, '#FFBE6B', 3.2, 24, 0, 3.2, 5.6);
     g.add(pit);
     this.group.add(g);
 
-    // Collision only on infield pit garage & timing tower so drivers can race freely!
+    // Collision only on infield pit garage & timing tower so drivers race freely!
     collision?.addBox({
       id: 'gokart_pit_garage',
-      minX: GOKART_TRACK_CENTER.x - 7.0,
-      maxX: GOKART_TRACK_CENTER.x + 8.0,
-      minZ: GOKART_TRACK_CENTER.z - 4.8,
-      maxZ: GOKART_TRACK_CENTER.z + 0.8,
-      maxY: 8.5,
+      minX: GOKART_TRACK_CENTER.x - 10.2,
+      maxX: GOKART_TRACK_CENTER.x + 11.6,
+      minZ: GOKART_TRACK_CENTER.z - 5.6,
+      maxZ: GOKART_TRACK_CENTER.z + 1.6,
+      maxY: 10.0,
     });
   }
 
-  // ─── 3. NİLFCON BUZ PATENİ PİSTİ (35, 0, 2) ────────────────────────────────
+  // ─── 3. NİLFCON BUZ PATENİ PİSTİ (68, 0, 4) — Grand oval 16×20m ───────────
   private buildIceSkatingRink(collision?: SpatialCollision): void {
     const c = VENUES.iceskating.center;
     const g = new THREE.Group();
     g.name = 'Venue_IceSkating';
     g.position.set(c.x, c.y, c.z);
 
-    const rx = 10.2;
-    const rz = 13.0;
+    const rx = 16.0;
+    const rz = 20.0;
 
     const iceMat = this.trackMat(
-      PBRTextureFactory.createMaterial('ice', 3.5, 4.5, {
+      PBRTextureFactory.createMaterial('ice', 5, 6, {
         roughness: 0.14,
         metalness: 0.18,
       })
@@ -835,42 +1097,40 @@ export class VenueArchitectures {
     const darkWoodMat = this.trackMat(PBRTextureFactory.createMaterial('wood_dark', 1.5, 2));
     const slateMat = this.trackMat(PBRTextureFactory.createMaterial('roof_slate', 2.5, 2));
     const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 2, 2));
-    const ironMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#242c36', metalness: 0.72, roughness: 0.44 }));
-    const rimCapMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#b93a32', roughness: 0.45 }));
+    const ironMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1C2128', metalness: 0.72, roughness: 0.44 }));
+    const rimCapMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#C24136', roughness: 0.45 }));
     const glassBoardMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#c8ecff',
+        color: '#E6F4F9',
         transparent: true,
         opacity: 0.34,
         roughness: 0.1,
-        metalness: 0.25,
+        metalness: 0.22,
       })
     );
 
-    // Grand oval ice surface
-    const iceDisc = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1, 1, 0.14, 48)), iceMat);
+    const iceDisc = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1, 1, 0.14, 56)), iceMat);
     iceDisc.scale.set(rx, 1, rz);
     iceDisc.position.y = 0.05;
     iceDisc.receiveShadow = true;
     g.add(iceDisc);
 
-    // Painted center NilfCon snowflake crest disc on ice
+    // Center NilfCon snowflake crest disc on ice
     const crestC = document.createElement('canvas');
     crestC.width = 512;
     crestC.height = 512;
     const ctx = crestC.getContext('2d')!;
     ctx.clearRect(0, 0, 512, 512);
-    ctx.strokeStyle = 'rgba(28, 76, 108, 0.75)';
+    ctx.strokeStyle = 'rgba(45, 84, 71, 0.72)';
     ctx.lineWidth = 14;
     ctx.beginPath();
     ctx.arc(256, 256, 210, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(182, 54, 46, 0.22)';
+    ctx.fillStyle = 'rgba(194, 65, 54, 0.20)';
     ctx.beginPath();
     ctx.arc(256, 256, 198, 0, Math.PI * 2);
     ctx.fill();
-    // Stylized snowflake rays
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.strokeStyle = 'rgba(244, 239, 230, 0.88)';
     ctx.lineWidth = 8;
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI) / 3;
@@ -879,37 +1139,37 @@ export class VenueArchitectures {
       ctx.lineTo(256 + Math.cos(a) * 165, 256 + Math.sin(a) * 165);
       ctx.stroke();
     }
-    ctx.fillStyle = '#14334a';
+    ctx.fillStyle = '#1C2128';
     ctx.font = 'bold 58px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('NİLFCON', 256, 240);
     ctx.font = 'bold 34px "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = '#a8332b';
+    ctx.fillStyle = '#C24136';
     ctx.fillText('2027', 256, 290);
 
     const crestTex = this.trackTex(new THREE.CanvasTexture(crestC));
     crestTex.colorSpace = THREE.SRGBColorSpace;
     const crestDisc = new THREE.Mesh(
-      this.trackGeo(new THREE.CircleGeometry(3.8, 36)),
+      this.trackGeo(new THREE.CircleGeometry(5.4, 40)),
       this.trackMat(new THREE.MeshStandardMaterial({ map: crestTex, transparent: true, roughness: 0.2 }))
     );
     crestDisc.rotation.x = -Math.PI / 2;
     crestDisc.position.y = 0.135;
     g.add(crestDisc);
 
-    // Oval wooden + translucent glass perimeter dasher boards (leave wide entry gap facing plaza at -X!)
-    const segs = 36;
-    const boardGeo = this.trackGeo(new THREE.BoxGeometry(2.15, 0.95, 0.22));
-    const capGeo = this.trackGeo(new THREE.BoxGeometry(2.2, 0.1, 0.3));
-    const glassGeo = this.trackGeo(new THREE.BoxGeometry(2.1, 0.65, 0.08));
+    // Oval wooden + glass dasher boards (leave WIDE open entrance gate on west side facing plaza!)
+    const segs = 44;
+    const boardGeo = this.trackGeo(new THREE.BoxGeometry(2.75, 0.95, 0.22));
+    const capGeo = this.trackGeo(new THREE.BoxGeometry(2.8, 0.1, 0.3));
+    const glassGeo = this.trackGeo(new THREE.BoxGeometry(2.7, 0.65, 0.08));
 
     for (let i = 0; i < segs; i++) {
       const ang = (i / segs) * Math.PI * 2;
       const x = Math.cos(ang) * rx;
       const z = Math.sin(ang) * rz;
-      // Wide west entrance gate toward central plaza (x < 0, |z| < 2.8)
-      if (x < -rx * 0.72 && Math.abs(z) < 2.8) continue;
+      // Wide open west entrance gate (x < 0, |z| < 4.2m)
+      if (x < -rx * 0.72 && Math.abs(z) < 4.2) continue;
 
       const tx = -Math.sin(ang) * rx;
       const tz = Math.cos(ang) * rz;
@@ -935,49 +1195,50 @@ export class VenueArchitectures {
       g.add(seg);
     }
 
-    // 6 perimeter light poles + overhead crisscrossing festoon bulbs
+    // 8 perimeter light poles + warm crisscrossing overhead festoon bulbs
     const poleTops: THREE.Vector3[] = [];
-    const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.08, 0.12, 6.2, 8));
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
-      const px = Math.cos(ang) * (rx + 0.7);
-      const pz = Math.sin(ang) * (rz + 0.7);
+    const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.09, 0.14, 7.2, 8));
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const px = Math.cos(ang) * (rx + 0.85);
+      const pz = Math.sin(ang) * (rz + 0.85);
       const pole = new THREE.Mesh(poleGeo, ironMat);
-      pole.position.set(px, 3.1, pz);
+      pole.position.set(px, 3.6, pz);
       pole.castShadow = true;
       g.add(pole);
-      poleTops.push(new THREE.Vector3(px, 6.0, pz));
+      poleTops.push(new THREE.Vector3(px, 7.0, pz));
     }
 
-    const cableMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1b2026', roughness: 0.85 }));
+    const cableMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.85 }));
     const bulbPts: THREE.Vector3[] = [];
     const rinkSpans: [number, number][] = [
-      [0, 3],
-      [1, 4],
-      [2, 5],
-      [0, 1],
-      [3, 4],
+      [0, 4],
+      [1, 5],
+      [2, 6],
+      [3, 7],
+      [0, 2],
+      [4, 6],
     ];
     for (const [aIdx, bIdx] of rinkSpans) {
       const a = poleTops[aIdx];
       const b = poleTops[bIdx];
       const mid = a.clone().lerp(b, 0.5);
-      mid.y -= 1.15;
+      mid.y -= 1.45;
       const curve = new THREE.CatmullRomCurve3([a, mid, b]);
-      g.add(new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(curve, 14, 0.02, 5, false)), cableMat));
-      for (let k = 1; k < 10; k++) {
-        const bp = curve.getPoint(k / 10);
+      g.add(new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(curve, 16, 0.022, 5, false)), cableMat));
+      for (let k = 1; k < 12; k++) {
+        const bp = curve.getPoint(k / 12);
         bp.y -= 0.12;
         bulbPts.push(bp);
       }
     }
     const bulbInst = new THREE.InstancedMesh(
-      this.trackGeo(new THREE.SphereGeometry(0.11, 7, 5)),
+      this.trackGeo(new THREE.SphereGeometry(0.12, 7, 5)),
       this.warmBulbMat,
       bulbPts.length
     );
     const dummy = new THREE.Object3D();
-    const icePalette = [new THREE.Color('#d8f4ff'), new THREE.Color('#ffe8b6'), new THREE.Color('#9ee0ff')];
+    const icePalette = [new THREE.Color('#F4EFE6'), new THREE.Color('#FFD88A'), new THREE.Color('#D4A259')];
     bulbPts.forEach((p, idx) => {
       dummy.position.copy(p);
       dummy.scale.setScalar(1);
@@ -990,151 +1251,149 @@ export class VenueArchitectures {
     g.add(bulbInst);
     this.rinkBulbInsts.push(bulbInst);
 
-    // Cozy skate rental chalet booth on west-south edge facing plaza
+    // Cozy skate rental chalet booth positioned just outside west-south side facing plaza
     const chalet = new THREE.Group();
-    chalet.position.set(-rx - 2.6, 0, 5.2);
+    chalet.position.set(-rx - 4.2, 0, 7.6);
     chalet.rotation.y = Math.PI / 2;
 
-    const cBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.2, 3.0, 3.6)), plankMat);
-    cBody.position.y = 1.5;
+    const cBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.0, 3.2, 4.0)), plankMat);
+    cBody.position.y = 1.6;
     cBody.castShadow = true;
     chalet.add(cBody);
-
-    const cWin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.2, 1.3, 0.14)), this.warmWindowMat);
-    cWin.position.set(0, 1.65, 1.82);
+    const cWin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 1.4, 0.14)), this.warmWindowMat);
+    cWin.position.set(0, 1.7, 2.02);
     chalet.add(cWin);
-
-    const cCounter = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.6, 0.14, 0.72)), darkWoodMat);
-    cCounter.position.set(0, 1.0, 2.1);
+    const cCounter = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.2, 0.16, 0.8)), darkWoodMat);
+    cCounter.position.set(0, 1.05, 2.35);
     chalet.add(cCounter);
 
-    const cRoof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(4.4, 2.1, 4)), slateMat);
-    cRoof.scale.set(1.08, 1, 0.85);
-    cRoof.position.y = 4.0;
+    const cRoof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(5.0, 2.25, 4)), slateMat);
+    cRoof.scale.set(1.12, 1, 0.85);
+    cRoof.position.y = 4.3;
     cRoof.rotation.y = Math.PI / 4;
     cRoof.castShadow = true;
     chalet.add(cRoof);
-    const cSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(4.5, 0.9, 4)), snowMat);
-    cSnow.scale.set(1.08, 1, 0.85);
-    cSnow.position.y = 4.55;
+    const cSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(5.1, 0.95, 4)), snowMat);
+    cSnow.scale.set(1.12, 1, 0.85);
+    cSnow.position.y = 4.9;
     cSnow.rotation.y = Math.PI / 4;
     chalet.add(cSnow);
 
-    const sign = this.createSignBoard('NİLFCON BUZ PİSTİ', 'Paten Kiralama & Serbest Kayış', 5.2, 1.35, {
-      bg: '#16384d',
-      bgBottom: '#0d2230',
-      border: '#a5dff2',
-      titleColor: '#eefaff',
+    const sign = this.createSignBoard('NİLFCON BUZ PİSTİ', 'Paten Kiralama & Serbest Kayış', 5.8, 1.45, {
+      bg: '#1C2128',
+      bgBottom: '#14171C',
+      border: '#D4A259',
+      titleColor: '#F4EFE6',
     });
-    sign.position.set(0, 3.1, 2.2);
+    sign.position.set(0, 3.3, 2.4);
     chalet.add(sign);
 
-    // Bench outside rental chalet
-    const bench = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.8, 0.14, 0.55)), darkWoodMat);
-    bench.position.set(0, 0.48, 3.15);
+    const bench = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.2, 0.14, 0.6)), darkWoodMat);
+    bench.position.set(0, 0.48, 3.55);
     chalet.add(bench);
 
-    this.addWarmLight(chalet, '#a8e6ff', 2.4, 16, 0, 2.4, 3.6);
+    this.addWarmLight(chalet, '#F4EFE6', 2.4, 20, 0, 2.6, 4.0);
     g.add(chalet);
-    this.addWarmLight(g, '#b8ecff', 2.6, 22, 0, 5.5, 0);
+    this.addWarmLight(g, '#F4EFE6', 2.8, 30, 0, 6.2, 0);
     this.group.add(g);
 
     collision?.addBox({
       id: 'iceskating_chalet',
-      minX: c.x - rx - 4.7,
-      maxX: c.x - rx - 0.5,
-      minZ: c.z + 2.4,
-      maxZ: c.z + 8.0,
-      maxY: 5.5,
+      minX: c.x - rx - 6.4,
+      maxX: c.x - rx - 1.8,
+      minZ: c.z + 4.4,
+      maxZ: c.z + 10.8,
+      maxY: 6.0,
     });
   }
 
-  // ─── 4. NİLFCON BOKS RİNGİ (-32, 0, -32) ───────────────────────────────────
+  // ─── 4. NİLFCON BOKS RİNGİ (-60, 0, -56) ──────────────────────────────────
   private buildBoxingRing(collision?: SpatialCollision): void {
     const c = VENUES.boxing.center;
+    const rotY = Math.PI / 4; // Face SE toward central plaza
     const g = new THREE.Group();
     g.name = 'Venue_Boxing';
     g.position.set(c.x, c.y, c.z);
-    g.rotation.y = Math.PI / 4; // Face SE toward central plaza
+    g.rotation.y = rotY;
 
     const darkWoodMat = this.trackMat(PBRTextureFactory.createMaterial('wood_dark', 2, 1));
-    const steelMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#2b313a', metalness: 0.82, roughness: 0.36 }));
+    const steelMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1C2128', metalness: 0.82, roughness: 0.36 }));
     const brassMat = this.trackMat(PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.9, roughness: 0.24 }));
-    const redMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#c42e28', roughness: 0.55 }));
-    const blueMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#2259a8', roughness: 0.55 }));
-    const whiteMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#e9eef4', roughness: 0.6 }));
+    const redMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#C24136', roughness: 0.55 }));
+    const emeraldMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#2D5447', roughness: 0.55 }));
+    const ivoryMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#F4EFE6', roughness: 0.6 }));
 
-    // Canvas ring mat texture with NilfCon emblem
+    // Canvas ring mat texture
     const matC = document.createElement('canvas');
     matC.width = 512;
     matC.height = 512;
     const mCtx = matC.getContext('2d')!;
-    mCtx.fillStyle = '#d7dce3';
+    mCtx.fillStyle = '#E6E0D6';
     mCtx.fillRect(0, 0, 512, 512);
-    mCtx.strokeStyle = '#1f2836';
+    mCtx.strokeStyle = '#1C2128';
     mCtx.lineWidth = 22;
     mCtx.strokeRect(24, 24, 464, 464);
-    mCtx.strokeStyle = '#b83227';
+    mCtx.strokeStyle = '#C24136';
     mCtx.lineWidth = 10;
     mCtx.beginPath();
-    mCtx.arc(256, 256, 118, 0, Math.PI * 2);
+    mCtx.arc(256, 256, 120, 0, Math.PI * 2);
     mCtx.stroke();
-    mCtx.fillStyle = '#1c2430';
+    mCtx.fillStyle = '#14171C';
     mCtx.font = 'bold 54px "Segoe UI", system-ui, sans-serif';
     mCtx.textAlign = 'center';
     mCtx.textBaseline = 'middle';
     mCtx.fillText('NİLFCON', 256, 244);
-    mCtx.fillStyle = '#b83227';
+    mCtx.fillStyle = '#C24136';
     mCtx.font = 'bold 34px "Segoe UI", system-ui, sans-serif';
     mCtx.fillText('BOKS RİNGİ', 256, 294);
     const matTex = this.trackTex(new THREE.CanvasTexture(matC));
     matTex.colorSpace = THREE.SRGBColorSpace;
 
-    // Elevated ring platform (8x8m, height 0.9m)
-    const base = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.2, 0.86, 8.2)), darkWoodMat);
-    base.position.y = 0.43;
+    // Elevated ring platform (9×9m)
+    const base = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.2, 0.9, 9.2)), darkWoodMat);
+    base.position.y = 0.45;
     base.castShadow = true;
     base.receiveShadow = true;
     g.add(base);
 
     const canvasTop = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(7.9, 0.1, 7.9)),
+      this.trackGeo(new THREE.BoxGeometry(8.9, 0.12, 8.9)),
       this.trackMat(new THREE.MeshStandardMaterial({ map: matTex, roughness: 0.72 }))
     );
-    canvasTop.position.y = 0.9;
+    canvasTop.position.y = 0.94;
     canvasTop.receiveShadow = true;
     g.add(canvasTop);
 
-    // Entry stairs facing front
+    // Wide accessible entry stairs on plaza-facing front (+Z)
     for (let s = 0; s < 3; s++) {
-      const stair = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.9, 0.28, 0.5)), steelMat);
-      stair.position.set(0, 0.14 + s * 0.28, 4.95 - s * 0.38);
+      const stair = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 0.3, 0.56)), steelMat);
+      stair.position.set(0, 0.15 + s * 0.3, 5.55 - s * 0.42);
+      stair.castShadow = true;
+      stair.receiveShadow = true;
       g.add(stair);
     }
 
-    // 4 colored corner posts (red, blue, 2 white neutral)
     const cornerDefs = [
-      { x: -3.7, z: 3.7, mat: redMat },
-      { x: 3.7, z: -3.7, mat: blueMat },
-      { x: -3.7, z: -3.7, mat: whiteMat },
-      { x: 3.7, z: 3.7, mat: whiteMat },
+      { x: -4.2, z: 4.2, mat: redMat },
+      { x: 4.2, z: -4.2, mat: emeraldMat },
+      { x: -4.2, z: -4.2, mat: ivoryMat },
+      { x: 4.2, z: 4.2, mat: ivoryMat },
     ];
-    const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 0.18, 2.5, 12));
+    const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.2, 2.6, 12));
     for (const cp of cornerDefs) {
       const post = new THREE.Mesh(postGeo, cp.mat);
-      post.position.set(cp.x, 1.85, cp.z);
+      post.position.set(cp.x, 1.9, cp.z);
       post.castShadow = true;
       g.add(post);
 
-      const cap = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.18, 10, 8)), brassMat);
-      cap.position.set(cp.x, 3.15, cp.z);
+      const cap = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.2, 10, 8)), brassMat);
+      cap.position.set(cp.x, 3.25, cp.z);
       g.add(cap);
     }
 
-    // 3 rows of tensioned boxing ropes (red/white/blue)
-    const ropeMats = [blueMat, whiteMat, redMat];
-    const ropeHeights = [1.45, 1.98, 2.52];
-    const ropeGeo = this.trackGeo(new THREE.CylinderGeometry(0.038, 0.038, 7.4, 8));
+    const ropeMats = [emeraldMat, ivoryMat, redMat];
+    const ropeHeights = [1.5, 2.04, 2.58];
+    const ropeGeo = this.trackGeo(new THREE.CylinderGeometry(0.042, 0.042, 8.4, 8));
     ropeGeo.rotateZ(Math.PI / 2);
 
     for (let r = 0; r < 3; r++) {
@@ -1143,343 +1402,395 @@ export class VenueArchitectures {
       for (let side = 0; side < 4; side++) {
         const rope = new THREE.Mesh(ropeGeo, rm);
         const ang = (side * Math.PI) / 2;
-        rope.position.set(Math.sin(ang) * 3.62, ry, Math.cos(ang) * 3.62);
+        rope.position.set(Math.sin(ang) * 4.12, ry, Math.cos(ang) * 4.12);
         rope.rotation.y = ang;
         g.add(rope);
       }
     }
 
-    // Towering overhead metal truss lighting rig
-    const legGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 6.2, 0.24));
+    const legGeo = this.trackGeo(new THREE.BoxGeometry(0.26, 6.8, 0.26));
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const leg = new THREE.Mesh(legGeo, steelMat);
-        leg.position.set(sx * 4.25, 3.1, sz * 4.25);
+        leg.position.set(sx * 4.75, 3.4, sz * 4.75);
         leg.castShadow = true;
         g.add(leg);
       }
     }
-    const trussH = this.trackGeo(new THREE.BoxGeometry(8.9, 0.36, 0.36));
-    for (const sz of [-4.25, 4.25]) {
+    const trussH = this.trackGeo(new THREE.BoxGeometry(9.9, 0.38, 0.38));
+    for (const sz of [-4.75, 4.75]) {
       const beam = new THREE.Mesh(trussH, steelMat);
-      beam.position.set(0, 6.2, sz);
+      beam.position.set(0, 6.8, sz);
       g.add(beam);
     }
-    for (const sx of [-4.25, 4.25]) {
+    for (const sx of [-4.75, 4.75]) {
       const beam = new THREE.Mesh(trussH, steelMat);
       beam.rotation.y = Math.PI / 2;
-      beam.position.set(sx, 6.2, 0);
+      beam.position.set(sx, 6.8, 0);
       g.add(beam);
     }
-    // Overhead arena lamps
-    for (const lx of [-1.8, 1.8]) {
-      for (const lz of [-1.8, 1.8]) {
-        const bulb = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.22, 0.35, 0.32, 10)), this.warmBulbMat);
-        bulb.position.set(lx, 5.8, lz);
+    for (const lx of [-2.0, 2.0]) {
+      for (const lz of [-2.0, 2.0]) {
+        const bulb = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.24, 0.38, 0.34, 10)), this.warmBulbMat);
+        bulb.position.set(lx, 6.38, lz);
         g.add(bulb);
       }
     }
 
-    // Brass ring bell stand on pedestal
+    // Brass gong stand on pedestal (exposed world position!)
+    const gongLocal = { x: -5.6, z: 3.1 };
     const bellStand = new THREE.Group();
-    bellStand.position.set(-4.85, 0, 2.8);
-    const ped = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.65, 1.15, 0.65)), darkWoodMat);
-    ped.position.y = 0.575;
+    bellStand.position.set(gongLocal.x, 0, gongLocal.z);
+    const ped = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.72, 1.2, 0.72)), darkWoodMat);
+    ped.position.y = 0.6;
     bellStand.add(ped);
-    const bell = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.08, 0.24, 0.28, 14)), brassMat);
-    bell.position.y = 1.3;
+    const bell = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.09, 0.28, 0.34, 14)), brassMat);
+    bell.position.y = 1.38;
     bellStand.add(bell);
     g.add(bellStand);
+    const gongW = localToWorld(c.x, c.z, rotY, gongLocal.x, gongLocal.z);
+    this.gongPosition.set(gongW.x, 1.38, gongW.z);
 
-    // Digital scoreboard pillar
-    const score = this.createSignBoard('NİLFCON BOKS RİNGİ', 'RAUND 1 · HAZIR', 4.6, 1.45, {
-      bg: '#1e1316',
-      bgBottom: '#120b0d',
-      border: '#d9534f',
-      titleColor: '#ffe7d6',
+    // Scoreboard above front truss
+    const score = this.createSignBoard('NİLFCON BOKS RİNGİ', 'RAUND 1 · HAZIR', 5.2, 1.5, {
+      bg: '#1C2128',
+      bgBottom: '#14171C',
+      border: '#C24136',
+      titleColor: '#F4EFE6',
     });
-    score.position.set(0, 6.65, 4.35);
+    score.position.set(0, 7.25, 4.85);
     g.add(score);
 
-    // Solo training heavy punching bag frame beside the ring
+    // Solo training heavy punching bag stand (exposed world position!)
+    const bagLocal = { x: 6.8, z: 1.0 };
     const bagFrame = new THREE.Group();
-    bagFrame.position.set(6.2, 0, 0.8);
-    const bfBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.6, 0.16, 1.6)), steelMat);
+    bagFrame.position.set(bagLocal.x, 0, bagLocal.z);
+    const bfBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.75, 0.16, 1.75)), steelMat);
     bfBase.position.y = 0.08;
     bagFrame.add(bfBase);
-    const bfPost = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 2.8, 0.18)), steelMat);
-    bfPost.position.set(-0.6, 1.4, 0);
+    const bfPost = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.2, 3.0, 0.2)), steelMat);
+    bfPost.position.set(-0.65, 1.5, 0);
     bagFrame.add(bfPost);
-    const bfArm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.05, 0.16, 0.16)), steelMat);
-    bfArm.position.set(-0.1, 2.75, 0);
+    const bfArm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 0.18, 0.18)), steelMat);
+    bfArm.position.set(-0.1, 2.95, 0);
     bagFrame.add(bfArm);
-    const heavyBag = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.28, 0.28, 1.25, 14)), redMat);
-    heavyBag.position.set(0.32, 1.75, 0);
+    const heavyBag = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 1.38, 14)), redMat);
+    heavyBag.position.set(0.35, 1.85, 0);
     heavyBag.castShadow = true;
     bagFrame.add(heavyBag);
     g.add(bagFrame);
+    const bagW = localToWorld(c.x, c.z, rotY, bagLocal.x + 0.35, bagLocal.z);
+    this.heavyBagPosition.set(bagW.x, 1.85, bagW.z);
 
-    this.addWarmLight(g, '#fff0d4', 3.4, 20, 0, 5.2, 0);
+    this.addWarmLight(g, '#F4EFE6', 3.4, 24, 0, 5.8, 0);
     this.group.add(g);
 
     collision?.addBox({
       id: 'boxing_ring_platform',
-      minX: c.x - 4.4,
-      maxX: c.x + 4.4,
-      minZ: c.z - 4.4,
-      maxZ: c.z + 4.4,
+      minX: c.x - 4.75,
+      maxX: c.x + 4.75,
+      minZ: c.z - 4.75,
+      maxZ: c.z + 4.75,
       maxY: 3.5,
     });
   }
 
-  // ─── 5. NİLFCON KARTOPU ARENASI (34, 0, -32) ───────────────────────────────
+  // ─── 5. NİLFCON KARTOPU ARENASI (64, 0, -56) — 2x larger (r ≈ 20m) ────────
   private buildSnowballArena(collision?: SpatialCollision): void {
     const c = VENUES.snowball.center;
+    const rotY = -Math.PI / 4; // Face SW toward central plaza
     const g = new THREE.Group();
     g.name = 'Venue_Snowball';
     g.position.set(c.x, c.y, c.z);
-    g.rotation.y = -Math.PI / 4; // Face SW toward central plaza
+    g.rotation.y = rotY;
 
-    const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 2, 2));
+    const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 3, 3));
     const plankMat = this.trackMat(PBRTextureFactory.createMaterial('wood_plank', 1.8, 1.8));
     const darkWoodMat = this.trackMat(PBRTextureFactory.createMaterial('wood_dark', 1.5, 2));
     const slateMat = this.trackMat(PBRTextureFactory.createMaterial('roof_slate', 2, 2));
     const redBannerMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#c4362d', roughness: 0.75, side: THREE.DoubleSide })
+      new THREE.MeshStandardMaterial({ color: '#C24136', roughness: 0.75, side: THREE.DoubleSide })
     );
     const pineBannerMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#245846', roughness: 0.75, side: THREE.DoubleSide })
+      new THREE.MeshStandardMaterial({ color: '#2D5447', roughness: 0.75, side: THREE.DoubleSide })
     );
-    const carrotMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#e67525', roughness: 0.65 }));
-    const coalMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1b1d22', roughness: 0.85 }));
+    const carrotMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#E07A5F', roughness: 0.65 }));
+    const coalMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.85 }));
 
-    // Sculpted tactical snow barricade walls (red side vs pine side)
+    const arenaR = 20.0;
+    // Low circular packed-snow perimeter bank segments leaving wide 9m open entrance facing plaza (+Z)
+    const rimCount = 24;
+    const bankGeo = this.trackGeo(new THREE.BoxGeometry(5.1, 1.25, 1.4));
+    for (let i = 0; i < rimCount; i++) {
+      const ang = (i / rimCount) * Math.PI * 2;
+      const rx = Math.sin(ang) * arenaR;
+      const rz = Math.cos(ang) * arenaR;
+      // Leave generous open front entrance (z > 0, |x| < 5.6)
+      if (rz > arenaR * 0.7 && Math.abs(rx) < 5.8) continue;
+
+      const bank = new THREE.Mesh(bankGeo, snowMat);
+      bank.position.set(rx, 0.55, rz);
+      bank.rotation.y = ang;
+      bank.castShadow = true;
+      bank.receiveShadow = true;
+      g.add(bank);
+    }
+
+    // Expanded tactical sculpted snow forts & barricade walls across 40m arena
     const walls: { x: number; z: number; w: number; rotY: number }[] = [
-      { x: 0, z: -2.8, w: 5.4, rotY: 0 },
-      { x: -4.2, z: 0.6, w: 4.0, rotY: 0.35 },
-      { x: 4.2, z: 0.6, w: 4.0, rotY: -0.35 },
-      { x: -2.6, z: -6.2, w: 4.2, rotY: -0.2 },
-      { x: 2.6, z: -6.2, w: 4.2, rotY: 0.2 },
+      { x: 0, z: -2.0, w: 8.2, rotY: 0 },
+      { x: -8.6, z: 2.2, w: 6.4, rotY: 0.35 },
+      { x: 8.6, z: 2.2, w: 6.4, rotY: -0.35 },
+      { x: -7.5, z: -8.8, w: 6.8, rotY: -0.22 },
+      { x: 7.5, z: -8.8, w: 6.8, rotY: 0.22 },
+      { x: 0, z: -12.6, w: 7.2, rotY: 0 },
+      { x: -12.4, z: -3.2, w: 5.2, rotY: 0.9 },
+      { x: 12.4, z: -3.2, w: 5.2, rotY: -0.9 },
     ];
     for (const w of walls) {
-      const wall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w.w, 1.12, 0.82)), snowMat);
-      wall.position.set(w.x, 0.56, w.z);
+      const wall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w.w, 1.35, 1.05)), snowMat);
+      wall.position.set(w.x, 0.68, w.z);
       wall.rotation.y = w.rotY;
       wall.castShadow = true;
       wall.receiveShadow = true;
       g.add(wall);
-      const ridge = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.42, 0.44, w.w * 0.96, 8)), snowMat);
+      const ridge = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.5, 0.54, w.w * 0.96, 8)), snowMat);
       ridge.rotation.z = Math.PI / 2;
       ridge.rotation.y = w.rotY;
-      ridge.position.set(w.x, 1.12, w.z);
+      ridge.position.set(w.x, 1.35, w.z);
       g.add(ridge);
     }
 
     // Two elevated wooden watchtowers flanking arena back corners
     const towerSpecs = [
-      { x: -7.6, z: -5.8, bannerMat: redBannerMat },
-      { x: 7.6, z: -5.8, bannerMat: pineBannerMat },
+      { id: 'snowball_tw_left', x: -13.5, z: -10.5, bannerMat: redBannerMat },
+      { id: 'snowball_tw_right', x: 13.5, z: -10.5, bannerMat: pineBannerMat },
     ];
     for (const ts of towerSpecs) {
       const tw = new THREE.Group();
       tw.position.set(ts.x, 0, ts.z);
 
-      for (const lx of [-1.05, 1.05]) {
-        for (const lz of [-1.05, 1.05]) {
-          const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.22, 4.2, 0.22)), darkWoodMat);
-          leg.position.set(lx, 2.1, lz);
+      for (const lx of [-1.25, 1.25]) {
+        for (const lz of [-1.25, 1.25]) {
+          const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.26, 4.8, 0.26)), darkWoodMat);
+          leg.position.set(lx, 2.4, lz);
           leg.castShadow = true;
           tw.add(leg);
         }
       }
-      const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.8, 0.24, 2.8)), plankMat);
-      deck.position.y = 3.8;
+      const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.4, 0.28, 3.4)), plankMat);
+      deck.position.y = 4.4;
       deck.castShadow = true;
       tw.add(deck);
 
-      // Parapet railings
       for (let side = 0; side < 4; side++) {
-        const rail = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 0.85, 0.14)), plankMat);
+        const rail = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.2, 0.92, 0.16)), plankMat);
         const a = (side * Math.PI) / 2;
-        rail.position.set(Math.sin(a) * 1.25, 4.35, Math.cos(a) * 1.25);
+        rail.position.set(Math.sin(a) * 1.5, 4.98, Math.cos(a) * 1.5);
         rail.rotation.y = a;
         tw.add(rail);
       }
 
-      const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.35, 1.65, 4)), slateMat);
-      roof.position.y = 6.2;
+      const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.85, 1.85, 4)), slateMat);
+      roof.position.y = 7.05;
       roof.rotation.y = Math.PI / 4;
       roof.castShadow = true;
       tw.add(roof);
-      const rSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.42, 0.72, 4)), snowMat);
-      rSnow.position.y = 6.68;
+      const rSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.92, 0.8, 4)), snowMat);
+      rSnow.position.y = 7.55;
       rSnow.rotation.y = Math.PI / 4;
       tw.add(rSnow);
 
-      // Hanging glowing lantern
-      const lantern = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.42, 0.32)), this.warmWindowMat);
-      lantern.position.set(0, 5.15, 0);
+      const lantern = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.36, 0.48, 0.36)), this.warmWindowMat);
+      lantern.position.set(0, 5.85, 0);
       tw.add(lantern);
 
-      // Fluttering team banner flagpole
-      const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 2.4, 6)), darkWoodMat);
-      pole.position.set(0, 7.6, 0);
+      const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.07, 2.8, 6)), darkWoodMat);
+      pole.position.set(0, 8.7, 0);
       tw.add(pole);
 
-      const banner = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.55, 0.72, 4, 1)), ts.bannerMat);
-      banner.position.set(0.8, 8.2, 0);
+      const banner = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.9, 0.85, 4, 1)), ts.bannerMat);
+      banner.position.set(0.95, 9.35, 0);
       tw.add(banner);
       this.banners.push({ mesh: banner, baseRotY: 0, phase: ts.x * 0.4 });
 
       g.add(tw);
+
+      const twWorld = localToWorld(c.x, c.z, rotY, ts.x, ts.z);
+      collision?.addCircle({ id: ts.id, x: twWorld.x, z: twWorld.z, radius: 2.0 });
     }
 
-    // 3 charming multi-part snowman decoys
+    // 5 charming multi-part snowman decoys
     const snowmanSpots = [
-      { x: -6.2, z: 2.2, scarf: redBannerMat },
-      { x: 6.2, z: 2.0, scarf: pineBannerMat },
-      { x: 0, z: -8.2, scarf: redBannerMat },
+      { x: -10.5, z: 6.2, scarf: redBannerMat },
+      { x: 10.5, z: 6.0, scarf: pineBannerMat },
+      { x: 0, z: -15.5, scarf: redBannerMat },
+      { x: -5.2, z: -5.2, scarf: pineBannerMat },
+      { x: 5.2, z: -5.2, scarf: redBannerMat },
     ];
     for (const sm of snowmanSpots) {
       const m = new THREE.Group();
       m.position.set(sm.x, 0, sm.z);
-      const s1 = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.62, 12, 10)), snowMat);
-      s1.position.y = 0.52;
+      const s1 = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.68, 12, 10)), snowMat);
+      s1.position.y = 0.56;
       s1.castShadow = true;
       m.add(s1);
-      const s2 = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.45, 12, 10)), snowMat);
-      s2.position.y = 1.32;
+      const s2 = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.49, 12, 10)), snowMat);
+      s2.position.y = 1.44;
       s2.castShadow = true;
       m.add(s2);
-      const s3 = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.31, 12, 10)), snowMat);
-      s3.position.y = 1.92;
+      const s3 = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.34, 12, 10)), snowMat);
+      s3.position.y = 2.08;
       s3.castShadow = true;
       m.add(s3);
-      // Scarf & nose & coal eyes & top hat
-      const scarf = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.3, 0.075, 6, 14)), sm.scarf);
+      const scarf = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.33, 0.08, 6, 14)), sm.scarf);
       scarf.rotation.x = Math.PI / 2;
-      scarf.position.y = 1.66;
+      scarf.position.y = 1.8;
       m.add(scarf);
-      const nose = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.06, 0.34, 8)), carrotMat);
+      const nose = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.36, 8)), carrotMat);
       nose.rotation.x = Math.PI / 2;
-      nose.position.set(0, 1.92, 0.38);
+      nose.position.set(0, 2.08, 0.42);
       m.add(nose);
-      for (const ex of [-0.11, 0.11]) {
-        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.036, 6, 5)), coalMat);
-        eye.position.set(ex, 2.02, 0.27);
+      for (const ex of [-0.12, 0.12]) {
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.04, 6, 5)), coalMat);
+        eye.position.set(ex, 2.2, 0.3);
         m.add(eye);
       }
-      const hatBrim = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 12)), coalMat);
-      hatBrim.position.y = 2.18;
+      const hatBrim = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.4, 0.4, 0.06, 12)), coalMat);
+      hatBrim.position.y = 2.38;
       m.add(hatBrim);
-      const hatTop = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.22, 0.24, 0.38, 12)), coalMat);
-      hatTop.position.y = 2.38;
+      const hatTop = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.24, 0.26, 0.42, 12)), coalMat);
+      hatTop.position.y = 2.6;
       m.add(hatTop);
       g.add(m);
     }
 
-    // Timber entrance arch with sign
-    for (const ax of [-3.4, 3.4]) {
-      const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.34, 3.9, 0.34)), darkWoodMat);
-      post.position.set(ax, 1.95, 5.2);
+    // Wide open timber entrance arch facing plaza
+    for (const ax of [-4.8, 4.8]) {
+      const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 4.6, 0.42)), darkWoodMat);
+      post.position.set(ax, 2.3, 18.8);
       post.castShadow = true;
       g.add(post);
     }
-    const sign = this.createSignBoard('NİLFCON KARTOPU ARENASI', 'Kırmızı Takım vs Çam Takımı', 6.4, 1.4, {
-      bg: '#1c3044',
-      bgBottom: '#101d2b',
-      border: '#9cc4e4',
-      titleColor: '#f2f9ff',
+    const sign = this.createSignBoard('NİLFCON KARTOPU ARENASI', 'Kırmızı Takım vs Çam Takımı', 8.2, 1.55, {
+      bg: '#1C2128',
+      bgBottom: '#14171C',
+      border: '#D4A259',
+      titleColor: '#F4EFE6',
     });
-    sign.position.set(0, 4.15, 5.2);
+    sign.position.set(0, 4.95, 18.8);
     g.add(sign);
 
-    this.addWarmLight(g, '#b8d8ff', 2.2, 18, 0, 4.5, -2.5);
+    this.addWarmLight(g, '#F4EFE6', 2.8, 30, 0, 5.5, -2.5);
     this.group.add(g);
-
-    // Watchtower circle colliders
-    collision?.addCircle({ id: 'snowball_tw_left', x: c.x - 1.3, z: c.z - 9.4, radius: 1.75 });
-    collision?.addCircle({ id: 'snowball_tw_right', x: c.x + 9.4, z: c.z + 1.3, radius: 1.75 });
   }
 
-  // ─── 6. NİLFCON KIŞ PANAYIRI (34, 0, 34) ───────────────────────────────────
+  // ─── 6. NİLFCON KIŞ PANAYIRI (62, 0, 60) — Enterable 18m×16m striped tent ──
   private buildFairground(collision?: SpatialCollision): void {
     const c = VENUES.fairground.center;
+    const rotY = (-Math.PI * 3) / 4; // Face NW toward central plaza
     const g = new THREE.Group();
     g.name = 'Venue_Fairground';
     g.position.set(c.x, c.y, c.z);
-    g.rotation.y = (-Math.PI * 3) / 4; // Face NW toward central plaza
+    g.rotation.y = rotY;
 
-    const stripeMat = this.trackMat(PBRTextureFactory.createMaterial('tent_stripe', 2.5, 1));
+    const stripeMat = this.trackMat(
+      PBRTextureFactory.createMaterial('tent_stripe', 4, 1, { side: THREE.DoubleSide })
+    );
     const darkWoodMat = this.trackMat(PBRTextureFactory.createMaterial('wood_dark', 1.5, 1.5));
-    const plankMat = this.trackMat(PBRTextureFactory.createMaterial('wood_plank', 2, 1));
+    const plankMat = this.trackMat(PBRTextureFactory.createMaterial('wood_plank', 4, 4));
     const brassMat = this.trackMat(PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.88, roughness: 0.25 }));
     const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 2, 2));
-    const redMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#c83c32', roughness: 0.55 }));
+    const redMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#C24136', roughness: 0.55 }));
 
-    // Iconic red-cream striped conical fairground tent
-    const tentWalls = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(5.6, 5.9, 3.6, 20, 1, true)), stripeMat);
-    tentWalls.position.set(0, 1.8, -1.6);
-    tentWalls.castShadow = true;
-    tentWalls.receiveShadow = true;
-    g.add(tentWalls);
+    const rx = 9.0; // 18m wide
+    const rz = 8.0; // 16m deep
 
-    const tentCone = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(6.8, 4.4, 20)), stripeMat);
-    tentCone.position.set(0, 5.75, -1.6);
+    // Interior warm plank floor disc
+    const floor = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1, 1, 0.14, 24)), plankMat);
+    floor.scale.set(rx + 0.3, 1, rz + 0.3);
+    floor.position.set(0, 0.05, 0);
+    floor.receiveShadow = true;
+    g.add(floor);
+
+    // Individual draped tent wall panels around perimeter, leaving WIDE open front arch (local +Z)!
+    const wallPanels = 20;
+    const wallH = 4.2;
+    const panelGeo = this.trackGeo(new THREE.BoxGeometry(2.95, wallH, 0.2));
+    for (let i = 0; i < wallPanels; i++) {
+      const ang = (i / wallPanels) * Math.PI * 2;
+      const lx = Math.sin(ang) * rx;
+      const lz = Math.cos(ang) * rz;
+      // Wide open front arch facing plaza (+Z): skip panels inside |x| < 3.9 && z > 0
+      if (lz > 0 && Math.abs(lx) < 3.9) continue;
+
+      const panel = new THREE.Mesh(panelGeo, stripeMat);
+      panel.position.set(lx, wallH / 2, lz);
+      panel.rotation.y = Math.atan2(lx / rx, lz / rz);
+      panel.castShadow = true;
+      panel.receiveShadow = true;
+      g.add(panel);
+
+      const pw = localToWorld(c.x, c.z, rotY, lx, lz);
+      collision?.addCircle({ id: `fairground_wall_${i}`, x: pw.x, z: pw.z, radius: 1.05 });
+    }
+
+    // Dramatic red-cream striped conical big-top roof (DoubleSide so interior looks gorgeous!)
+    const tentCone = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(1.08, 5.2, 24)), stripeMat);
+    tentCone.scale.set(rx, 1, rz);
+    tentCone.position.set(0, 6.65, 0);
     tentCone.castShadow = true;
     g.add(tentCone);
 
-    // Subtle snow dusting crown near tent peak
-    const tentSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.6, 1.5, 16)), snowMat);
-    tentSnow.position.set(0, 7.25, -1.6);
+    const tentSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.42, 1.8, 16)), snowMat);
+    tentSnow.scale.set(rx, 1, rz);
+    tentSnow.position.set(0, 8.38, 0);
     g.add(tentSnow);
 
-    // Brass finial ball & festive pennant
-    const finial = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.32, 12, 10)), brassMat);
-    finial.position.set(0, 8.1, -1.6);
+    const finial = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.38, 12, 10)), brassMat);
+    finial.position.set(0, 9.4, 0);
     g.add(finial);
-    const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 1.3, 6)), brassMat);
-    pole.position.set(0, 8.85, -1.6);
+    const pole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 1.6, 6)), brassMat);
+    pole.position.set(0, 10.25, 0);
     g.add(pole);
     const flag = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(1.3, 0.58, 4, 1)),
-      this.trackMat(new THREE.MeshStandardMaterial({ color: '#d6a449', side: THREE.DoubleSide, roughness: 0.5 }))
+      this.trackGeo(new THREE.PlaneGeometry(1.6, 0.68, 4, 1)),
+      this.trackMat(new THREE.MeshStandardMaterial({ color: '#D4A259', side: THREE.DoubleSide, roughness: 0.5 }))
     );
-    flag.position.set(0.65, 9.25, -1.6);
+    flag.position.set(0.8, 10.75, 0);
     g.add(flag);
     this.banners.push({ mesh: flag, baseRotY: 0, phase: 2.2 });
 
-    // Glowing arched entrance gate framing tent opening
-    const archGeo = this.trackGeo(new THREE.TorusGeometry(2.6, 0.24, 10, 24, Math.PI));
+    // Wide glowing open entrance arch (radius 3.8m -> 7.6m wide walkable arch!)
+    const archGeo = this.trackGeo(new THREE.TorusGeometry(3.8, 0.28, 10, 28, Math.PI));
     const arch = new THREE.Mesh(archGeo, darkWoodMat);
-    arch.position.set(0, 2.5, 4.4);
+    arch.position.set(0, 2.7, rz + 0.45);
     g.add(arch);
-    for (const ax of [-2.6, 2.6]) {
-      const p = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.24, 0.28, 2.7, 10)), darkWoodMat);
-      p.position.set(ax, 1.35, 4.4);
+    for (const ax of [-3.8, 3.8]) {
+      const p = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.28, 0.32, 2.9, 10)), darkWoodMat);
+      p.position.set(ax, 1.45, rz + 0.45);
       p.castShadow = true;
       g.add(p);
     }
-    // Marquee bulbs curving over entrance arch
-    for (let i = 0; i <= 10; i++) {
-      const a = (i / 10) * Math.PI;
-      const bulb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.11, 7, 5)), this.warmBulbMat);
-      bulb.position.set(Math.cos(a) * 2.6, 2.5 + Math.sin(a) * 2.6, 4.65);
+    for (let i = 0; i <= 14; i++) {
+      const a = (i / 14) * Math.PI;
+      const bulb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.12, 7, 5)), this.warmBulbMat);
+      bulb.position.set(Math.cos(a) * 3.8, 2.7 + Math.sin(a) * 3.8, rz + 0.72);
       g.add(bulb);
     }
-    const sign = this.createSignBoard('NİLFCON KIŞ PANAYIRI', 'Atış Poligonu & Halka Atma', 5.8, 1.4, {
-      bg: '#7d201c',
-      bgBottom: '#42100e',
-      border: '#ffd36b',
-      titleColor: '#fff4da',
+    const sign = this.createSignBoard('NİLFCON KIŞ PANAYIRI', 'Atış Poligonu & Halka Atma', 6.8, 1.5, {
+      bg: '#6E1F1B',
+      bgBottom: '#3C100F',
+      border: '#D4A259',
+      titleColor: '#F4EFE6',
     });
-    sign.position.set(0, 5.45, 4.5);
+    sign.position.set(0, 6.85, rz + 0.6);
     g.add(sign);
 
-    // Side Shooting Gallery Counter with bullseye targets
+    // Side Shooting Gallery Counter & Ring Toss Booth flanking outside entrance
     const shooter = new THREE.Group();
-    shooter.position.set(-5.8, 0, 3.6);
-    shooter.rotation.y = 0.45;
+    shooter.position.set(-7.6, 0, rz + 0.9);
+    shooter.rotation.y = 0.55;
     const scBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 1.1, 1.3)), plankMat);
     scBase.position.y = 0.55;
     scBase.castShadow = true;
@@ -1498,7 +1809,7 @@ export class VenueArchitectures {
       shooter.add(target);
       const bull = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 10)),
-        this.trackMat(new THREE.MeshStandardMaterial({ color: '#fff4da' }))
+        this.trackMat(new THREE.MeshStandardMaterial({ color: '#F4EFE6' }))
       );
       bull.rotation.x = Math.PI / 2;
       bull.position.set(t * 1.05, 1.65, -0.61);
@@ -1506,14 +1817,13 @@ export class VenueArchitectures {
     }
     g.add(shooter);
 
-    // Ring Toss Bottle Stand on opposite side
     const toss = new THREE.Group();
-    toss.position.set(5.8, 0, 3.6);
-    toss.rotation.y = -0.45;
+    toss.position.set(7.6, 0, rz + 0.9);
+    toss.rotation.y = -0.55;
     const tBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.8, 1.0, 1.4)), plankMat);
     tBase.position.y = 0.5;
     toss.add(tBase);
-    const bottleColors = ['#3fa382', '#e07a5f', '#5ca4d6', '#e6b84c'];
+    const bottleColors = ['#2D5447', '#E07A5F', '#D4A259', '#C24136'];
     for (let bx = 0; bx < 4; bx++) {
       const bMat = this.trackMat(
         new THREE.MeshStandardMaterial({ color: bottleColors[bx], roughness: 0.22, metalness: 0.1 })
@@ -1528,254 +1838,304 @@ export class VenueArchitectures {
     toss.add(tossRing);
     g.add(toss);
 
-    this.addWarmLight(g, '#ffb85c', 3.0, 20, 0, 3.2, 2.2);
-    this.group.add(g);
+    // Interior festive string chandelier inside the big top
+    const chRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(3.2, 0.06, 8, 24)), brassMat);
+    chRing.rotation.x = Math.PI / 2;
+    chRing.position.y = 4.6;
+    g.add(chRing);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const bulb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.14, 8, 6)), this.warmBulbMat);
+      bulb.position.set(Math.cos(a) * 3.2, 4.42, Math.sin(a) * 3.2);
+      g.add(bulb);
+    }
 
-    collision?.addCircle({ id: 'fairground_tent', x: c.x + 1.1, z: c.z + 1.1, radius: 5.5 });
+    this.addWarmLight(g, '#FFBE6B', 3.4, 26, 0, 4.2, 0.5);
+    this.group.add(g);
   }
 
-  // ─── 7. NİLFCON ARCADE SALONU (0, 0, 40) ────────────────────────────────────
+  // ─── 7. NİLFCON ARCADE SALONU (0, 0, 68) — Enterable 18m×14m chalet ───────
   private buildArcadeHall(collision?: SpatialCollision): void {
     const c = VENUES.arcade.center;
+    const rotY = Math.PI; // local +Z faces North (-Z) toward central plaza
     const g = new THREE.Group();
     g.name = 'Venue_Arcade';
     g.position.set(c.x, c.y, c.z);
-    // Face North (-Z) directly toward central pond & plaza
-    g.rotation.y = Math.PI;
+    g.rotation.y = rotY;
 
-    const stoneMat = this.trackMat(PBRTextureFactory.createMaterial('stone_wall', 2.2, 1));
-    const plankMat = this.trackMat(PBRTextureFactory.createMaterial('wood_plank', 2.5, 2));
+    const stoneMat = this.trackMat(PBRTextureFactory.createMaterial('stone_wall', 3, 1));
+    const plankMat = this.trackMat(PBRTextureFactory.createMaterial('wood_plank', 5, 4));
     const darkWoodMat = this.trackMat(PBRTextureFactory.createMaterial('wood_dark', 1.5, 2));
-    const slateMat = this.trackMat(PBRTextureFactory.createMaterial('roof_slate', 3, 2));
-    const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 2.5, 2));
+    const slateMat = this.trackMat(PBRTextureFactory.createMaterial('roof_slate', 4, 2.5));
+    const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 3, 3));
     const brassMat = this.trackMat(PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.85, roughness: 0.3 }));
-    const tealGlowMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#8cf0e4',
-        emissive: new THREE.Color('#2cd4c1'),
-        emissiveIntensity: 1.4,
-        roughness: 0.25,
-        toneMapped: false,
-      })
-    );
-    this.nightLightMaterials.push(tealGlowMat);
+    const spruceMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#2D5447', roughness: 0.65 }));
 
-    // Stone lower foundation & warm timber Alpine chalet hall
-    const foundation = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(11.6, 1.05, 8.2)), stoneMat);
-    foundation.position.y = 0.525;
-    foundation.castShadow = true;
-    foundation.receiveShadow = true;
-    g.add(foundation);
+    const wallH = 4.6;
+    const wallT = 0.45;
+    const halfW = 9.0; // 18m wide
+    const halfD = 7.0; // 14m deep
 
-    const hall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(11.0, 4.4, 7.6)), plankMat);
-    hall.position.y = 3.25;
-    hall.castShadow = true;
-    hall.receiveShadow = true;
-    g.add(hall);
+    // Interior warm wood plank floor
+    const floor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.6, 0.14, 14.6)), plankMat);
+    floor.position.set(0, 0.05, 0);
+    floor.receiveShadow = true;
+    g.add(floor);
 
-    // Exposed chalet cross-timber corner braces
-    for (const sx of [-5.55, 5.55]) {
-      const col = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 5.4, 0.32)), darkWoodMat);
-      col.position.set(sx, 2.7, 3.82);
-      g.add(col);
+    const northThreshold = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.0, 0.12, 1.5)), stoneMat);
+    northThreshold.position.set(0, 0.04, halfD + 0.55);
+    northThreshold.receiveShadow = true;
+    g.add(northThreshold);
+
+    // Back wall (local z = -7)
+    const backWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.0 + wallT, wallH, wallT)), plankMat);
+    backWall.position.set(0, wallH / 2, -halfD);
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
+    g.add(backWall);
+
+    // Left & right side walls
+    for (const side of [-1, 1]) {
+      const sWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(wallT, wallH, 14.0)), plankMat);
+      sWall.position.set(side * halfW, wallH / 2, 0);
+      sWall.castShadow = true;
+      sWall.receiveShadow = true;
+      g.add(sWall);
     }
 
-    // Steeply pitched overhanging chalet slate roof with thick snow eaves
-    const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(8.9, 3.8, 4)), slateMat);
-    roof.scale.set(1.14, 1, 0.85);
-    roof.position.y = 7.2;
-    roof.rotation.y = Math.PI / 4;
-    roof.castShadow = true;
-    g.add(roof);
-
-    const roofSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(9.05, 1.65, 4)), snowMat);
-    roofSnow.scale.set(1.14, 1, 0.85);
-    roofSnow.position.y = 8.35;
-    roofSnow.rotation.y = Math.PI / 4;
-    g.add(roofSnow);
-
-    // Glowing warm doorway + brass-framed front awning
-    const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.8, 0.16, 2.1)), brassMat);
-    awning.position.set(0, 3.65, 4.7);
-    awning.rotation.x = 0.24;
-    g.add(awning);
-    const awningSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.6, 0.1, 1.8)), snowMat);
-    awningSnow.position.set(0, 3.8, 4.65);
-    awningSnow.rotation.x = 0.24;
-    g.add(awningSnow);
-
-    const doorFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.9, 3.0, 0.3)), darkWoodMat);
-    doorFrame.position.set(0, 1.5, 3.85);
-    g.add(doorFrame);
-    const doorGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.3, 2.5, 0.12)), this.warmWindowMat);
-    doorGlass.position.set(0, 1.6, 3.92);
-    g.add(doorGlass);
-
-    // Large glowing chalet windows with visible interior silhouette tables!
+    // North front wall (local z = +7) with WIDE 5.2m OPEN doorway (x: -2.6..2.6)
+    const segW = 6.4;
     for (const side of [-1, 1]) {
-      const wx = side * 3.6;
-      const wFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.8, 2.15, 0.24)), darkWoodMat);
-      wFrame.position.set(wx, 2.35, 3.85);
-      g.add(wFrame);
-      const wGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.45, 1.85, 0.1)), this.warmWindowMat);
-      wGlass.position.set(wx, 2.35, 3.9);
-      g.add(wGlass);
+      const seg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(segW, wallH, wallT)), plankMat);
+      seg.position.set(side * (2.6 + segW / 2), wallH / 2, halfD);
+      seg.castShadow = true;
+      seg.receiveShadow = true;
+      g.add(seg);
 
-      // Subtle silhouette shapes of air hockey / foosball tables inside window
-      const silTable = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.4, 0.72, 0.06)), darkWoodMat);
-      silTable.position.set(wx, 1.82, 3.97);
-      g.add(silTable);
-      if (side > 0) {
-        const puckGlow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 0.1, 0.07)), tealGlowMat);
-        puckGlow.position.set(wx, 2.18, 3.98);
-        g.add(puckGlow);
+      // Warm chalet front windows
+      const wx = side * 5.8;
+      const wFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.1, 2.2, 0.22)), darkWoodMat);
+      wFrame.position.set(wx, 2.4, halfD + 0.18);
+      g.add(wFrame);
+      const wGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.75, 1.85, 0.12)), this.warmWindowMat);
+      wGlass.position.set(wx, 2.4, halfD + 0.22);
+      g.add(wGlass);
+    }
+
+    // Doorway timber framing & high header
+    const lintel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.6, 0.9, wallT + 0.12)), darkWoodMat);
+    lintel.position.set(0, 4.15, halfD);
+    g.add(lintel);
+    for (const dx of [-2.65, 2.65]) {
+      const jamb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.3, 3.7, wallT + 0.14)), darkWoodMat);
+      jamb.position.set(dx, 1.85, halfD);
+      g.add(jamb);
+    }
+
+    // Exposed corner timbers
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const col = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.45, 4.75, 0.45)), darkWoodMat);
+        col.position.set(sx * halfW, 2.38, sz * halfD);
+        g.add(col);
       }
     }
 
-    // Marquee sign above awning
-    const sign = this.createSignBoard('NİLFCON ARCADE SALONU', 'Langırt & Hava Hokeyi', 6.4, 1.55, {
-      bg: '#14332a',
-      bgBottom: '#0b1e19',
-      border: '#5ae6d0',
-      titleColor: '#e8fffb',
-      subtitleColor: '#a6f2e6',
-    });
-    sign.position.set(0, 4.95, 4.2);
-    g.add(sign);
+    // Back-wall ticket / prize counter tucked cleanly at rear of hall
+    const prizeDesk = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.8, 1.15, 1.25)), spruceMat);
+    prizeDesk.position.set(0, 0.64, -5.85);
+    prizeDesk.castShadow = true;
+    g.add(prizeDesk);
+    const prizeTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.0, 0.1, 1.4)), brassMat);
+    prizeTop.position.set(0, 1.24, -5.85);
+    g.add(prizeTop);
 
-    // Front welcoming porch lanterns
-    for (const lx of [-2.1, 2.1]) {
-      const lamp = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 0.42, 0.28)), this.warmWindowMat);
-      lamp.position.set(lx, 2.65, 4.45);
-      g.add(lamp);
+    // Interior warm brass pendant lamps
+    for (const lx of [-4.5, 0, 4.5]) {
+      for (const lz of [-2.2, 2.2]) {
+        const lamp = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.22, 10, 8)), this.warmBulbMat);
+        lamp.position.set(lx, 3.85, lz);
+        g.add(lamp);
+      }
     }
 
-    this.addWarmLight(g, '#ffbe6b', 2.8, 18, 0, 3.2, 5.5);
+    // Front brass-framed chalet awning
+    const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(11.6, 0.18, 2.6)), brassMat);
+    awning.position.set(0, 3.95, halfD + 1.25);
+    awning.rotation.x = 0.24;
+    g.add(awning);
+    const awningSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(11.4, 0.1, 2.2)), snowMat);
+    awningSnow.position.set(0, 4.1, halfD + 1.18);
+    awningSnow.rotation.x = 0.24;
+    g.add(awningSnow);
+
+    // Steeply pitched overhanging chalet slate roof with thick snow cap
+    const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.8, 4.5, 4)), slateMat);
+    roof.scale.set(1.12, 1, 0.88);
+    roof.position.y = 6.9;
+    roof.rotation.y = Math.PI / 4;
+    roof.castShadow = true;
+    g.add(roof);
+    const roofSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(14.0, 1.85, 4)), snowMat);
+    roofSnow.scale.set(1.12, 1, 0.88);
+    roofSnow.position.y = 8.22;
+    roofSnow.rotation.y = Math.PI / 4;
+    g.add(roofSnow);
+
+    // Marquee sign above awning (Editorial Craft emerald + brass!)
+    const sign = this.createSignBoard('NİLFCON ARCADE SALONU', 'Langırt & Hava Hokeyi', 7.4, 1.65, {
+      bg: '#2D5447',
+      bgBottom: '#14171C',
+      border: '#D4A259',
+      titleColor: '#F4EFE6',
+      subtitleColor: '#D4A259',
+    });
+    sign.position.set(0, 5.25, halfD + 1.35);
+    g.add(sign);
+
+    for (const lx of [-2.95, 2.95]) {
+      const porchLamp = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.48, 0.32)), this.warmWindowMat);
+      porchLamp.position.set(lx, 2.75, halfD + 0.55);
+      g.add(porchLamp);
+    }
+
+    this.addWarmLight(g, '#FFBE6B', 3.4, 24, 0, 3.6, 0.8);
+    this.addWarmLight(g, '#FFBE6B', 2.4, 18, 0, 3.4, halfD + 2.5);
     this.group.add(g);
 
-    collision?.addBox({
-      id: 'arcade_hall_body',
-      minX: c.x - 5.8,
-      maxX: c.x + 5.8,
-      minZ: c.z - 4.0,
-      maxZ: c.z + 4.1,
-      maxY: 9.0,
-    });
+    // Doorway-aware 5-segment wall SpatialCollision (North door WIDE OPEN!)
+    const t = wallT * 0.5;
+    addLocalWallBox(collision, 'arcade_wall_back', c.x, c.z, rotY, -halfW - t, halfW + t, -halfD - t, -halfD + t, 8.0);
+    addLocalWallBox(collision, 'arcade_wall_left', c.x, c.z, rotY, -halfW - t, -halfW + t, -halfD - t, halfD + t, 8.0);
+    addLocalWallBox(collision, 'arcade_wall_right', c.x, c.z, rotY, halfW - t, halfW + t, -halfD - t, halfD + t, 8.0);
+    addLocalWallBox(collision, 'arcade_wall_front_l', c.x, c.z, rotY, -halfW - t, -2.6, halfD - t, halfD + t, 8.0);
+    addLocalWallBox(collision, 'arcade_wall_front_r', c.x, c.z, rotY, 2.6, halfW + t, halfD - t, halfD + t, 8.0);
+    addLocalWallBox(collision, 'arcade_prize_desk', c.x, c.z, rotY, -3.5, 3.5, -6.55, -5.15, 1.4);
   }
 
-  // ─── 8. NİLFCON DJ SAHNESİ (0, 0, -40) ────────────────────────────────────
+  // ─── 8. NİLFCON DJ SAHNESİ (0, 0, -68) — Dynamic DJ Name Sign ────────────
   private buildDJStage(collision?: SpatialCollision): void {
     const c = VENUES.dj_stage.center;
     const g = new THREE.Group();
     g.name = 'Venue_DJStage';
     g.position.set(c.x, c.y, c.z);
-    // Local +Z faces South toward CountdownTower & Central Plaza!
 
-    const deckMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1b2029', roughness: 0.62, metalness: 0.35 }));
-    const trussMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#39424f', roughness: 0.38, metalness: 0.85 }));
+    const deckMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1C2128', roughness: 0.62, metalness: 0.35 }));
+    const trussMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#2F3640', roughness: 0.38, metalness: 0.85 }));
     const brassMat = this.trackMat(PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.88, roughness: 0.25 }));
-    const grilleMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#171a20', roughness: 0.72, metalness: 0.55 }));
+    const grilleMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.72, metalness: 0.55 }));
 
-    // Elevated stage platform (16 x 8.5m, y = 1.1m)
-    const stageDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16.0, 1.1, 8.5)), deckMat);
+    // Elevated concert stage platform (18×9m, y = 1.1m)
+    const stageDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.0, 1.1, 9.0)), deckMat);
     stageDeck.position.y = 0.55;
     stageDeck.castShadow = true;
     stageDeck.receiveShadow = true;
     g.add(stageDeck);
 
-    // Front glowing brass stage edge trim
-    const frontTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16.1, 0.14, 0.14)), brassMat);
-    frontTrim.position.set(0, 1.08, 4.26);
+    const frontTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.1, 0.14, 0.14)), brassMat);
+    frontTrim.position.set(0, 1.08, 4.52);
     g.add(frontTrim);
 
     // Side stage entry stairs
     for (const side of [-1, 1]) {
       for (let s = 0; s < 3; s++) {
-        const stair = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.1, 0.36, 1.8)), deckMat);
-        stair.position.set(side * (8.5 + s * 0.45), 0.9 - s * 0.35, 2.2);
+        const stair = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.2, 0.36, 1.9)), deckMat);
+        stair.position.set(side * (9.6 + s * 0.45), 0.9 - s * 0.35, 2.2);
         g.add(stair);
       }
     }
 
-    // Crowd barrier rail set 3.2m in front of stage (leaving wide open center gap!)
-    const railBarGeo = this.trackGeo(new THREE.BoxGeometry(4.8, 0.08, 0.08));
+    // Crowd barrier rails leaving wide open center dance floor gap
+    const railBarGeo = this.trackGeo(new THREE.BoxGeometry(5.2, 0.08, 0.08));
     const railPostGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 1.0, 0.08));
     for (const sx of [-1, 1]) {
-      const rx = sx * 4.9;
+      const rx = sx * 5.6;
       const bar = new THREE.Mesh(railBarGeo, trussMat);
-      bar.position.set(rx, 0.96, 7.2);
+      bar.position.set(rx, 0.96, 7.6);
       g.add(bar);
-      for (const px of [-2.2, 0, 2.2]) {
+      for (const px of [-2.4, 0, 2.4]) {
         const post = new THREE.Mesh(railPostGeo, trussMat);
-        post.position.set(rx + px, 0.5, 7.2);
+        post.position.set(rx + px, 0.5, 7.6);
         g.add(post);
       }
     }
 
-    // Central curved DJ booth desk with dual turntables & glowing LED buttons
+    // Central DJ booth desk aligned near deckCenter (0, 1.1, -68.6)
     const booth = new THREE.Group();
     booth.position.set(0, 1.1, 1.35);
-    const desk = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.2, 1.15, 1.35)), deckMat);
+    const desk = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.4, 1.15, 1.35)), deckMat);
     desk.position.y = 0.575;
     desk.castShadow = true;
     booth.add(desk);
-    const deskTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.3, 0.1, 1.4)), brassMat);
+    const deskTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.5, 0.1, 1.4)), brassMat);
     deskTrim.position.y = 1.16;
     booth.add(deskTrim);
 
-    // Dual turntables
-    for (const tx of [-1.15, 1.15]) {
+    // Dual turntables (warm brass/amber rings — Editorial Craft, NO cyan neon!)
+    for (const tx of [-1.2, 1.2]) {
       const platter = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.42, 0.44, 0.08, 20)),
-        this.trackMat(new THREE.MeshStandardMaterial({ color: '#111419', metalness: 0.65, roughness: 0.25 }))
+        this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', metalness: 0.65, roughness: 0.25 }))
       );
       platter.position.set(tx, 1.24, 0.05);
       booth.add(platter);
       const glowRing = new THREE.Mesh(
         this.trackGeo(new THREE.TorusGeometry(0.43, 0.025, 6, 20)),
-        this.trackMat(new THREE.MeshStandardMaterial({ color: '#7ef0ff', emissive: '#1cc8e8', emissiveIntensity: 1.9, toneMapped: false }))
+        this.trackMat(new THREE.MeshStandardMaterial({ color: '#F4EFE6', emissive: '#D4A259', emissiveIntensity: 1.85, toneMapped: false }))
       );
       glowRing.rotation.x = Math.PI / 2;
       glowRing.position.set(tx, 1.25, 0.05);
       booth.add(glowRing);
     }
 
-    // Front DJ booth glowing nameplate
-    const djPlate = this.createSignBoard('NİLFCON DJ', 'CANLI PERFORMANS', 3.4, 0.72, {
-      bg: '#1c1220',
-      bgBottom: '#0e0812',
-      border: '#ff8a5c',
-      titleColor: '#ffe8d4',
+    const djPlate = this.createSignBoard('NİLFCON DJ', 'CANLI PERFORMANS', 3.6, 0.74, {
+      bg: '#1C2128',
+      bgBottom: '#14171C',
+      border: '#D4A259',
+      titleColor: '#F4EFE6',
     });
     djPlate.position.set(0, 0.65, 0.72);
     booth.add(djPlate);
     g.add(booth);
 
-    // Massive backdrop truss frame
-    for (const px of [-6.8, 6.8]) {
-      const tower = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.55, 7.6, 0.55)), trussMat);
-      tower.position.set(px, 4.9, -2.8);
+    // Backdrop truss frame
+    for (const px of [-7.6, 7.6]) {
+      const tower = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.58, 8.2, 0.58)), trussMat);
+      tower.position.set(px, 5.2, -3.0);
       tower.castShadow = true;
       g.add(tower);
     }
-    const topTruss = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(14.4, 0.65, 0.65)), trussMat);
-    topTruss.position.set(0, 8.6, -2.8);
+    const topTruss = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16.0, 0.7, 0.7)), trussMat);
+    topTruss.position.set(0, 9.2, -3.0);
     g.add(topTruss);
 
-    // Backdrop dark LED screen wall
-    const backWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(12.8, 6.2, 0.28)), deckMat);
-    backWall.position.set(0, 4.3, -2.95);
+    const backWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(14.2, 6.8, 0.3)), deckMat);
+    backWall.position.set(0, 4.6, -3.15);
     g.add(backWall);
 
-    // 16 live audio-reactive LED equalizer bars (exposed as this.eqBars!)
+    // 16 audio-reactive LED equalizer bars (warm gold -> amber -> terracotta -> crimson palette!)
     const barCount = 16;
-    const barGeo = this.trackGeo(new THREE.BoxGeometry(0.56, 1.0, 0.16));
-    // Shift origin to bottom of bar so scaling Y grows cleanly upward!
+    const barGeo = this.trackGeo(new THREE.BoxGeometry(0.62, 1.0, 0.16));
     barGeo.translate(0, 0.5, 0);
+    const barPalette = [
+      new THREE.Color('#D4A259'),
+      new THREE.Color('#E3A857'),
+      new THREE.Color('#E07A5F'),
+      new THREE.Color('#C24136'),
+      new THREE.Color('#2D5447'),
+    ];
 
     for (let i = 0; i < barCount; i++) {
-      const u = i / (barCount - 1);
-      const col = new THREE.Color().setHSL(0.48 - u * 0.45, 0.92, 0.58);
+      const distCenter = Math.abs(i - (barCount - 1) / 2) / ((barCount - 1) / 2);
+      const col = distCenter < 0.28
+        ? barPalette[0].clone()
+        : distCenter < 0.55
+        ? barPalette[1].clone()
+        : distCenter < 0.78
+        ? barPalette[2].clone()
+        : distCenter < 0.92
+        ? barPalette[3].clone()
+        : barPalette[4].clone();
       const bm = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: col,
@@ -1788,36 +2148,36 @@ export class VenueArchitectures {
       this.eqMaterials.push(bm);
 
       const bar = new THREE.Mesh(barGeo, bm);
-      bar.position.set((i - (barCount - 1) / 2) * 0.72, 1.45, -2.72);
+      bar.position.set((i - (barCount - 1) / 2) * 0.8, 1.45, -2.92);
       bar.scale.y = 1.6 + Math.sin(i * 0.7) * 0.9;
       g.add(bar);
       this.eqBars.push(bar);
     }
 
-    // Left & right towering speaker stacks
-    for (const sx of [-6.2, 6.2]) {
-      const sub = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.75, 2.2, 1.4)), grilleMat);
-      sub.position.set(sx, 2.2, 1.5);
+    // Left & right speaker stacks
+    for (const sx of [-7.0, 7.0]) {
+      const sub = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.9, 2.35, 1.45)), grilleMat);
+      sub.position.set(sx, 2.28, 1.6);
       sub.castShadow = true;
       g.add(sub);
-      const mid = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.55, 2.6, 1.2)), grilleMat);
-      mid.position.set(sx, 4.65, 1.5);
+      const mid = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.65, 2.8, 1.25)), grilleMat);
+      mid.position.set(sx, 4.88, 1.6);
       mid.castShadow = true;
       g.add(mid);
       this.speakerMeshes.push(sub, mid);
     }
 
-    // 4 moving stage spotlights + translucent volumetric light beam cones (exposed!)
-    const spotColors = ['#ff6b4a', '#ffd166', '#4ecdc4', '#ff7b9c'];
-    const beamGeo = this.trackGeo(new THREE.ConeGeometry(2.1, 11.5, 16, 1, true));
-    beamGeo.translate(0, -5.75, 0);
+    // 4 moving stage spotlights + warm volumetric beam cones
+    const spotColors = ['#D4A259', '#F4EFE6', '#C24136', '#E07A5F'];
+    const beamGeo = this.trackGeo(new THREE.ConeGeometry(2.3, 13.0, 16, 1, true));
+    beamGeo.translate(0, -6.5, 0);
 
     for (let i = 0; i < 4; i++) {
-      const hx = (i - 1.5) * 3.4;
+      const hx = (i - 1.5) * 3.8;
       const head = new THREE.Group();
-      head.position.set(hx, 8.2, -2.1);
+      head.position.set(hx, 8.8, -2.25);
 
-      const housing = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.24, 0.3, 0.52, 10)), trussMat);
+      const housing = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.25, 0.32, 0.56, 10)), trussMat);
       housing.rotation.x = Math.PI / 2;
       head.add(housing);
 
@@ -1836,10 +2196,10 @@ export class VenueArchitectures {
       beam.rotation.x = -0.55;
       head.add(beam);
 
-      const light = new THREE.SpotLight(baseCol, 5.0, 32, Math.PI / 6, 0.6, 1.4);
+      const light = new THREE.SpotLight(baseCol, 5.2, 36, Math.PI / 6, 0.6, 1.4);
       light.position.set(0, 0, 0);
       const targetObj = new THREE.Object3D();
-      targetObj.position.set(hx, 0, 7.5);
+      targetObj.position.set(hx, 0, 8.0);
       g.add(targetObj);
       light.target = targetObj;
       head.add(light);
@@ -1858,161 +2218,110 @@ export class VenueArchitectures {
       });
     }
 
-    const stageSign = this.createSignBoard('NİLFCON DJ SAHNESİ', 'Yılbaşı 2027 · Canlı Müzik', 7.4, 1.55, {
-      bg: '#2b1224',
-      bgBottom: '#140814',
-      border: '#ffb85c',
-      titleColor: '#fff1d9',
-    });
-    stageSign.position.set(0, 9.6, -2.55);
-    g.add(stageSign);
+    // ─── Dynamic Overhead DJ Stage Sign (updated via setDjSignName!) ────────
+    this.djSignCanvas = document.createElement('canvas');
+    this.djSignCanvas.width = 1024;
+    this.djSignCanvas.height = 220;
+    this.djSignTexture = this.trackTex(new THREE.CanvasTexture(this.djSignCanvas));
+    this.djSignTexture.colorSpace = THREE.SRGBColorSpace;
+    this.djSignTexture.anisotropy = 8;
 
-    this.addWarmLight(g, '#ff9c6e', 2.6, 20, 0, 4.5, 2.2);
+    const signMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: this.djSignTexture,
+        emissiveMap: this.djSignTexture,
+        emissive: new THREE.Color('#F4EFE6'),
+        emissiveIntensity: 0.85,
+        roughness: 0.3,
+        metalness: 0.12,
+      })
+    );
+    this.nightLightMaterials.push(signMat);
+
+    const signGroup = new THREE.Group();
+    signGroup.position.set(0, 10.35, -2.7);
+    const sFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.8, 2.05, 0.22)), brassMat);
+    sFrame.castShadow = true;
+    signGroup.add(sFrame);
+    const sFront = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(8.5, 1.82)), signMat);
+    sFront.position.z = 0.12;
+    signGroup.add(sFront);
+    const sBack = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(8.5, 1.82)), signMat);
+    sBack.position.z = -0.12;
+    sBack.rotation.y = Math.PI;
+    signGroup.add(sBack);
+    g.add(signGroup);
+
+    this.setDjSignName(null);
+
+    this.addWarmLight(g, '#D4A259', 2.8, 24, 0, 4.8, 2.5);
     this.group.add(g);
 
     collision?.addBox({
       id: 'dj_stage_platform',
-      minX: c.x - 8.1,
-      maxX: c.x + 8.1,
-      minZ: c.z - 4.3,
-      maxZ: c.z + 4.3,
-      maxY: 9.5,
+      minX: c.x - 9.1,
+      maxX: c.x + 9.1,
+      minZ: c.z - 4.6,
+      maxZ: c.z + 4.6,
+      maxY: 10.5,
     });
   }
 
-  // ─── 9. PLAZA VENDOR STALLS (Çekirdekçi, Kestane & Salep, Hediye Standı) ────
-  private buildVendorStalls(collision?: SpatialCollision): void {
-    const darkWoodMat = this.trackMat(PBRTextureFactory.createMaterial('wood_dark', 1.5, 1.5));
-    const plankMat = this.trackMat(PBRTextureFactory.createMaterial('wood_plank', 2, 1));
-    const brassMat = this.trackMat(PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.9, roughness: 0.24 }));
-    const copperMat = this.trackMat(
-      PBRTextureFactory.createMaterial('brass', 1, 1, { color: '#d88255', metalness: 0.9, roughness: 0.26 })
-    );
-    const stripeMat = this.trackMat(PBRTextureFactory.createMaterial('tent_stripe', 2.5, 1));
-    const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 1.5, 1.5));
-    const redMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#b83227', roughness: 0.52 }));
-    const greenMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#245846', roughness: 0.55 }));
+  /**
+   * Dynamically updates the giant overhead DJ stage sign CanvasTexture.
+   * Shows `DJ (İSİM)` when a DJ holds the booth, or `NİLFCON DJ SAHNESİ` when empty.
+   */
+  public setDjSignName(name: string | null): void {
+    const clean = (name ?? '').trim();
+    const key = clean || '__EMPTY__';
+    if (key === this.lastDjSignName || !this.djSignCanvas || !this.djSignTexture) return;
+    this.lastDjSignName = key;
 
-    // A. Çekirdekçi Kiosku (-13.2, 0, 12.2)
-    const cekirdek = new THREE.Group();
-    cekirdek.position.set(-13.2, 0, 12.2);
-    cekirdek.rotation.y = Math.PI * 0.72;
-    const ckBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.8, 1.15, 1.7)), darkWoodMat);
-    ckBase.position.y = 0.575;
-    ckBase.castShadow = true;
-    cekirdek.add(ckBase);
-    for (const px of [-1.25, 1.25]) {
-      const p = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 2.45, 0.14)), darkWoodMat);
-      p.position.set(px, 1.22, -0.7);
-      cekirdek.add(p);
+    if (clean) {
+      paintSignCanvas(
+        this.djSignCanvas,
+        `DJ ${clean.toLocaleUpperCase('tr-TR')}`,
+        'CANLI PERFORMANS · NİLFCON SAHNESİ',
+        {
+          bg: '#6E1F1B',
+          bgBottom: '#14171C',
+          border: '#D4A259',
+          titleColor: '#F4EFE6',
+          subtitleColor: '#D4A259',
+        }
+      );
+    } else {
+      paintSignCanvas(
+        this.djSignCanvas,
+        'NİLFCON DJ SAHNESİ',
+        'Yılbaşı 2027 · Kabin Boş',
+        {
+          bg: '#1C2128',
+          bgBottom: '#14171C',
+          border: '#D4A259',
+          titleColor: '#F4EFE6',
+          subtitleColor: '#D4A259',
+        }
+      );
     }
-    const ckRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.2, 0.16, 2.2)), stripeMat);
-    ckRoof.position.set(0, 2.5, 0.1);
-    ckRoof.rotation.x = 0.22;
-    cekirdek.add(ckRoof);
-    const ckSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.15, 0.08, 1.9)), snowMat);
-    ckSnow.position.set(0, 2.6, 0.06);
-    ckSnow.rotation.x = 0.22;
-    cekirdek.add(ckSnow);
-    const ckLamp = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.15, 8, 6)), this.warmBulbMat);
-    ckLamp.position.set(0, 2.15, 0.55);
-    cekirdek.add(ckLamp);
-    const ckSign = this.createSignBoard('ÇEKİRDEKÇİ', 'Taze Kavrulmuş', 2.6, 0.68, {
-      bg: '#4a2417',
-      border: '#d9ad5b',
-    });
-    ckSign.position.set(0, 2.95, 0.55);
-    cekirdek.add(ckSign);
-    this.addWarmLight(cekirdek, '#ffbd66', 1.8, 10, 0, 2.1, 0.8);
-    this.group.add(cekirdek);
-    collision?.addCircle({ id: 'stall_cekirdekci', x: -13.2, z: 12.2, radius: 1.6 });
+    this.djSignTexture.needsUpdate = true;
+  }
 
-    // B. Kestane & Salep Copper Cart (13.2, 0, 11.8)
-    const kestane = new THREE.Group();
-    kestane.position.set(13.2, 0, 11.8);
-    kestane.rotation.y = -Math.PI * 0.72;
-    const cartBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.5, 0.95, 1.25)), redMat);
-    cartBody.position.y = 0.82;
-    cartBody.castShadow = true;
-    kestane.add(cartBody);
-    // Spoked wooden wheels
-    for (const wx of [-1.05, 1.05]) {
-      for (const wz of [-0.66, 0.66]) {
-        const wheel = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.32, 0.055, 6, 14)), darkWoodMat);
-        wheel.position.set(wx, 0.36, wz);
-        kestane.add(wheel);
-      }
-    }
-    // Glowing orange charcoal ember grate
-    const grate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 0.14, 0.78)), this.emberMat);
-    grate.position.set(-0.55, 1.35, 0);
-    kestane.add(grate);
-    // Gleaming copper salep samovar
-    const samovar = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.24, 0.3, 0.85, 14)), copperMat);
-    samovar.position.set(0.68, 1.72, 0);
-    samovar.castShadow = true;
-    kestane.add(samovar);
-    const samCap = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.22, 10, 8)), copperMat);
-    samCap.position.set(0.68, 2.18, 0);
-    kestane.add(samCap);
-    // Canopy
-    const kRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.9, 0.14, 1.8)), stripeMat);
-    kRoof.position.set(0, 2.65, 0);
-    kestane.add(kRoof);
-    for (const kx of [-1.2, 1.2]) {
-      const post = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.35, 6)), brassMat);
-      post.position.set(kx, 1.98, 0.55);
-      kestane.add(post);
-    }
-    const kSign = this.createSignBoard('KESTANE & SALEP', 'Sıcak Kış Lezzeti', 2.8, 0.68, {
-      bg: '#6d1d17',
-      border: '#f0b662',
-    });
-    kSign.position.set(0, 3.05, 0.55);
-    kestane.add(kSign);
-    this.spawnSmokeCluster(kestane, new THREE.Vector3(-0.55, 1.55, 0), 4, '#fff2e6', 0.65, 1.6);
-    this.addWarmLight(kestane, '#ff7733', 2.2, 11, -0.5, 1.65, 0.2);
-    this.group.add(kestane);
-    collision?.addCircle({ id: 'stall_kestane', x: 13.2, z: 11.8, radius: 1.5 });
-
-    // C. NilfCon Ekipman & Hediye Standı (14.4, 0, -10.2)
-    const gift = new THREE.Group();
-    gift.position.set(14.4, 0, -10.2);
-    gift.rotation.y = -Math.PI * 0.28;
-    const gCounter = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.4, 1.1, 1.8)), plankMat);
-    gCounter.position.y = 0.55;
-    gCounter.castShadow = true;
-    gift.add(gCounter);
-    for (const px of [-1.5, 1.5]) {
-      const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, 2.65, 0.16)), darkWoodMat);
-      post.position.set(px, 1.32, -0.75);
-      gift.add(post);
-    }
-    const gRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 0.22, 2.4)), greenMat);
-    gRoof.position.set(0, 2.68, 0.05);
-    gRoof.rotation.x = 0.18;
-    gift.add(gRoof);
-    const gSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.75, 0.1, 2.2)), snowMat);
-    gSnow.position.set(0, 2.82, 0.02);
-    gSnow.rotation.x = 0.18;
-    gift.add(gSnow);
-
-    // Stacked wrapped gift boxes with gold ribbon trims
-    const boxColors = [redMat, greenMat, brassMat];
-    for (let i = 0; i < 3; i++) {
-      const box = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 0.42, 0.42)), boxColors[i]);
-      box.position.set(-0.9 + i * 0.85, 1.32, 0.15);
-      gift.add(box);
-    }
-    const gSign = this.createSignBoard('NİLFCON EKİPMAN & HEDİYE', 'Fener · Kamera · Skuter', 3.4, 0.78, {
-      bg: '#1c3c31',
-      border: '#e5bc66',
-    });
-    gSign.position.set(0, 3.25, 0.72);
-    gift.add(gSign);
-    this.addWarmLight(gift, '#ffd27d', 2.0, 12, 0, 2.2, 0.9);
-    this.group.add(gift);
-    collision?.addCircle({ id: 'stall_gift', x: 14.4, z: -10.2, radius: 1.85 });
+  public getWorldAnchors(): WorldAnchor[] {
+    return [
+      { id: 'kahvehane_entry', label: 'Kahvehane Girişi', position: new THREE.Vector3(VENUES.kahvehane.center.x + 10.5, 0, VENUES.kahvehane.center.z), kind: 'entrance' },
+      { id: 'kahvehane_interior', label: 'Kahvehane İçi', position: new THREE.Vector3(VENUES.kahvehane.center.x, 0.14, VENUES.kahvehane.center.z), kind: 'interior' },
+      { id: 'arcade_entry', label: 'Arcade Girişi', position: new THREE.Vector3(VENUES.arcade.center.x, 0, VENUES.arcade.center.z - 10.2), kind: 'entrance' },
+      { id: 'arcade_interior', label: 'Arcade İçi', position: new THREE.Vector3(VENUES.arcade.center.x, 0.14, VENUES.arcade.center.z), kind: 'interior' },
+      { id: 'fairground_entry', label: 'Panayır Çadırı Girişi', position: new THREE.Vector3(VENUES.fairground.center.x - 6.8, 0, VENUES.fairground.center.z - 6.8), kind: 'entrance' },
+      { id: 'fairground_interior', label: 'Panayır Çadırı İçi', position: new THREE.Vector3(VENUES.fairground.center.x, 0.14, VENUES.fairground.center.z), kind: 'interior' },
+      { id: 'dj_deck', label: 'DJ Masası', position: this.deckCenter.clone(), kind: 'stage' },
+      { id: 'boxing_gong', label: 'Boks Gongu', position: this.gongPosition.clone(), kind: 'prop' },
+      { id: 'boxing_bag', label: 'Kum Torbası', position: this.heavyBagPosition.clone(), kind: 'prop' },
+      { id: 'gokart_start', label: 'Karting Başlangıç Çizgisi', position: new THREE.Vector3(GOKART_TRACK_CENTER.x + 38.0, 0, GOKART_TRACK_CENTER.z), kind: 'track' },
+      { id: 'iceskating_gate', label: 'Buz Pisti Kapısı', position: new THREE.Vector3(VENUES.iceskating.center.x - 16.5, 0, VENUES.iceskating.center.z), kind: 'entrance' },
+      { id: 'snowball_gate', label: 'Kartopu Arenası Girişi', position: new THREE.Vector3(VENUES.snowball.center.x - 13.5, 0, VENUES.snowball.center.z + 13.5), kind: 'entrance' },
+    ];
   }
 
   public getVenueTriggers(): VenueTrigger[] {
@@ -2030,26 +2339,50 @@ export class VenueArchitectures {
       const meta = VENUES[id];
       let px = meta.center.x;
       let pz = meta.center.z;
+      let radius = 6.2;
+
       if (id === 'kahvehane') {
-        px += 6.2;
+        px += 8.6;
+        radius = 6.8;
       } else if (id === 'arcade') {
-        pz -= 5.8;
+        pz -= 8.4;
+        radius = 6.8;
       } else if (id === 'dj_stage') {
-        pz += 6.2;
+        pz += 7.4;
+        radius = 7.2;
       } else if (id === 'iceskating') {
-        px -= 10.6;
+        px -= 16.8;
+        radius = 7.2;
       } else if (id === 'gokart') {
-        px += 19.6;
+        px += 38.0;
+        radius = 8.5;
+      } else if (id === 'snowball') {
+        px -= 12.5;
+        pz += 12.5;
+        radius = 8.0;
+      } else if (id === 'fairground') {
+        px -= 6.2;
+        pz -= 6.2;
+        radius = 7.2;
+      } else if (id === 'boxing') {
+        px += 4.2;
+        pz += 4.2;
+        radius = 6.4;
       }
-      return {
+
+      const trig: VenueTrigger = {
         id: meta.id,
         name: meta.name,
         shortName: meta.shortName,
         label: meta.interactionLabel,
         position: new THREE.Vector3(px, 0, pz),
-        radius: id === 'gokart' ? 5.5 : 4.2,
+        radius,
         color: meta.color,
       };
+      if (id === 'gokart') {
+        trig.parkedKartPositions = this.parkedKartPositions.map((p) => p.clone());
+      }
+      return trig;
     });
   }
 
@@ -2073,19 +2406,17 @@ export class VenueArchitectures {
         );
         level = Math.max(0.08, Math.min(1.0, audioLevels[srcIdx]));
       } else {
-        // Energetic musical idle wave
         const wave = Math.abs(Math.sin(time * 3.8 + i * 0.55));
         const pulse = Math.abs(Math.sin(time * 1.9 + i * 0.28));
-        level = 0.16 + wave * 0.55 * (0.65 + pulse * 0.35);
+        level = 0.14 + wave * 0.5 * (0.65 + pulse * 0.35);
       }
       if (i < 4) bassEnergy += level;
-      const targetH = 0.35 + level * 4.4;
+      const targetH = 0.35 + level * 4.8;
       this.eqBars[i].scale.y += (targetH - this.eqBars[i].scale.y) * Math.min(1, dt * 14);
-      this.eqMaterials[i].emissiveIntensity = 0.95 + level * 1.65;
+      this.eqMaterials[i].emissiveIntensity = 0.9 + level * 1.55;
     }
-    bassEnergy = bassEnergy / 4;
+    bassEnergy /= 4;
 
-    // Speaker subtle bass punch
     const spScale = 1 + bassEnergy * 0.045;
     for (const sp of this.speakerMeshes) {
       sp.scale.set(spScale, 1 + bassEnergy * 0.025, spScale);
@@ -2098,13 +2429,13 @@ export class VenueArchitectures {
       const tilt = 0.52 + Math.cos(time * 0.7 + rig.phase) * 0.18;
       rig.head.rotation.y = sway;
       rig.beam.rotation.x = -tilt;
-      rig.light.target.position.set(rig.homeTargetX + sway * 11, 0, 7.5 + Math.cos(time + i) * 2.5);
+      rig.light.target.position.set(rig.homeTargetX + sway * 12, 0, 8.2 + Math.cos(time + i) * 2.8);
 
       if (djStrobe) {
         const strobe = Math.sin(time * 24 + i * 1.6) > 0.25 ? 1 : 0.08;
         rig.light.intensity = (2.0 + nf * 6.5) * strobe;
         rig.beamMat.opacity = (0.08 + nf * 0.22) * strobe;
-        rig.light.color.setHex(strobe > 0.5 ? 0xffffff : rig.baseColor.getHex());
+        rig.light.color.setHex(strobe > 0.5 ? 0xf4efe6 : rig.baseColor.getHex());
         rig.beamMat.color.copy(rig.light.color);
       } else {
         rig.light.intensity = 1.4 + nf * 5.2;
@@ -2114,26 +2445,25 @@ export class VenueArchitectures {
       }
     }
 
-    // 3. F1 Start Gantry 5-light race cycle (1..5 red fill -> green launch!)
+    // 3. F1 Start Gantry 5-light launch cycle
     const cycle = (time * 0.65) % 7.0;
     for (let i = 0; i < this.gantryLights.length; i++) {
       const lm = this.gantryLights[i];
       if (cycle >= 5.2 && cycle < 6.4) {
-        lm.emissive.setHex(0x28e86b);
+        lm.emissive.setHex(0x2d8a64);
         lm.emissiveIntensity = 2.6;
       } else if (cycle < 5.2 && i < Math.floor(cycle)) {
-        lm.emissive.setHex(0xff2b2b);
+        lm.emissive.setHex(0xc24136);
         lm.emissiveIntensity = 2.4;
       } else {
-        lm.emissive.setHex(0xff2b2b);
+        lm.emissive.setHex(0xc24136);
         lm.emissiveIntensity = 0.08;
       }
     }
 
-    // Timing tower beacon pulse
     this.timingBeacon.rotation.y += dt * 1.4;
 
-    // 4. Kahvehane chimney smoke & Kestane cart steam puffs
+    // 4. Kahvehane chimney smoke puffs
     for (const puff of this.smokePuffs) {
       puff.phase = (puff.phase + dt * puff.speed) % 1;
       const t = puff.phase;
@@ -2142,11 +2472,10 @@ export class VenueArchitectures {
         puff.origin.y + puff.maxRise * t,
         puff.origin.z + puff.driftZ * t
       );
-      const s = puff.baseScale * (0.45 + t * 1.35);
-      puff.mesh.scale.setScalar(s);
+      puff.mesh.scale.setScalar(puff.baseScale * (0.45 + t * 1.35));
     }
 
-    // 5. Fluttering banners in winter breeze
+    // 5. Fluttering banners
     for (const b of this.banners) {
       b.mesh.rotation.y = b.baseRotY + Math.sin(time * 3.1 + b.phase) * 0.24;
       b.mesh.rotation.z = Math.cos(time * 2.2 + b.phase) * 0.06;
@@ -2181,5 +2510,9 @@ export class VenueArchitectures {
     this.banners.length = 0;
     this.speakerMeshes.length = 0;
     this.rinkBulbInsts.length = 0;
+    this.parkedKarts.length = 0;
+    this.parkedKartPositions.length = 0;
+    this.djSignCanvas = null;
+    this.djSignTexture = null;
   }
 }

@@ -2,20 +2,27 @@ import crypto from 'node:crypto';
 import {
   DEFAULT_AVATAR_CONFIG,
   DEFAULT_DJ_STATE,
+  extractYouTubeVideoId,
   NEW_YEAR_TARGET_MS,
   PLAZA_HALF,
   POND_POSITION,
   type AnimationState,
   type AvatarConfig,
   type ChatMessage,
+  type DanceType,
   type DJState,
   type GameTableSummary,
+  type LeaderboardEntry,
   type LensFilter,
+  type MemoryPhoto,
   type MiniGameType,
   type PlacedCamera,
   type PlayerSeatInfo,
   type PlayerState,
+  type PlazaMiniEventState,
+  type RaffleState,
   type Vec3,
+  type WishLantern,
 } from '@nilfcon/shared';
 
 export const DISCONNECT_GRACE_MS = 90_000;
@@ -202,6 +209,26 @@ export class RoomManager {
   private readonly cameras = new Map<string, PlacedCamera>();
   private readonly tables = new Map<string, GameTableSummary>();
   private djState: DJState;
+  private readonly wishLanterns: WishLantern[] = [];
+  private readonly memoryPhotos: MemoryPhoto[] = [];
+  private readonly lastDanceTickByPlayer = new Map<string, number>();
+  private raffleState: RaffleState = {
+    status: 'idle',
+    participants: [],
+    winnerId: null,
+    winnerName: null,
+    prizeLabel: 'NilfCon Sürpriz Yılbaşı Sandığı (+50 Bilet)',
+    updatedAt: 0,
+  };
+  private miniEventState: PlazaMiniEventState = {
+    active: false,
+    kind: null,
+    title: '',
+    startedAtMs: 0,
+    endsAtMs: 0,
+  };
+  private readonly leaderboards: Record<string, LeaderboardEntry[]> = {};
+  private readonly passportStamps = new Map<string, Set<string>>();
 
   constructor(password?: string) {
     const resolved = password ?? (process.env.NILFCON_PASSWORD || 'nilfcon2027');
@@ -243,7 +270,7 @@ export class RoomManager {
 
   private randomSpawn(): { position: Vec3; rotationY: number } {
     const angle = Math.random() * Math.PI * 2;
-    const radius = 9.8 + Math.random() * 2.8;
+    const radius = 11.4 + Math.random() * 3.8;
     const x = POND_POSITION.x + Math.cos(angle) * radius;
     const z = POND_POSITION.z + Math.sin(angle) * radius;
     const rotationY = Math.atan2(POND_POSITION.x - x, POND_POSITION.z - z);
@@ -296,6 +323,10 @@ export class RoomManager {
       seatInfo: null,
       lastActiveMs: nowMs,
       connected: true,
+      prestige: 0,
+      activeDance: null,
+      halayLeaderId: null,
+      crownCategory: null,
     };
 
     this.playersById.set(playerId, player);
@@ -400,11 +431,12 @@ export class RoomManager {
 
       let djReleased = false;
       if (this.djState.activeDjId === playerId) {
+        // Preserve last song, YouTube URL, settings & playing state when DJ disconnects
         this.djState = {
           ...this.djState,
           activeDjId: null,
           activeDjName: null,
-          mode: 'preset',
+          activeDjPrestige: 0,
           updatedAt: nowMs,
         };
         djReleased = true;
@@ -607,10 +639,258 @@ export class RoomManager {
       ...this.djState,
       activeDjId: player.id,
       activeDjName: player.name,
-      mode: 'live',
+      activeDjPrestige: player.prestige,
       updatedAt: nowMs,
     };
     return { ok: true, dj: this.getDjState() };
+  }
+
+  forceTakeoverDj(
+    playerId: string,
+    nowMs: number = Date.now()
+  ): { ok: true; dj: DJState; replacedName: string | null } | { ok: false; error: string; dj: DJState } {
+    const challenger = this.playersById.get(playerId);
+    if (!challenger) return { ok: false, error: 'Oyuncu bulunamadı.', dj: this.getDjState() };
+
+    const currentDj = this.djState.activeDjId ? this.playersById.get(this.djState.activeDjId) : null;
+    if (!currentDj || !currentDj.connected || currentDj.id === playerId) {
+      const res = this.claimDj(playerId, nowMs);
+      return res.ok ? { ok: true, dj: res.dj, replacedName: null } : res;
+    }
+
+    if (challenger.prestige <= currentDj.prestige) {
+      return {
+        ok: false,
+        error: `Devralmak için ${currentDj.name}'den (${currentDj.prestige}) daha yüksek prestij gerekli. Dans ederek prestij kazan! (Senin: ${challenger.prestige})`,
+        dj: this.getDjState(),
+      };
+    }
+
+    const replacedName = currentDj.name;
+    this.djState = {
+      ...this.djState,
+      activeDjId: challenger.id,
+      activeDjName: challenger.name,
+      activeDjPrestige: challenger.prestige,
+      updatedAt: nowMs,
+    };
+    return { ok: true, dj: this.getDjState(), replacedName };
+  }
+
+  setDjYouTube(
+    playerId: string,
+    url: string,
+    title?: string,
+    nowMs: number = Date.now()
+  ): { ok: true; dj: DJState } | { ok: false; error: string; dj: DJState } {
+    if (this.djState.activeDjId !== playerId) {
+      return {
+        ok: false,
+        error: 'YouTube şarkısı koymak için önce DJ masasını devralmalısın.',
+        dj: this.getDjState(),
+      };
+    }
+    const videoId = extractYouTubeVideoId(url);
+    if (!videoId) {
+      return { ok: false, error: 'Geçerli bir YouTube linki gir.', dj: this.getDjState() };
+    }
+    this.djState = {
+      ...this.djState,
+      mode: 'youtube',
+      youtubeUrl: url.trim().slice(0, 240),
+      youtubeVideoId: videoId,
+      youtubeTitle: sanitizeText(title, 60, `YouTube • ${videoId}`),
+      playbackStartedAtMs: nowMs,
+      playbackOffsetSec: 0,
+      isPlaying: true,
+      updatedAt: nowMs,
+    };
+    return { ok: true, dj: this.getDjState() };
+  }
+
+  tickDancePrestige(
+    playerId: string,
+    dance: DanceType,
+    nowMs: number = Date.now()
+  ): { ok: boolean; player?: PlayerState; djUpdated?: boolean } {
+    const player = this.playersById.get(playerId);
+    if (!player) return { ok: false };
+    const last = this.lastDanceTickByPlayer.get(playerId) ?? 0;
+    if (nowMs - last < 1400) return { ok: false };
+    this.lastDanceTickByPlayer.set(playerId, nowMs);
+    player.prestige += 2;
+    player.activeDance = dance;
+    let djUpdated = false;
+    if (this.djState.activeDjId === playerId) {
+      this.djState = { ...this.djState, activeDjPrestige: player.prestige, updatedAt: nowMs };
+      djUpdated = true;
+    }
+    return { ok: true, player: this.clonePlayer(player), djUpdated };
+  }
+
+  launchWishLantern(playerId: string, text: string, origin: Vec3, nowMs: number = Date.now()): WishLantern | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+    const clean = sanitizeText(text, 80, 'Mutlu yıllar 2027!');
+    const colors = ['#FFCF70', '#FFA857', '#FFE5B4', '#F4A261'];
+    const lantern: WishLantern = {
+      id: crypto.randomUUID(),
+      authorName: player.name,
+      text: clean,
+      origin: sanitizeVec3(origin, PLAZA_HALF - 4),
+      createdAt: nowMs,
+      color: colors[crypto.randomInt(0, colors.length)],
+    };
+    this.wishLanterns.push(lantern);
+    if (this.wishLanterns.length > 40) this.wishLanterns.splice(0, this.wishLanterns.length - 40);
+    return lantern;
+  }
+
+  getWishLanterns(): WishLantern[] {
+    return [...this.wishLanterns];
+  }
+
+  pinMemoryPhoto(playerId: string, dataUrl: string, caption?: string, nowMs: number = Date.now()): MemoryPhoto | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/') || dataUrl.length > 420_000) return null;
+    const photo: MemoryPhoto = {
+      id: crypto.randomUUID(),
+      authorName: player.name,
+      dataUrl,
+      caption: sanitizeText(caption, 48, 'NilfCon 2027 Hatırası'),
+      createdAt: nowMs,
+    };
+    this.memoryPhotos.unshift(photo);
+    if (this.memoryPhotos.length > 12) this.memoryPhotos.length = 12;
+    return photo;
+  }
+
+  getMemoryPhotos(): MemoryPhoto[] {
+    return [...this.memoryPhotos];
+  }
+
+  startHalay(playerId: string): PlayerState | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+    player.halayLeaderId = player.id;
+    player.activeDance = 'halay';
+    return this.clonePlayer(player);
+  }
+
+  joinHalay(playerId: string, leaderId: string): PlayerState | null {
+    const player = this.playersById.get(playerId);
+    const leader = this.playersById.get(leaderId);
+    if (!player || !leader) return null;
+    player.halayLeaderId = leader.halayLeaderId || leader.id;
+    player.activeDance = 'halay';
+    return this.clonePlayer(player);
+  }
+
+  leaveHalay(playerId: string): PlayerState | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+    player.halayLeaderId = null;
+    if (player.activeDance === 'halay') player.activeDance = null;
+    return this.clonePlayer(player);
+  }
+
+  joinRaffle(playerId: string, nowMs: number = Date.now()): RaffleState {
+    const player = this.playersById.get(playerId);
+    if (!player) return { ...this.raffleState };
+    if (this.raffleState.status === 'idle' || this.raffleState.status === 'done') {
+      this.raffleState = {
+        status: 'open',
+        participants: [],
+        winnerId: null,
+        winnerName: null,
+        prizeLabel: 'NilfCon Sürpriz Yılbaşı Sandığı (+50 Bilet)',
+        updatedAt: nowMs,
+      };
+    }
+    if (!this.raffleState.participants.some((p) => p.playerId === playerId)) {
+      this.raffleState.participants.push({ playerId, name: player.name });
+      this.raffleState.updatedAt = nowMs;
+    }
+    return { ...this.raffleState, participants: [...this.raffleState.participants] };
+  }
+
+  drawRaffle(nowMs: number = Date.now()): RaffleState | null {
+    if (this.raffleState.participants.length === 0) return null;
+    const idx = crypto.randomInt(0, this.raffleState.participants.length);
+    const winner = this.raffleState.participants[idx];
+    this.raffleState = {
+      ...this.raffleState,
+      status: 'done',
+      winnerId: winner.playerId,
+      winnerName: winner.name,
+      updatedAt: nowMs,
+    };
+    return { ...this.raffleState, participants: [...this.raffleState.participants] };
+  }
+
+  getRaffleState(): RaffleState {
+    return { ...this.raffleState, participants: [...this.raffleState.participants] };
+  }
+
+  startMiniEvent(kind: Exclude<PlazaMiniEventState['kind'], null>, nowMs: number = Date.now()): PlazaMiniEventState {
+    const titles: Record<Exclude<PlazaMiniEventState['kind'], null>, string> = {
+      gokart_gp: 'Karting GP Başlıyor!',
+      snowball_clash: 'Kartopu Baskını!',
+      ice_hunt: 'Buz Pisti Altın Avı!',
+      dj_dance_off: 'DJ Sahnesi Dans Kapışması!',
+    };
+    this.miniEventState = {
+      active: true,
+      kind,
+      title: titles[kind],
+      startedAtMs: nowMs,
+      endsAtMs: nowMs + 150_000,
+    };
+    return { ...this.miniEventState };
+  }
+
+  getMiniEventState(): PlazaMiniEventState {
+    return { ...this.miniEventState };
+  }
+
+  stampPassport(playerId: string, stampId: string): string[] {
+    let set = this.passportStamps.get(playerId);
+    if (!set) {
+      set = new Set<string>();
+      this.passportStamps.set(playerId, set);
+    }
+    set.add(stampId.slice(0, 32));
+    return Array.from(set);
+  }
+
+  recordLeaderboardScore(category: string, playerId: string, score: number, label: string): void {
+    const player = this.playersById.get(playerId);
+    if (!player) return;
+    const list = this.leaderboards[category] ?? [];
+    const existing = list.find((e) => e.playerId === playerId);
+    if (existing) {
+      if (score > existing.score) {
+        existing.score = score;
+        existing.label = label;
+      }
+      existing.name = player.name;
+    } else {
+      list.push({ playerId, name: player.name, score, label });
+    }
+    list.sort((a, b) => b.score - a.score);
+    this.leaderboards[category] = list.slice(0, 6);
+    if (list[0]) {
+      for (const p of this.playersById.values()) {
+        if (p.crownCategory === category && p.id !== list[0].playerId) p.crownCategory = null;
+      }
+      const leader = this.playersById.get(list[0].playerId);
+      if (leader) leader.crownCategory = category;
+    }
+  }
+
+  getLeaderboards(): Record<string, LeaderboardEntry[]> {
+    return this.leaderboards;
   }
 
   releaseDj(
@@ -621,11 +901,12 @@ export class RoomManager {
       return { ok: false, error: 'DJ kabini sende değil.', dj: this.getDjState() };
     }
 
+    // Preserve last song, YouTube URL, settings & playing state when DJ leaves!
     this.djState = {
       ...this.djState,
       activeDjId: null,
       activeDjName: null,
-      mode: 'preset',
+      activeDjPrestige: 0,
       updatedAt: nowMs,
     };
     return { ok: true, dj: this.getDjState() };
@@ -645,8 +926,23 @@ export class RoomManager {
     }
 
     const next: DJState = { ...this.djState, updatedAt: nowMs };
-    if (patch.mode === 'preset' || patch.mode === 'live') {
+    if (patch.mode === 'preset' || patch.mode === 'live' || patch.mode === 'youtube') {
       next.mode = patch.mode;
+    }
+    if (typeof patch.playbackRate === 'number' && Number.isFinite(patch.playbackRate)) {
+      next.playbackRate = clamp(patch.playbackRate, 0.75, 1.5);
+    }
+    if (typeof patch.playbackOffsetSec === 'number' && Number.isFinite(patch.playbackOffsetSec)) {
+      next.playbackOffsetSec = Math.max(0, patch.playbackOffsetSec);
+      next.playbackStartedAtMs = nowMs;
+    }
+    if (typeof patch.isPlaying === 'boolean' && patch.isPlaying !== this.djState.isPlaying) {
+      if (patch.isPlaying) {
+        next.playbackStartedAtMs = nowMs;
+      } else {
+        const elapsed = Math.max(0, (nowMs - this.djState.playbackStartedAtMs) / 1000) * this.djState.playbackRate;
+        next.playbackOffsetSec = this.djState.playbackOffsetSec + elapsed;
+      }
     }
     if (typeof patch.trackId === 'string' && ALLOWED_TRACK_IDS.has(patch.trackId)) {
       next.trackId = patch.trackId;

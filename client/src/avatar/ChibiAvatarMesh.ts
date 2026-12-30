@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { AnimationState, AvatarConfig } from '@nilfcon/shared';
+import type { AnimationState, AvatarConfig, DanceType } from '@nilfcon/shared';
 
 function disposeObjectTree(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
@@ -52,10 +52,17 @@ export class ChibiAvatarMesh {
 
   private config: AvatarConfig;
   private animState: AnimationState = 'idle';
+  private danceStyle: DanceType | null = null;
   private equippedItemId: string | null = null;
   private flashlightOn = false;
   private speaking = false;
   private frozen = false;
+  private onScooter = false;
+  private djMode = false;
+  private hasCrown = false;
+  private lastGroupRotY = 0;
+  private scooterLean = 0;
+  private scooterWheelAngle = 0;
 
   // Rig pivots
   private rootBob = new THREE.Group();
@@ -77,6 +84,32 @@ export class ChibiAvatarMesh {
   private leftItemGroup = new THREE.Group();
   private freezeShell: THREE.Mesh | null = null;
 
+  // Always-on contact blob shadow disc
+  private contactShadow: THREE.Mesh;
+  private contactShadowTex: THREE.CanvasTexture;
+
+  // Zero-stutter cached item meshes & persistent pre-allocated lights
+  private itemMeshCache = new Map<string, THREE.Object3D>();
+  private itemSharedMats: {
+    gold: THREE.MeshStandardMaterial;
+    dark: THREE.MeshStandardMaterial;
+    red: THREE.MeshStandardMaterial;
+    cream: THREE.MeshStandardMaterial;
+    green: THREE.MeshStandardMaterial;
+    wood: THREE.MeshStandardMaterial;
+  };
+  private readonly persistentFlashlightSpot: THREE.SpotLight;
+  private readonly persistentFlashlightTarget: THREE.Object3D;
+  private readonly persistentGlowLight: THREE.PointLight;
+
+  // Pre-built toggleable attachments
+  private scooterGroup = new THREE.Group();
+  private scooterFrontWheel = new THREE.Group();
+  private scooterRearWheel = new THREE.Group();
+  private djHeadphonesGroup = new THREE.Group();
+  private crownGroup = new THREE.Group();
+  private handkerchiefPivot = new THREE.Group();
+
   // Dynamic face canvas
   private faceCanvas: HTMLCanvasElement;
   private faceTexture: THREE.CanvasTexture;
@@ -89,9 +122,6 @@ export class ChibiAvatarMesh {
   // Special item dynamic refs
   private recLedMat: THREE.MeshStandardMaterial | null = null;
   private sparklerTipMesh: THREE.Mesh | null = null;
-  private sparklerLight: THREE.PointLight | null = null;
-  private flashlightSpot: THREE.SpotLight | null = null;
-  private flashlightTarget: THREE.Object3D | null = null;
   private flashlightLensMat: THREE.MeshStandardMaterial | null = null;
   private flashlightCone: THREE.Mesh | null = null;
 
@@ -169,6 +199,7 @@ export class ChibiAvatarMesh {
     const facePatch = new THREE.Mesh(facePatchGeo, this.faceMaterial);
     facePatch.position.set(0, 0.42, 0);
     facePatch.scale.set(1.04, 0.94, 0.98);
+    facePatch.userData.noShadow = true;
     this.headPivot.add(facePatch);
 
     // Cute tiny rounded ears
@@ -176,19 +207,30 @@ export class ChibiAvatarMesh {
     this.earLeft = new THREE.Mesh(earGeo, this.skinMaterial);
     this.earLeft.position.set(-0.47, 0.4, 0.02);
     this.earLeft.scale.set(0.65, 1.0, 0.85);
+    this.earLeft.castShadow = true;
+    this.earLeft.receiveShadow = true;
     this.earRight = new THREE.Mesh(earGeo, this.skinMaterial);
     this.earRight.position.set(0.47, 0.4, 0.02);
     this.earRight.scale.set(0.65, 1.0, 0.85);
+    this.earRight.castShadow = true;
+    this.earRight.receiveShadow = true;
     this.headPivot.add(this.earLeft, this.earRight);
 
     // Subtle 3D button nose
     const nose = new THREE.Mesh(new THREE.SphereGeometry(0.044, 14, 10), this.skinMaterial);
     nose.position.set(0, 0.36, 0.465);
     nose.scale.set(1.1, 0.82, 0.72);
+    nose.castShadow = true;
+    nose.receiveShadow = true;
     this.headPivot.add(nose);
 
     // Head accessory groups
     this.headPivot.add(this.beardGroup, this.glassesGroup, this.hairGroup, this.hatGroup);
+
+    // Pre-built DJ studio headphones & floating golden mini crown
+    this.buildDjHeadphones();
+    this.buildCrown();
+    this.headPivot.add(this.djHeadphonesGroup, this.crownGroup);
 
     // Attach hand sockets inside arms
     this.rightHandSocket.position.set(0.03, -0.34, 0.06);
@@ -197,6 +239,48 @@ export class ChibiAvatarMesh {
     this.leftArmPivot.add(this.leftHandSocket);
     this.rightHandSocket.add(this.rightItemGroup);
     this.leftHandSocket.add(this.leftItemGroup);
+
+    // Shared materials for cached handheld item meshes
+    this.itemSharedMats = {
+      gold: makeStd('#D4A259', 0.28, 0.86),
+      dark: makeStd('#262B33', 0.5, 0.25),
+      red: makeStd('#C24136', 0.55, 0.1),
+      cream: makeStd('#F4EFE6', 0.8),
+      green: makeStd('#2D5447', 0.65, 0.08),
+      wood: makeStd('#8D5A34', 0.78),
+    };
+
+    // Pre-allocate ONE persistent SpotLight (flashlight) and ONE persistent PointLight (glow/sparkler)
+    // Intensity starts at 0 and lights are NEVER added/removed/disposed when switching items!
+    this.persistentFlashlightSpot = new THREE.SpotLight('#FFF1C7', 0, 18, Math.PI * 0.22, 0.48, 1.35);
+    this.persistentFlashlightSpot.position.set(0.04, 0.0, 0.32);
+    this.persistentFlashlightTarget = new THREE.Object3D();
+    this.persistentFlashlightTarget.position.set(0.04, -0.2, 8.14);
+    this.persistentFlashlightSpot.target = this.persistentFlashlightTarget;
+    this.rightHandSocket.add(this.persistentFlashlightSpot, this.persistentFlashlightTarget);
+
+    this.persistentGlowLight = new THREE.PointLight('#FFC966', 0, 6.0, 2);
+    this.persistentGlowLight.position.set(0.02, 0.32, 0.16);
+    this.rightHandSocket.add(this.persistentGlowLight);
+
+    // Pre-built fluttering white handkerchief for Halay dance
+    this.buildHalayHandkerchief();
+    this.rightHandSocket.add(this.handkerchiefPivot);
+
+    // Pre-warm core item meshes so even the very first switch takes 0ms with zero stutter
+    for (const coreId of ['el_feneri', 'el_kamerasi', 'maytap', 'cay', 'cekirdek', 'salep', 'mini_fisek', 'konfeti']) {
+      this.getOrCreateItemMesh(coreId).visible = false;
+    }
+
+    // Soft radial-gradient contact blob shadow disc (always-on in every quality mode)
+    const { mesh: shadowMesh, tex: shadowTex } = this.createContactShadow();
+    this.contactShadow = shadowMesh;
+    this.contactShadowTex = shadowTex;
+    this.group.add(this.contactShadow);
+
+    // Pre-built mounted 3D electric scooter (hidden by default)
+    this.buildMountedScooter();
+    this.group.add(this.scooterGroup);
 
     // Frozen icy shell (shown when hit by snowball)
     const freezeGeo = new THREE.CylinderGeometry(0.56, 0.62, 1.56, 10);
@@ -220,6 +304,291 @@ export class ChibiAvatarMesh {
     this.redrawFace(false, false, false);
   }
 
+  private createContactShadow(): { mesh: THREE.Mesh; tex: THREE.CanvasTexture } {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(12, 14, 18, 0.56)');
+      grad.addColorStop(0.45, 'rgba(12, 14, 18, 0.30)');
+      grad.addColorStop(0.78, 'rgba(12, 14, 18, 0.08)');
+      grad.addColorStop(1, 'rgba(12, 14, 18, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.92,
+    });
+    const geo = new THREE.CircleGeometry(0.58, 28);
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(0, 0.025, 0.02);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.renderOrder = 1;
+    mesh.userData.noShadow = true;
+    return { mesh, tex };
+  }
+
+  private buildMountedScooter(): void {
+    const g = this.scooterGroup;
+    g.visible = false;
+
+    const frameMat = makeStd('#1C2128', 0.38, 0.78);
+    const deckMat = makeStd('#2D5447', 0.45, 0.22);
+    const gripMat = makeStd('#14171C', 0.92, 0.04);
+    const brassMat = makeStd('#D4A259', 0.25, 0.88);
+    const redAccent = makeStd('#C24136', 0.45, 0.2);
+    const tireMat = makeStd('#181B20', 0.88, 0.05);
+    const creamMat = makeStd('#F4EFE6', 0.5, 0.1);
+
+    // Main painted deck + dark grip tape top
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.068, 1.12), deckMat);
+    deck.position.set(0, 0.16, 0.0);
+    g.add(deck);
+
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.015, 0.96), gripMat);
+    grip.position.set(0, 0.198, -0.02);
+    g.add(grip);
+
+    // Side brushed brass trim rails
+    for (const sx of [-0.185, 0.185]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.04, 1.02), brassMat);
+      rail.position.set(sx, 0.16, 0);
+      g.add(rail);
+    }
+
+    // Two spinning wheels (front & rear)
+    const buildWheel = (pivot: THREE.Group, zPos: number): void => {
+      pivot.position.set(0, 0.145, zPos);
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.082, 20), tireMat);
+      tire.rotation.z = Math.PI / 2;
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.086, 14), brassMat);
+      rim.rotation.z = Math.PI / 2;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.096, 10), frameMat);
+      hub.rotation.z = Math.PI / 2;
+      // Spoke bar so wheel rotation reads clearly!
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.17, 0.026), frameMat);
+      const spoke2 = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.026, 0.17), frameMat);
+      pivot.add(tire, rim, hub, spoke, spoke2);
+      g.add(pivot);
+    };
+    buildWheel(this.scooterFrontWheel, 0.50);
+    buildWheel(this.scooterRearWheel, -0.50);
+
+    // Rear fender + crimson brake LED bar
+    const rearFender = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.168, 0.168, 0.11, 14, 1, true, 0, Math.PI * 0.9),
+      frameMat
+    );
+    rearFender.rotation.z = Math.PI / 2;
+    rearFender.rotation.x = -Math.PI * 0.45;
+    rearFender.position.set(0, 0.15, -0.50);
+    rearFender.material.side = THREE.DoubleSide;
+    g.add(rearFender);
+
+    const brakeLed = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.04, 0.03),
+      makeStd('#E04338', 0.2, 0.1, { emissive: '#FF3B2F', emissiveIntensity: 2.0 })
+    );
+    brakeLed.position.set(0, 0.23, -0.62);
+    g.add(brakeLed);
+
+    // Folding neck collar + angled stem column
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.064, 0.14, 12), brassMat);
+    collar.position.set(0, 0.26, 0.47);
+    collar.rotation.x = -0.18;
+    g.add(collar);
+
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.04, 0.94, 12), frameMat);
+    stem.position.set(0, 0.69, 0.39);
+    stem.rotation.x = -0.18;
+    g.add(stem);
+
+    // Compact brass dash screen
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.08), frameMat);
+    dash.position.set(0, 1.13, 0.31);
+    dash.rotation.x = -0.35;
+    const screen = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.012, 0.055),
+      makeStd('#F4EFE6', 0.2, 0.1, { emissive: '#D4A259', emissiveIntensity: 0.7 })
+    );
+    screen.position.set(0, 1.158, 0.305);
+    screen.rotation.x = -0.35;
+    g.add(dash, screen);
+
+    // Wide handlebar + ergonomic terracotta grips
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.68, 12), frameMat);
+    bar.rotation.z = Math.PI / 2;
+    bar.position.set(0, 1.11, 0.31);
+    g.add(bar);
+    for (const gx of [-0.29, 0.29]) {
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.15, 10), redAccent);
+      grip.rotation.z = Math.PI / 2;
+      grip.position.set(gx, 1.11, 0.31);
+      const endCap = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.02, 10), brassMat);
+      endCap.rotation.z = Math.PI / 2;
+      endCap.position.set(gx + Math.sign(gx) * 0.08, 1.11, 0.31);
+      g.add(grip, endCap);
+    }
+
+    // Warm front headlight housing + lens + soft beam cone mesh
+    const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.048, 0.08, 12), brassMat);
+    housing.rotation.x = Math.PI / 2;
+    housing.position.set(0, 1.03, 0.38);
+    const lens = new THREE.Mesh(
+      new THREE.CircleGeometry(0.05, 14),
+      makeStd(creamMat.color.getHex(), 0.1, 0.05, { emissive: '#FFE8A3', emissiveIntensity: 2.2 })
+    );
+    lens.position.set(0, 1.03, 0.422);
+    g.add(housing, lens);
+
+    const coneGeo = new THREE.ConeGeometry(0.72, 2.8, 16, 1, true);
+    coneGeo.translate(0, -1.4, 0);
+    coneGeo.rotateX(-Math.PI / 2);
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: '#FFEBB5',
+      transparent: true,
+      opacity: 0.12,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const cone = new THREE.Mesh(coneGeo, coneMat);
+    cone.position.set(0, 1.03, 0.43);
+    cone.rotation.x = 0.24;
+    cone.userData.noShadow = true;
+    g.add(cone);
+
+    this.enableShadowsRecursively(g);
+  }
+
+  private buildDjHeadphones(): void {
+    const g = this.djHeadphonesGroup;
+    g.visible = false;
+
+    const charcoalMat = makeStd('#1C2128', 0.42, 0.38);
+    const brassMat = makeStd('#D4A259', 0.24, 0.88);
+    const padMat = makeStd('#F4EFE6', 0.86, 0.04);
+    const glowAccent = makeStd('#D4A259', 0.2, 0.5, { emissive: '#D4A259', emissiveIntensity: 0.85 });
+
+    // Oversized studio headband arch wrapping cleanly over chibi head
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(0.535, 0.046, 12, 28, Math.PI), charcoalMat);
+    arch.position.set(0, 0.44, 0);
+    arch.scale.set(1.04, 0.99, 1);
+    g.add(arch);
+
+    const cushionTop = new THREE.Mesh(new THREE.TorusGeometry(0.505, 0.03, 8, 22, Math.PI * 0.65), padMat);
+    cushionTop.position.set(0, 0.44, 0);
+    cushionTop.rotation.z = Math.PI * 0.175;
+    g.add(cushionTop);
+
+    for (const side of [-1, 1]) {
+      // Brass swivel yoke
+      const yoke = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.14, 0.055), brassMat);
+      yoke.position.set(side * 0.55, 0.49, 0.02);
+      g.add(yoke);
+
+      // Oversized round earcup shell
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.145, 0.09, 20), charcoalMat);
+      cup.rotation.z = Math.PI / 2;
+      cup.position.set(side * 0.545, 0.38, 0.02);
+      g.add(cup);
+
+      // Cream ear cushion pad against head
+      const pad = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.038, 10, 20), padMat);
+      pad.rotation.y = Math.PI / 2;
+      pad.position.set(side * 0.495, 0.38, 0.02);
+      g.add(pad);
+
+      // Outer brushed brass ring + glowing trim disc
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.018, 8, 20), brassMat);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(side * 0.592, 0.38, 0.02);
+      g.add(ring);
+
+      const plate = new THREE.Mesh(new THREE.CircleGeometry(0.088, 18), glowAccent);
+      plate.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      plate.position.set(side * 0.596, 0.38, 0.02);
+      g.add(plate);
+    }
+
+    this.enableShadowsRecursively(g);
+  }
+
+  private buildCrown(): void {
+    const g = this.crownGroup;
+    g.visible = false;
+    g.position.set(0, 1.24, 0);
+
+    const goldMat = makeStd('#D4A259', 0.2, 0.92, { emissive: '#D4A259', emissiveIntensity: 0.42 });
+    const rubyMat = makeStd('#C24136', 0.18, 0.3, { emissive: '#C24136', emissiveIntensity: 0.3 });
+    const emeraldMat = makeStd('#2D5447', 0.18, 0.3, { emissive: '#2D5447', emissiveIntensity: 0.3 });
+
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.21, 0.12, 18, 1, true), goldMat);
+    band.material.side = THREE.DoubleSide;
+    g.add(band);
+
+    const rimBottom = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.018, 8, 20), goldMat);
+    rimBottom.rotation.x = Math.PI / 2;
+    rimBottom.position.y = -0.055;
+    g.add(rimBottom);
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.15, 6), goldMat);
+      spire.position.set(Math.cos(ang) * 0.225, 0.11, Math.sin(ang) * 0.225);
+      const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), goldMat);
+      pearl.position.set(Math.cos(ang) * 0.225, 0.195, Math.sin(ang) * 0.225);
+      const gem = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), i % 2 === 0 ? rubyMat : emeraldMat);
+      gem.position.set(Math.cos(ang) * 0.235, 0.0, Math.sin(ang) * 0.235);
+      g.add(spire, pearl, gem);
+    }
+
+    // Subtle floating brass halo underneath
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.28, 0.008, 6, 28),
+      makeStd('#FFE8A3', 0.2, 0.5, { emissive: '#D4A259', emissiveIntensity: 0.9 })
+    );
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = -0.1;
+    g.add(halo);
+  }
+
+  private buildHalayHandkerchief(): void {
+    const p = this.handkerchiefPivot;
+    p.visible = false;
+    p.position.set(0.04, 0.02, 0.08);
+
+    const clothMat = makeStd('#F4EFE6', 0.85, 0.02, { side: THREE.DoubleSide });
+    const trimMat = makeStd('#D4A259', 0.4, 0.6, { side: THREE.DoubleSide });
+
+    const corner = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.28), clothMat);
+    corner.position.set(0, -0.14, 0);
+    corner.rotation.x = 0.25;
+    p.add(corner);
+
+    const hem = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.024, 0.01), trimMat);
+    hem.position.set(0, -0.27, 0.035);
+    p.add(hem);
+  }
+
+  private enableShadowsRecursively(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && !obj.userData.noShadow) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+  }
+
   public updateConfig(config: AvatarConfig): void {
     this.config = { ...config };
     this.rebuildAppearance();
@@ -228,6 +597,38 @@ export class ChibiAvatarMesh {
 
   public setAnimation(state: AnimationState): void {
     this.animState = state;
+    this.updateAttachmentVisibility();
+  }
+
+  public setOnScooter(active: boolean): void {
+    this.onScooter = active;
+    if (!active) this.scooterLean = 0;
+    this.updateAttachmentVisibility();
+  }
+
+  public setDjMode(active: boolean): void {
+    this.djMode = active;
+    this.updateAttachmentVisibility();
+  }
+
+  public setCrown(active: boolean): void {
+    this.hasCrown = active;
+    this.crownGroup.visible = active;
+  }
+
+  public setDanceStyle(dance: DanceType | null): void {
+    this.danceStyle = dance;
+    this.updateAttachmentVisibility();
+  }
+
+  private updateAttachmentVisibility(): void {
+    this.scooterGroup.visible = this.onScooter || this.animState === 'scooter';
+    this.djHeadphonesGroup.visible = this.djMode || this.animState === 'dj';
+    const isHalay =
+      this.animState === 'emote_halay' ||
+      (this.danceStyle === 'halay' &&
+        (this.animState === 'emote_dance' || this.animState === 'idle'));
+    this.handkerchiefPivot.visible = isHalay;
   }
 
   public setSpeaking(active: boolean): void {
@@ -249,7 +650,7 @@ export class ChibiAvatarMesh {
   public setEquippedItem(itemId: string | null): void {
     if (this.equippedItemId === itemId) return;
     this.equippedItemId = itemId;
-    this.rebuildEquippedItem();
+    this.switchEquippedItemZeroStutter(itemId);
   }
 
   public getWorldHandPosition(hand: 'right' | 'left' = 'right', target?: THREE.Vector3): THREE.Vector3 {
@@ -303,6 +704,9 @@ export class ChibiAvatarMesh {
     this.buildGlasses();
     this.buildHair();
     this.buildHat();
+
+    // Ensure every body/head/hat/outfit/leg/arm/scarf/back mesh casts & receives shadows
+    this.enableShadowsRecursively(this.bodyPivot);
   }
 
   private buildLegsAndBoots(): void {
@@ -1409,26 +1813,58 @@ export class ChibiAvatarMesh {
     this.faceTexture.needsUpdate = true;
   }
 
-  private rebuildEquippedItem(): void {
-    this.clearGroup(this.rightItemGroup);
-    this.clearGroup(this.leftItemGroup);
-    this.recLedMat = null;
-    this.sparklerTipMesh = null;
-    this.sparklerLight = null;
-    this.flashlightSpot = null;
-    this.flashlightTarget = null;
-    this.flashlightLensMat = null;
-    this.flashlightCone = null;
+  private switchEquippedItemZeroStutter(id: string | null): void {
+    // Toggle visibility only on cached meshes — ZERO allocation, ZERO light add/remove, ZERO shader recompile!
+    for (const obj of this.itemMeshCache.values()) {
+      obj.visible = false;
+    }
 
-    const id = this.equippedItemId;
-    if (!id) return;
+    if (id) {
+      const mesh = this.getOrCreateItemMesh(id);
+      mesh.visible = true;
+    }
 
-    const goldMat = makeStd('#D4A259', 0.28, 0.86);
-    const darkMat = makeStd('#262B33', 0.5, 0.25);
-    const redMat = makeStd('#C24136', 0.55, 0.1);
-    const creamMat = makeStd('#F4EFE6', 0.8);
-    const greenMat = makeStd('#2D5447', 0.65, 0.08);
-    const woodMat = makeStd('#8D5A34', 0.78);
+    // Update persistent pre-allocated glow light parameters (never added/removed)
+    if (id === 'maytap') {
+      this.persistentGlowLight.color.set('#FFC966');
+      this.persistentGlowLight.position.set(0.02, 0.36, 0.16);
+      this.persistentGlowLight.distance = 5.5;
+      this.persistentGlowLight.intensity = 1.4;
+    } else if (id === 'glowstick') {
+      this.persistentGlowLight.color.set('#F4A261');
+      this.persistentGlowLight.position.set(0.02, 0.18, 0.12);
+      this.persistentGlowLight.distance = 4.2;
+      this.persistentGlowLight.intensity = 0.85;
+    } else if (id === 'el_isiticisi') {
+      this.persistentGlowLight.color.set('#FF8844');
+      this.persistentGlowLight.position.set(0.02, 0.04, 0.12);
+      this.persistentGlowLight.distance = 3.0;
+      this.persistentGlowLight.intensity = 0.55;
+    } else if (id === 'mini_fisek') {
+      this.persistentGlowLight.color.set('#FF9E44');
+      this.persistentGlowLight.position.set(0.02, 0.30, 0.12);
+      this.persistentGlowLight.distance = 4.5;
+      this.persistentGlowLight.intensity = 0.45;
+    } else {
+      this.persistentGlowLight.intensity = 0;
+    }
+
+    this.applyFlashlightVisuals();
+  }
+
+  private getOrCreateItemMesh(id: string): THREE.Object3D {
+    const cached = this.itemMeshCache.get(id);
+    if (cached) return cached;
+
+    const itemRoot = new THREE.Group();
+    const {
+      gold: goldMat,
+      dark: darkMat,
+      red: redMat,
+      cream: creamMat,
+      green: greenMat,
+      wood: woodMat,
+    } = this.itemSharedMats;
 
     switch (id) {
       case 'el_kamerasi': {
@@ -1457,7 +1893,7 @@ export class ChibiAvatarMesh {
         recLed.position.set(0.06, 0.055, 0.135);
         cam.add(recLed);
         cam.position.set(0.04, 0.02, 0.16);
-        this.rightItemGroup.add(cam);
+        itemRoot.add(cam);
         break;
       }
       case 'el_feneri': {
@@ -1474,15 +1910,7 @@ export class ChibiAvatarMesh {
         lens.position.set(0, 0, 0.166);
         torch.add(lens);
 
-        // Real SpotLight!
-        const spot = new THREE.SpotLight('#FFF1C7', 0, 18, Math.PI * 0.22, 0.48, 1.35);
-        spot.position.set(0, 0, 0.18);
-        const target = new THREE.Object3D();
-        target.position.set(0, -0.2, 8);
-        torch.add(spot, target);
-        spot.target = target;
-
-        // Soft volumetric beam cone
+        // Soft volumetric beam cone (uses persistent SpotLight pre-allocated on rightHandSocket!)
         const coneGeo = new THREE.ConeGeometry(1.5, 5.2, 16, 1, true);
         coneGeo.translate(0, -2.6, 0);
         coneGeo.rotateX(-Math.PI / 2);
@@ -1497,15 +1925,12 @@ export class ChibiAvatarMesh {
         const cone = new THREE.Mesh(coneGeo, coneMat);
         cone.position.set(0, 0, 0.18);
         cone.visible = false;
+        cone.userData.noShadow = true;
         torch.add(cone);
 
-        this.flashlightSpot = spot;
-        this.flashlightTarget = target;
         this.flashlightCone = cone;
-        this.applyFlashlightVisuals();
-
         torch.position.set(0.04, 0.0, 0.14);
-        this.rightItemGroup.add(torch);
+        itemRoot.add(torch);
         break;
       }
       case 'cekirdek': {
@@ -1515,7 +1940,7 @@ export class ChibiAvatarMesh {
         const seeds = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 8), makeStd('#3A312C', 0.85));
         seeds.position.set(0.02, 0.13, 0.06);
         seeds.scale.set(1.0, 0.65, 1.0);
-        this.rightItemGroup.add(cone, seeds);
+        itemRoot.add(cone, seeds);
         break;
       }
       case 'salep':
@@ -1531,7 +1956,7 @@ export class ChibiAvatarMesh {
         );
         top.rotation.x = -Math.PI / 2;
         top.position.set(0.02, 0.112, 0.12);
-        this.rightItemGroup.add(cup, sleeve, top);
+        itemRoot.add(cup, sleeve, top);
         break;
       }
       case 'cay': {
@@ -1545,7 +1970,7 @@ export class ChibiAvatarMesh {
         const rim = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.006, 6, 16), goldMat);
         rim.rotation.x = Math.PI / 2;
         rim.position.set(0.02, 0.095, 0.12);
-        this.rightItemGroup.add(saucer, glassBottom, glassTop, rim);
+        itemRoot.add(saucer, glassBottom, glassTop, rim);
         break;
       }
       case 'kestane': {
@@ -1554,9 +1979,9 @@ export class ChibiAvatarMesh {
         for (const ox of [-0.04, 0, 0.04]) {
           const nut = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), makeStd('#5C3A21', 0.45));
           nut.position.set(0.02 + ox, 0.12, 0.12);
-          this.rightItemGroup.add(nut);
+          itemRoot.add(nut);
         }
-        this.rightItemGroup.add(bag);
+        itemRoot.add(bag);
         break;
       }
       case 'elma_sekeri': {
@@ -1564,14 +1989,14 @@ export class ChibiAvatarMesh {
         stick.position.set(0.02, 0.08, 0.12);
         const apple = new THREE.Mesh(new THREE.SphereGeometry(0.09, 14, 12), makeStd('#C92A2A', 0.12, 0.1));
         apple.position.set(0.02, 0.22, 0.12);
-        this.rightItemGroup.add(stick, apple);
+        itemRoot.add(stick, apple);
         break;
       }
       case 'kurabiye': {
         const cookie = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.028, 12), makeStd('#B87B44', 0.85));
         cookie.rotation.x = Math.PI * 0.4;
         cookie.position.set(0.02, 0.05, 0.14);
-        this.rightItemGroup.add(cookie);
+        itemRoot.add(cookie);
         break;
       }
       case 'yilbasi_pastasi': {
@@ -1581,7 +2006,7 @@ export class ChibiAvatarMesh {
         slice.position.set(0.02, 0.035, 0.13);
         const berry = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), redMat);
         berry.position.set(0.02, 0.1, 0.13);
-        this.rightItemGroup.add(plate, slice, berry);
+        itemRoot.add(plate, slice, berry);
         break;
       }
       case 'maytap': {
@@ -1593,9 +2018,8 @@ export class ChibiAvatarMesh {
           makeStd('#FFF3C4', 0.1, 0, { emissive: '#FFB703', emissiveIntensity: 3.0 })
         );
         this.sparklerTipMesh.position.set(0.02, 0.36, 0.15);
-        this.sparklerLight = new THREE.PointLight('#FFC966', 1.4, 5.5, 2);
-        this.sparklerLight.position.set(0.02, 0.36, 0.16);
-        this.rightItemGroup.add(stick, this.sparklerTipMesh, this.sparklerLight);
+        // Uses persistentGlowLight pre-allocated on rightHandSocket!
+        itemRoot.add(stick, this.sparklerTipMesh);
         break;
       }
       case 'konfeti': {
@@ -1605,7 +2029,7 @@ export class ChibiAvatarMesh {
         const band = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.052, 0.08, 14), redMat);
         band.rotation.x = Math.PI * 0.38;
         band.position.set(0.02, 0.07, 0.17);
-        this.rightItemGroup.add(tube, band);
+        itemRoot.add(tube, band);
         break;
       }
       case 'mini_fisek': {
@@ -1613,20 +2037,20 @@ export class ChibiAvatarMesh {
         body.position.set(0.02, 0.1, 0.1);
         const cone = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.11, 12), goldMat);
         cone.position.set(0.02, 0.28, 0.1);
-        this.rightItemGroup.add(body, cone);
+        itemRoot.add(body, cone);
         break;
       }
       case 'parti_dudugu': {
         const horn = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.24, 12), goldMat);
         horn.rotation.x = -Math.PI / 2;
         horn.position.set(0.02, 0.02, 0.16);
-        this.rightItemGroup.add(horn);
+        itemRoot.add(horn);
         break;
       }
       case 'kartopu_paketi': {
         const ball = new THREE.Mesh(new THREE.SphereGeometry(0.095, 14, 12), makeStd('#F2F7FB', 0.88));
         ball.position.set(0.02, 0.02, 0.12);
-        this.rightItemGroup.add(ball);
+        itemRoot.add(ball);
         break;
       }
       case 'kar_spreyi': {
@@ -1634,7 +2058,7 @@ export class ChibiAvatarMesh {
         can.position.set(0.02, 0.04, 0.1);
         const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.045, 12), creamMat);
         cap.position.set(0.02, 0.16, 0.1);
-        this.rightItemGroup.add(can, cap);
+        itemRoot.add(can, cap);
         break;
       }
       case 'glowstick': {
@@ -1643,7 +2067,7 @@ export class ChibiAvatarMesh {
           makeStd('#FFE5B4', 0.15, 0, { emissive: '#F4A261', emissiveIntensity: 2.2 })
         );
         stick.position.set(0.02, 0.14, 0.1);
-        this.rightItemGroup.add(stick);
+        itemRoot.add(stick);
         break;
       }
       case 'megafon': {
@@ -1654,7 +2078,7 @@ export class ChibiAvatarMesh {
         horn.position.set(0.02, 0.06, 0.22);
         const rim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.018, 8, 20), goldMat);
         rim.position.set(0.02, 0.06, 0.375);
-        this.rightItemGroup.add(handle, horn, rim);
+        itemRoot.add(handle, horn, rim);
         break;
       }
       case 'durbun': {
@@ -1664,7 +2088,7 @@ export class ChibiAvatarMesh {
           barrel.position.set(0.02 + ox, 0.02, 0.14);
           const ring = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.008, 6, 14), goldMat);
           ring.position.set(0.02 + ox, 0.02, 0.225);
-          this.rightItemGroup.add(barrel, ring);
+          itemRoot.add(barrel, ring);
         }
         break;
       }
@@ -1679,7 +2103,7 @@ export class ChibiAvatarMesh {
         gGroup.add(body, hole, neck);
         gGroup.position.set(-0.18, 0.02, 0.22);
         gGroup.rotation.z = -0.82;
-        this.rightItemGroup.add(gGroup);
+        itemRoot.add(gGroup);
         break;
       }
       case 'darbuka': {
@@ -1690,7 +2114,7 @@ export class ChibiAvatarMesh {
         const skin = new THREE.Mesh(new THREE.CircleGeometry(0.12, 16), creamMat);
         skin.rotation.x = -Math.PI / 2;
         skin.position.set(-0.14, 0.142, 0.18);
-        this.rightItemGroup.add(top, bottom, skin);
+        itemRoot.add(top, bottom, skin);
         break;
       }
       case 'semsiye': {
@@ -1706,7 +2130,7 @@ export class ChibiAvatarMesh {
         const trim = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.018, 6, 22), redMat);
         trim.rotation.x = Math.PI / 2;
         trim.position.set(0.02, 0.94, 0.08);
-        this.rightItemGroup.add(shaft, canopy, tip, trim);
+        itemRoot.add(shaft, canopy, tip, trim);
         break;
       }
       case 'pusula': {
@@ -1716,7 +2140,7 @@ export class ChibiAvatarMesh {
         const dial = new THREE.Mesh(new THREE.CircleGeometry(0.058, 16), creamMat);
         dial.rotation.x = -Math.PI * 0.22;
         dial.position.set(0.02, 0.046, 0.125);
-        this.rightItemGroup.add(caseMesh, dial);
+        itemRoot.add(caseMesh, dial);
         break;
       }
       case 'tripod_seti': {
@@ -1724,7 +2148,7 @@ export class ChibiAvatarMesh {
         legBase.position.set(0.02, 0.04, 0.12);
         const head = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.12), goldMat);
         head.position.set(0.02, 0.24, 0.12);
-        this.rightItemGroup.add(legBase, head);
+        itemRoot.add(legBase, head);
         break;
       }
       case 'hediye_paketi': {
@@ -1734,7 +2158,7 @@ export class ChibiAvatarMesh {
         rib1.position.set(-0.08, 0.04, 0.18);
         const rib2 = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.21, 0.23), goldMat);
         rib2.position.set(-0.08, 0.04, 0.18);
-        this.rightItemGroup.add(box, rib1, rib2);
+        itemRoot.add(box, rib1, rib2);
         break;
       }
       case 'el_isiticisi': {
@@ -1744,7 +2168,7 @@ export class ChibiAvatarMesh {
         );
         pad.scale.set(1.0, 0.55, 0.85);
         pad.position.set(0.02, 0.02, 0.1);
-        this.rightItemGroup.add(pad);
+        itemRoot.add(pad);
         break;
       }
       case 'altin_anahtar': {
@@ -1753,7 +2177,7 @@ export class ChibiAvatarMesh {
         shaft.position.set(0.02, 0.02, 0.14);
         const ring = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.016, 8, 14), goldMat);
         ring.position.set(0.02, 0.02, 0.02);
-        this.rightItemGroup.add(shaft, ring);
+        itemRoot.add(shaft, ring);
         break;
       }
       case 'nilfcon_rozeti': {
@@ -1762,7 +2186,7 @@ export class ChibiAvatarMesh {
         disc.position.set(0.02, 0.04, 0.12);
         const rim = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.014, 8, 16), goldMat);
         rim.position.set(0.02, 0.04, 0.12);
-        this.rightItemGroup.add(disc, rim);
+        itemRoot.add(disc, rim);
         break;
       }
       case 'mama': {
@@ -1772,34 +2196,35 @@ export class ChibiAvatarMesh {
           for (const oy of [-0.025, 0.025]) {
             const knob = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), creamMat);
             knob.position.set(0.02 + ox, 0.02 + oy, 0.12);
-            this.rightItemGroup.add(knob);
+            itemRoot.add(knob);
           }
         }
-        this.rightItemGroup.add(bone);
+        itemRoot.add(bone);
         break;
       }
       default: {
         // Fallback cute mini box for any other item (e.g. scooter_anahtari, kardan_adam_kiti, panayir_bileti)
         const fob = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.05), goldMat);
         fob.position.set(0.02, 0.02, 0.12);
-        this.rightItemGroup.add(fob);
+        itemRoot.add(fob);
         break;
       }
     }
+
+    itemRoot.visible = false;
+    this.rightItemGroup.add(itemRoot);
+    this.itemMeshCache.set(id, itemRoot);
+    return itemRoot;
   }
 
   private applyFlashlightVisuals(): void {
-    if (this.flashlightSpot) {
-      this.flashlightSpot.intensity = this.flashlightOn ? 9.5 : 0;
-    }
+    const active = this.flashlightOn && this.equippedItemId === 'el_feneri';
+    this.persistentFlashlightSpot.intensity = active ? 9.5 : 0;
     if (this.flashlightLensMat) {
-      this.flashlightLensMat.emissiveIntensity = this.flashlightOn ? 3.2 : 0;
+      this.flashlightLensMat.emissiveIntensity = active ? 3.2 : 0;
     }
     if (this.flashlightCone) {
-      this.flashlightCone.visible = this.flashlightOn;
-    }
-    if (this.flashlightTarget) {
-      this.flashlightTarget.position.set(0, -0.2, 8);
+      this.flashlightCone.visible = active;
     }
   }
 
@@ -1809,8 +2234,10 @@ export class ChibiAvatarMesh {
       this.animState === 'emote_cheer' ||
       this.animState === 'emote_halay' ||
       this.animState === 'emote_wave' ||
+      this.animState === 'emote_clap' ||
       this.animState === 'eat_seeds' ||
-      this.animState === 'drink'
+      this.animState === 'drink' ||
+      (this.danceStyle !== null && this.animState === 'idle')
     );
   }
 
@@ -1831,8 +2258,8 @@ export class ChibiAvatarMesh {
 
     const mouthOpen =
       this.speaking ||
-      this.animState === 'eat_seeds' && Math.sin(time * 12) > 0.25 ||
-      this.animState === 'drink' && Math.sin(time * 6) > 0.3;
+      (this.animState === 'eat_seeds' && Math.sin(time * 12) > 0.25) ||
+      (this.animState === 'drink' && Math.sin(time * 6) > 0.3);
     const smile = this.isHappyAnim();
 
     if (
@@ -1846,24 +2273,37 @@ export class ChibiAvatarMesh {
       this.redrawFace(this.isBlinking, mouthOpen, smile);
     }
 
-    // Dynamic REC LED blink on El Kamerası
-    if (this.recLedMat) {
+    // Dynamic REC LED blink on El Kamerası (only when equipped)
+    if (this.recLedMat && this.equippedItemId === 'el_kamerasi') {
       const pulse = Math.sin(time * 6.5) > 0 ? 2.6 : 0.25;
       this.recLedMat.emissiveIntensity = pulse;
     }
 
-    // Sizzling flicker on Yanan Maytap
-    if (this.sparklerTipMesh && this.sparklerLight) {
+    // Sizzling flicker on Yanan Maytap via persistent pre-allocated PointLight
+    if (this.equippedItemId === 'maytap' && this.sparklerTipMesh) {
       const f = 0.85 + Math.sin(time * 38) * 0.2 + Math.cos(time * 53) * 0.15;
       this.sparklerTipMesh.scale.setScalar(0.85 + (f - 0.8) * 0.9);
       this.sparklerTipMesh.rotation.y += dt * 10;
-      this.sparklerLight.intensity = 1.1 + f * 0.7;
+      this.persistentGlowLight.intensity = 1.1 + f * 0.7;
+    }
+
+    // Floating golden crown gentle bob & spin
+    if (this.hasCrown) {
+      this.crownGroup.position.y = 1.24 + Math.sin(time * 2.8) * 0.045;
+      this.crownGroup.rotation.y = time * 0.85;
     }
 
     // Freeze shell gentle shimmer
     if (this.freezeShell && this.frozen) {
       this.freezeShell.rotation.y = Math.sin(time * 1.4) * 0.04;
     }
+
+    // Track turn rate for electric scooter lean
+    let yawDelta = this.group.rotation.y - this.lastGroupRotY;
+    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    this.lastGroupRotY = this.group.rotation.y;
+    const yawRate = dt > 0.0001 ? yawDelta / dt : 0;
 
     // Reset default pose targets
     let bobY = Math.sin(time * 2.4) * 0.022;
@@ -1894,145 +2334,264 @@ export class ChibiAvatarMesh {
     }
 
     const walkAmp = Math.min(1, speed / 4.2);
+    const activeScooter = this.onScooter || this.animState === 'scooter';
 
-    switch (this.animState) {
-      case 'walk':
-      case 'run': {
-        const freq = this.animState === 'run' ? 12.5 : 8.2;
-        const swing = (this.animState === 'run' ? 0.78 : 0.56) * Math.max(0.35, walkAmp);
-        bobY = Math.abs(Math.sin(time * freq)) * (this.animState === 'run' ? 0.11 : 0.065);
-        bodyPitch = this.animState === 'run' ? 0.16 : 0.06;
-        bodyRoll = Math.sin(time * freq) * 0.055;
-        lLegX = Math.sin(time * freq) * swing;
-        rLegX = -Math.sin(time * freq) * swing;
-        lArmX = -Math.sin(time * freq) * swing * 0.72;
-        if (!this.equippedItemId) {
-          rArmX = Math.sin(time * freq) * swing * 0.72;
+    // Determine effective dance override when in dance/halay/clap/idle
+    const canApplyDanceStyle =
+      this.danceStyle !== null &&
+      (this.animState === 'emote_dance' ||
+        this.animState === 'emote_halay' ||
+        this.animState === 'emote_clap' ||
+        this.animState === 'idle');
+
+    if (activeScooter) {
+      bobY = 0.17 + Math.sin(time * 10) * 0.012;
+      bodyPitch = 0.12 + Math.min(0.08, speed * 0.01);
+      const targetLean = Math.max(-0.22, Math.min(0.22, yawRate * 0.09 * Math.min(1, speed / 3 + 0.25)));
+      this.scooterLean += (targetLean - this.scooterLean) * Math.min(1, dt * 10);
+      bodyRoll = this.scooterLean;
+      this.scooterGroup.rotation.z = this.scooterLean * 0.85;
+      lArmX = -1.06;
+      rArmX = -1.06;
+      lArmZ = -0.08;
+      rArmZ = 0.08;
+      lLegX = 0.08;
+      rLegX = -0.18;
+      headPitch = -0.06;
+      // Spin both scooter wheels proportional to forward speed!
+      this.scooterWheelAngle += dt * (speed / 0.145);
+      this.scooterFrontWheel.rotation.x = this.scooterWheelAngle;
+      this.scooterRearWheel.rotation.x = this.scooterWheelAngle;
+    } else if (canApplyDanceStyle && this.danceStyle) {
+      switch (this.danceStyle) {
+        case 'halay': {
+          bobY = Math.abs(Math.sin(time * 6.8)) * 0.095;
+          bodyRoll = Math.sin(time * 3.4) * 0.13;
+          lArmX = -1.35;
+          rArmX = -1.55 + Math.sin(time * 6.8) * 0.18;
+          lArmZ = -0.82;
+          rArmZ = 0.82 + Math.sin(time * 6.8) * 0.22;
+          lLegX = Math.sin(time * 6.8) * 0.44;
+          rLegX = -Math.sin(time * 6.8) * 0.44;
+          headYaw = Math.sin(time * 3.4) * 0.16;
+          break;
         }
-        headPitch = -bodyPitch * 0.5;
-        break;
+        case 'breakdance': {
+          const beat = time * 8.4;
+          bobY = -0.08 + Math.abs(Math.sin(beat)) * 0.16;
+          bodyPitch = 0.28 + Math.sin(beat * 0.5) * 0.14;
+          bodyRoll = Math.sin(beat * 0.5) * 0.34;
+          lArmX = -1.8 + Math.sin(beat) * 0.9;
+          rArmX = -1.8 - Math.sin(beat) * 0.9;
+          lArmZ = -0.55 - Math.cos(beat) * 0.35;
+          rArmZ = 0.55 + Math.cos(beat) * 0.35;
+          lLegX = -0.65 + Math.sin(beat) * 0.58;
+          rLegX = -0.65 - Math.sin(beat) * 0.58;
+          headPitch = -0.18;
+          headYaw = Math.cos(beat * 0.5) * 0.32;
+          break;
+        }
+        case 'robot': {
+          // Crisp quantized mechanical steps
+          const step = Math.floor(time * 4.5);
+          const odd = step % 2 === 0 ? 1 : -1;
+          bobY = (step % 4 === 0 ? 0.04 : 0);
+          bodyRoll = odd * 0.06;
+          headYaw = odd * 0.36;
+          headPitch = (step % 3 === 0 ? -0.14 : 0.08);
+          lArmX = step % 2 === 0 ? -1.52 : -0.42;
+          rArmX = step % 2 === 0 ? -0.42 : -1.52;
+          lArmZ = step % 4 < 2 ? -0.52 : -0.12;
+          rArmZ = step % 4 < 2 ? 0.12 : 0.52;
+          lLegX = odd * 0.22;
+          rLegX = -odd * 0.22;
+          break;
+        }
+        case 'disco': {
+          const g = time * 6.8;
+          bobY = Math.abs(Math.sin(g)) * 0.13;
+          bodyRoll = Math.sin(g * 0.5) * 0.2;
+          const up = Math.sin(g * 0.5) >= 0;
+          rArmX = up ? -2.45 : -0.45;
+          rArmZ = up ? 0.62 : 0.2;
+          lArmX = up ? -0.5 : -2.45;
+          lArmZ = up ? -0.25 : -0.62;
+          lLegX = Math.sin(g) * 0.3;
+          rLegX = -Math.sin(g) * 0.3;
+          headYaw = Math.sin(g * 0.5) * 0.28;
+          headPitch = -Math.abs(Math.sin(g)) * 0.1;
+          break;
+        }
+        case 'kolbasti': {
+          // Energetic rapid Black Sea folk dance!
+          const k = time * 11.2;
+          bobY = Math.abs(Math.sin(k)) * 0.14;
+          bodyRoll = Math.sin(k * 0.5) * 0.22;
+          bodyPitch = 0.08 + Math.sin(k) * 0.06;
+          lArmX = -1.65 + Math.sin(k) * 0.62;
+          rArmX = -1.65 + Math.cos(k) * 0.62;
+          lArmZ = -0.68 - Math.abs(Math.sin(k * 0.5)) * 0.35;
+          rArmZ = 0.68 + Math.abs(Math.cos(k * 0.5)) * 0.35;
+          lLegX = Math.sin(k) * 0.56;
+          rLegX = -Math.sin(k) * 0.56;
+          headYaw = Math.sin(k * 0.5) * 0.24;
+          break;
+        }
+        case 'clap': {
+          bobY = Math.abs(Math.sin(time * 8.2)) * 0.06;
+          lArmX = -1.18;
+          rArmX = -1.18;
+          lArmZ = 0.26 + Math.abs(Math.sin(time * 11.5)) * 0.22;
+          rArmZ = -0.26 - Math.abs(Math.sin(time * 11.5)) * 0.22;
+          headPitch = Math.sin(time * 8.2) * 0.08;
+          break;
+        }
       }
-      case 'jump': {
-        bobY = 0.18;
-        bodyPitch = -0.06;
-        lArmX = -1.4;
-        rArmX = -1.4;
-        lLegX = -0.35;
-        rLegX = 0.28;
-        break;
+    } else {
+      switch (this.animState) {
+        case 'walk':
+        case 'run': {
+          const freq = this.animState === 'run' ? 12.5 : 8.2;
+          const swing = (this.animState === 'run' ? 0.78 : 0.56) * Math.max(0.35, walkAmp);
+          bobY = Math.abs(Math.sin(time * freq)) * (this.animState === 'run' ? 0.11 : 0.065);
+          bodyPitch = this.animState === 'run' ? 0.16 : 0.06;
+          bodyRoll = Math.sin(time * freq) * 0.055;
+          lLegX = Math.sin(time * freq) * swing;
+          rLegX = -Math.sin(time * freq) * swing;
+          lArmX = -Math.sin(time * freq) * swing * 0.72;
+          if (!this.equippedItemId) {
+            rArmX = Math.sin(time * freq) * swing * 0.72;
+          }
+          headPitch = -bodyPitch * 0.5;
+          break;
+        }
+        case 'jump': {
+          bobY = 0.18;
+          bodyPitch = -0.06;
+          lArmX = -1.4;
+          rArmX = -1.4;
+          lLegX = -0.35;
+          rLegX = 0.28;
+          break;
+        }
+        case 'sit': {
+          bobY = -0.22;
+          lLegX = -1.35;
+          rLegX = -1.35;
+          lArmX = -0.22;
+          if (!this.equippedItemId) rArmX = -0.22;
+          break;
+        }
+        case 'skate': {
+          const glide = Math.sin(time * 3.8);
+          bobY = Math.abs(glide) * 0.04;
+          bodyRoll = glide * 0.14;
+          lArmZ = -0.58;
+          rArmZ = 0.58;
+          lLegX = glide * 0.42;
+          rLegX = -glide * 0.42;
+          break;
+        }
+        case 'eat_seeds': {
+          bobY = -0.02 + Math.sin(time * 6) * 0.012;
+          rArmX = -1.25 + Math.sin(time * 9) * 0.22;
+          headPitch = 0.1 + Math.sin(time * 9) * 0.06;
+          break;
+        }
+        case 'drink': {
+          rArmX = -1.45 + Math.sin(time * 3.5) * 0.12;
+          headPitch = -0.12;
+          break;
+        }
+        case 'emote_wave': {
+          bobY = Math.abs(Math.sin(time * 5)) * 0.04;
+          rArmX = -2.35;
+          rArmZ = 0.55 + Math.sin(time * 10) * 0.36;
+          headYaw = 0.18;
+          break;
+        }
+        case 'emote_dance': {
+          bobY = Math.abs(Math.sin(time * 7.5)) * 0.12;
+          bodyRoll = Math.sin(time * 3.75) * 0.18;
+          lArmX = -1.6 + Math.sin(time * 7.5) * 0.75;
+          rArmX = -1.6 - Math.sin(time * 7.5) * 0.75;
+          lLegX = Math.sin(time * 7.5) * 0.35;
+          rLegX = -Math.sin(time * 7.5) * 0.35;
+          headYaw = Math.sin(time * 3.75) * 0.25;
+          break;
+        }
+        case 'emote_clap': {
+          bobY = Math.abs(Math.sin(time * 8.2)) * 0.06;
+          lArmX = -1.15;
+          rArmX = -1.15;
+          lArmZ = 0.28 + Math.abs(Math.sin(time * 11)) * 0.18;
+          rArmZ = -0.28 - Math.abs(Math.sin(time * 11)) * 0.18;
+          break;
+        }
+        case 'emote_halay': {
+          bobY = Math.abs(Math.sin(time * 6.5)) * 0.09;
+          bodyRoll = Math.sin(time * 3.25) * 0.12;
+          lArmX = -1.35;
+          rArmX = -1.55 + Math.sin(time * 6.5) * 0.16;
+          lArmZ = -0.78;
+          rArmZ = 0.78 + Math.sin(time * 6.5) * 0.2;
+          lLegX = Math.sin(time * 6.5) * 0.42;
+          rLegX = -Math.sin(time * 6.5) * 0.42;
+          break;
+        }
+        case 'emote_salute': {
+          rArmX = -2.0;
+          rArmZ = -0.35;
+          headPitch = -0.05;
+          break;
+        }
+        case 'emote_cheer': {
+          bobY = Math.abs(Math.sin(time * 9.5)) * 0.16;
+          lArmX = -2.6 + Math.sin(time * 9.5) * 0.22;
+          rArmX = -2.6 - Math.sin(time * 9.5) * 0.22;
+          break;
+        }
+        case 'dj': {
+          // Smooth DJ head-bob + deck-scratch right hand + earcup/fader left hand
+          const beat = time * 8.2;
+          bobY = Math.abs(Math.sin(beat)) * 0.08;
+          bodyRoll = Math.sin(beat * 0.5) * 0.09;
+          headPitch = Math.sin(beat) * 0.16;
+          headYaw = Math.sin(beat * 0.5) * 0.14;
+          lArmX = Math.sin(beat * 0.25) > 0.2 ? -1.9 : -1.25;
+          lArmZ = Math.sin(beat * 0.25) > 0.2 ? -0.46 : -0.18;
+          rArmX = -1.1 + Math.sin(beat * 2) * 0.16;
+          rArmZ = 0.12 + Math.cos(beat * 2) * 0.18;
+          break;
+        }
+        case 'boxing': {
+          bobY = Math.abs(Math.sin(time * 9)) * 0.06;
+          bodyRoll = Math.sin(time * 4.5) * 0.1;
+          lArmX = -1.5 + Math.max(0, Math.sin(time * 11)) * -0.5;
+          rArmX = -1.5 + Math.max(0, -Math.sin(time * 11)) * -0.5;
+          break;
+        }
+        case 'kart': {
+          bobY = -0.18;
+          lLegX = -1.2;
+          rLegX = -1.2;
+          lArmX = -1.1;
+          rArmX = -1.1;
+          break;
+        }
+        case 'hold_camera': {
+          rArmX = -1.3;
+          lArmX = -1.05;
+          headPitch = -0.04;
+          break;
+        }
       }
-      case 'sit': {
-        bobY = -0.22;
-        lLegX = -1.35;
-        rLegX = -1.35;
-        lArmX = -0.22;
-        if (!this.equippedItemId) rArmX = -0.22;
-        break;
-      }
-      case 'scooter': {
-        bobY = 0.14 + Math.sin(time * 9) * 0.015;
-        bodyPitch = 0.12;
-        lArmX = -1.05;
-        rArmX = -1.05;
-        lLegX = 0.1;
-        rLegX = -0.18;
-        break;
-      }
-      case 'skate': {
-        const glide = Math.sin(time * 3.8);
-        bobY = Math.abs(glide) * 0.04;
-        bodyRoll = glide * 0.14;
-        lArmZ = -0.58;
-        rArmZ = 0.58;
-        lLegX = glide * 0.42;
-        rLegX = -glide * 0.42;
-        break;
-      }
-      case 'eat_seeds': {
-        bobY = -0.02 + Math.sin(time * 6) * 0.012;
-        rArmX = -1.25 + Math.sin(time * 9) * 0.22;
-        headPitch = 0.1 + Math.sin(time * 9) * 0.06;
-        break;
-      }
-      case 'drink': {
-        rArmX = -1.45 + Math.sin(time * 3.5) * 0.12;
-        headPitch = -0.12;
-        break;
-      }
-      case 'emote_wave': {
-        rArmX = -2.3;
-        rArmZ = 0.55 + Math.sin(time * 10) * 0.35;
-        headYaw = 0.18;
-        break;
-      }
-      case 'emote_dance': {
-        bobY = Math.abs(Math.sin(time * 7.5)) * 0.12;
-        bodyRoll = Math.sin(time * 3.75) * 0.18;
-        lArmX = -1.6 + Math.sin(time * 7.5) * 0.75;
-        rArmX = -1.6 - Math.sin(time * 7.5) * 0.75;
-        lLegX = Math.sin(time * 7.5) * 0.35;
-        rLegX = -Math.sin(time * 7.5) * 0.35;
-        headYaw = Math.sin(time * 3.75) * 0.25;
-        break;
-      }
-      case 'emote_clap': {
-        lArmX = -1.15;
-        rArmX = -1.15;
-        lArmZ = 0.28 + Math.abs(Math.sin(time * 11)) * 0.18;
-        rArmZ = -0.28 - Math.abs(Math.sin(time * 11)) * 0.18;
-        break;
-      }
-      case 'emote_halay': {
-        bobY = Math.abs(Math.sin(time * 6.5)) * 0.09;
-        bodyRoll = Math.sin(time * 3.25) * 0.12;
-        lArmX = -1.35;
-        rArmX = -1.35;
-        lArmZ = -0.78;
-        rArmZ = 0.78;
-        lLegX = Math.sin(time * 6.5) * 0.42;
-        rLegX = -Math.sin(time * 6.5) * 0.42;
-        break;
-      }
-      case 'emote_salute': {
-        rArmX = -2.0;
-        rArmZ = -0.35;
-        headPitch = -0.05;
-        break;
-      }
-      case 'emote_cheer': {
-        bobY = Math.abs(Math.sin(time * 9.5)) * 0.16;
-        lArmX = -2.6 + Math.sin(time * 9.5) * 0.22;
-        rArmX = -2.6 - Math.sin(time * 9.5) * 0.22;
-        break;
-      }
-      case 'dj': {
-        bobY = Math.abs(Math.sin(time * 8.0)) * 0.08;
-        headPitch = Math.sin(time * 8.0) * 0.14;
-        lArmX = -1.35;
-        rArmX = -1.15 + Math.sin(time * 8.0) * 0.25;
-        break;
-      }
-      case 'boxing': {
-        bobY = Math.abs(Math.sin(time * 9)) * 0.06;
-        bodyRoll = Math.sin(time * 4.5) * 0.1;
-        lArmX = -1.5 + Math.max(0, Math.sin(time * 11)) * -0.5;
-        rArmX = -1.5 + Math.max(0, -Math.sin(time * 11)) * -0.5;
-        break;
-      }
-      case 'kart': {
-        bobY = -0.18;
-        lLegX = -1.2;
-        rLegX = -1.2;
-        lArmX = -1.1;
-        rArmX = -1.1;
-        break;
-      }
-      case 'hold_camera': {
-        rArmX = -1.3;
-        lArmX = -1.05;
-        headPitch = -0.04;
-        break;
-      }
+    }
+
+    // Subtle DJ head-bob when djMode flag is enabled while idling
+    if (this.djMode && this.animState === 'idle') {
+      headPitch = Math.sin(time * 7.8) * 0.1;
+      bobY = Math.abs(Math.sin(time * 7.8)) * 0.04;
     }
 
     // Smoothly damp joints
@@ -2051,6 +2610,23 @@ export class ChibiAvatarMesh {
     this.leftLegPivot.rotation.x += (lLegX - this.leftLegPivot.rotation.x) * lerp;
     this.rightLegPivot.rotation.x += (rLegX - this.rightLegPivot.rotation.x) * lerp;
 
+    // Grounded contact blob shadow responds smoothly to jump height & scooter mode
+    const lift = Math.max(0, this.rootBob.position.y);
+    const baseScale = activeScooter ? 1.18 : Math.max(0.68, 1.0 - lift * 0.45);
+    this.contactShadow.scale.set(
+      activeScooter ? 0.96 : baseScale,
+      1,
+      activeScooter ? 1.42 : baseScale
+    );
+    const shadowMat = this.contactShadow.material as THREE.MeshBasicMaterial;
+    shadowMat.opacity = Math.max(0.32, 0.92 - lift * 0.55);
+
+    // Fluttering white handkerchief wave during Halay
+    if (this.handkerchiefPivot.visible) {
+      this.handkerchiefPivot.rotation.z = Math.sin(time * 9.5) * 0.48;
+      this.handkerchiefPivot.rotation.x = 0.25 + Math.cos(time * 7.2) * 0.28;
+    }
+
     // Fluttering scarf tail!
     if (this.scarfTailPivot) {
       const wind = Math.min(1, speed / 5);
@@ -2064,5 +2640,6 @@ export class ChibiAvatarMesh {
     this.faceTexture.dispose();
     this.faceMaterial.dispose();
     this.skinMaterial.dispose();
+    this.contactShadowTex.dispose();
   }
 }

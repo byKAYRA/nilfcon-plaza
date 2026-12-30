@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  PLAZA_SIZE,
+  PLAZA_HALF,
   POND_POSITION,
   POND_RADIUS,
   TOWER_POSITION,
@@ -10,10 +10,14 @@ import {
 import { PBRTextureFactory } from '@/engine/PBRTextureFactory';
 import type { SpatialCollision } from '@/engine/EngineCore';
 
-const GOKART_CENTER_X = -46;
-const GOKART_CENTER_Z = 38;
-const GOKART_FLAT_RX = 27.5;
-const GOKART_FLAT_RZ = 21.5;
+const TERRAIN_SIZE = 360;
+const GOKART_CENTER_X = VENUES.gokart.center.x;
+const GOKART_CENTER_Z = VENUES.gokart.center.z;
+const GOKART_FLAT_RX = 47.0;
+const GOKART_FLAT_RZ = 34.5;
+
+const MAIN_PLAZA_OUTER = 27.5;
+const TOWER_DISC_RADIUS = 11.8;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.0001, edge1 - edge0)));
@@ -31,30 +35,30 @@ function seededRandom(seed: number): () => number {
 }
 
 /**
- * Authoritative height query for the NilfCon Yılbaşı Meydanı terrain.
- * Completely flat (y = 0) inside the main plaza & venue footprints (r < 62)
- * as well as the extended GoKart GP circuit ellipse, rising into gentle
+ * Authoritative height query for the expanded 320m×320m NilfCon Yılbaşı Meydanı.
+ * Completely flat (y = 0) inside the main walkable plaza (r < 128) as well as
+ * the entire 4x Karting GP circuit runoff ellipse, rising into sculpted
  * snow-blanketed rolling hills beyond.
  */
 export function getTerrainHeight(x: number, z: number): number {
   const distOrigin = Math.hypot(x, z);
-  const baseBlend = smoothstep(62, 92, distOrigin);
+  const baseBlend = smoothstep(128, 152, distOrigin);
 
-  // Keep the entire GoKart track & runoff area flat
+  // Keep the entire 4x GoKart track & runoff area flat even near the SW edge
   const gdx = (x - GOKART_CENTER_X) / GOKART_FLAT_RX;
   const gdz = (z - GOKART_CENTER_Z) / GOKART_FLAT_RZ;
   const gDist = Math.hypot(gdx, gdz);
-  const kartBlend = smoothstep(0.95, 1.38, gDist);
+  const kartBlend = smoothstep(0.98, 1.32, gDist);
 
   const blend = baseBlend * kartBlend;
   if (blend <= 0.0001) return 0;
 
-  const wave1 = Math.sin(x * 0.042 + 0.4) * Math.cos(z * 0.038 - 0.3) * 5.2;
-  const wave2 = Math.sin((x + z) * 0.025 + 1.1) * 4.4;
-  const wave3 = Math.cos(x * 0.085 - z * 0.072) * 1.45;
-  const rimLift = smoothstep(82, 140, distOrigin) * 11.5;
+  const wave1 = Math.sin(x * 0.032 + 0.4) * Math.cos(z * 0.028 - 0.3) * 6.4;
+  const wave2 = Math.sin((x + z) * 0.019 + 1.1) * 5.2;
+  const wave3 = Math.cos(x * 0.068 - z * 0.058) * 1.8;
+  const rimLift = smoothstep(138, 185, distOrigin) * 14.0;
 
-  const hills = Math.max(0, wave1 * 0.55 + wave2 * 0.6 + wave3 * 0.35 + 4.8 + rimLift);
+  const hills = Math.max(0, wave1 * 0.55 + wave2 * 0.6 + wave3 * 0.35 + 4.6 + rimLift);
   return hills * blend;
 }
 
@@ -87,26 +91,28 @@ export class PlazaTerrain {
   constructor(collision?: SpatialCollision) {
     this.group.name = 'PlazaTerrain';
 
-    this.lanternGlassMat = new THREE.MeshStandardMaterial({
-      color: '#ffdf9e',
-      emissive: new THREE.Color('#ffaa44'),
-      emissiveIntensity: 1.6,
-      roughness: 0.25,
-      metalness: 0.05,
-      toneMapped: false,
-    });
-    this.materials.push(this.lanternGlassMat);
+    this.lanternGlassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#F4EFE6',
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 1.65,
+        roughness: 0.25,
+        metalness: 0.05,
+        toneMapped: false,
+      })
+    );
     this.nightLightMaterials.push(this.lanternGlassMat);
 
-    this.twinkleMat = new THREE.MeshStandardMaterial({
-      color: '#fff4da',
-      emissive: new THREE.Color('#ffbd59'),
-      emissiveIntensity: 1.85,
-      roughness: 0.2,
-      metalness: 0.0,
-      toneMapped: false,
-    });
-    this.materials.push(this.twinkleMat);
+    this.twinkleMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#F4EFE6',
+        emissive: new THREE.Color('#FFBE63'),
+        emissiveIntensity: 1.85,
+        roughness: 0.2,
+        metalness: 0.0,
+        toneMapped: false,
+      })
+    );
     this.nightLightMaterials.push(this.twinkleMat);
 
     this.defineWalkways();
@@ -133,48 +139,49 @@ export class PlazaTerrain {
     const pond = new THREE.Vector2(POND_POSITION.x, POND_POSITION.z);
     const tower = new THREE.Vector2(TOWER_POSITION.x, TOWER_POSITION.z);
 
-    // Grand north boulevard from pond ring up to the CountdownTower & DJ Stage
+    // Grand north boulevard from pond ring up to CountdownTower & DJ Stage
     this.walkways.push({
       from: new THREE.Vector2(0, POND_POSITION.z - POND_RADIUS),
-      to: new THREE.Vector2(0, TOWER_POSITION.z + 4.4),
-      width: 6.2,
+      to: new THREE.Vector2(0, TOWER_POSITION.z + 4.8),
+      width: 7.2,
     });
     this.walkways.push({
-      from: new THREE.Vector2(0, TOWER_POSITION.z - 4.4),
-      to: new THREE.Vector2(VENUES.dj_stage.center.x, VENUES.dj_stage.center.z + 5.8),
-      width: 5.4,
+      from: new THREE.Vector2(0, TOWER_POSITION.z - 4.8),
+      to: new THREE.Vector2(VENUES.dj_stage.center.x, VENUES.dj_stage.center.z + 8.6),
+      width: 6.4,
       venueId: 'dj_stage',
     });
 
-    // Radiating spokes from central plaza ring & tower hub to every venue
+    // Wide radiating cobblestone boulevards from pond / tower hub to every venue
     const spokeTargets: { origin: THREE.Vector2; venueId: VenueId; width: number; stopOffset: number }[] = [
-      { origin: pond, venueId: 'kahvehane', width: 4.4, stopOffset: 7.5 },
-      { origin: pond, venueId: 'iceskating', width: 4.4, stopOffset: 10.5 },
-      { origin: pond, venueId: 'arcade', width: 4.6, stopOffset: 7.2 },
-      { origin: pond, venueId: 'fairground', width: 4.0, stopOffset: 7.0 },
-      { origin: pond, venueId: 'gokart', width: 4.0, stopOffset: 16.5 },
-      { origin: tower, venueId: 'boxing', width: 3.8, stopOffset: 6.8 },
-      { origin: tower, venueId: 'snowball', width: 3.8, stopOffset: 7.6 },
+      { origin: pond, venueId: 'kahvehane', width: 5.6, stopOffset: 10.2 },
+      { origin: pond, venueId: 'iceskating', width: 5.6, stopOffset: 16.4 },
+      { origin: pond, venueId: 'arcade', width: 5.8, stopOffset: 8.6 },
+      { origin: pond, venueId: 'fairground', width: 5.2, stopOffset: 9.8 },
+      { origin: pond, venueId: 'gokart', width: 5.2, stopOffset: 38.5 },
+      { origin: tower, venueId: 'boxing', width: 5.0, stopOffset: 8.6 },
+      { origin: tower, venueId: 'snowball', width: 5.0, stopOffset: 19.2 },
     ];
 
     for (const s of spokeTargets) {
       const target = new THREE.Vector2(VENUES[s.venueId].center.x, VENUES[s.venueId].center.z);
       const dir = target.clone().sub(s.origin).normalize();
-      const startOffset = s.origin === pond ? POND_RADIUS + 0.2 : 6.0;
+      const startOffset = s.origin === pond ? POND_RADIUS + 0.15 : 6.2;
       const start = s.origin.clone().addScaledVector(dir, startOffset);
       const end = target.clone().addScaledVector(dir, -s.stopOffset);
-      this.walkways.push({
-        from: start,
-        to: end,
-        width: s.width,
-        venueId: s.venueId,
-      });
+      if (start.distanceTo(end) > 1.0) {
+        this.walkways.push({
+          from: start,
+          to: end,
+          width: s.width,
+          venueId: s.venueId,
+        });
+      }
     }
   }
 
   private buildSnowTerrain(): void {
-    const terrainSize = PLAZA_SIZE + 120; // 300x300m rolling winter bowl
-    const geo = this.trackGeo(new THREE.PlaneGeometry(terrainSize, terrainSize, 128, 128));
+    const geo = this.trackGeo(new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, 144, 144));
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -187,7 +194,7 @@ export class PlazaTerrain {
     geo.computeVertexNormals();
 
     const snowMat = this.trackMat(
-      PBRTextureFactory.createMaterial('snow', 28, 28, {
+      PBRTextureFactory.createMaterial('snow', 36, 36, {
         roughness: 0.9,
         metalness: 0.02,
       })
@@ -220,11 +227,10 @@ export class PlazaTerrain {
     );
 
     // 1. Main central cobblestone plaza ring around pond
-    const mainPlazaOuter = 22.8;
-    const ringGeo = this.trackGeo(new THREE.RingGeometry(POND_RADIUS - 0.15, mainPlazaOuter, 72, 2));
+    const ringGeo = this.trackGeo(new THREE.RingGeometry(POND_RADIUS - 0.15, MAIN_PLAZA_OUTER, 84, 2));
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = this.trackMat(
-      PBRTextureFactory.createMaterial('cobble', 9, 9, {
+      PBRTextureFactory.createMaterial('cobble', 11, 11, {
         roughness: 0.86,
         metalness: 0.04,
       })
@@ -234,8 +240,8 @@ export class PlazaTerrain {
     mainRing.receiveShadow = true;
     this.group.add(mainRing);
 
-    // Decorative inlaid brass & stone compass ring on the central plaza
-    const inlayGeo = this.trackGeo(new THREE.RingGeometry(14.1, 14.48, 72));
+    // Decorative inlaid antique brass compass ring on the central plaza
+    const inlayGeo = this.trackGeo(new THREE.RingGeometry(16.2, 16.65, 84));
     inlayGeo.rotateX(-Math.PI / 2);
     const inlay = new THREE.Mesh(inlayGeo, brassMat);
     inlay.position.set(POND_POSITION.x, 0.042, POND_POSITION.z);
@@ -243,9 +249,7 @@ export class PlazaTerrain {
     this.group.add(inlay);
 
     // Pond perimeter dressed stone curbing collar
-    const pondCurbGeo = this.trackGeo(
-      new THREE.TorusGeometry(POND_RADIUS + 0.15, 0.34, 10, 64)
-    );
+    const pondCurbGeo = this.trackGeo(new THREE.TorusGeometry(POND_RADIUS + 0.15, 0.34, 10, 64));
     pondCurbGeo.rotateX(Math.PI / 2);
     const pondCurb = new THREE.Mesh(pondCurbGeo, stoneMat);
     pondCurb.scale.set(1, 1, 0.62);
@@ -255,10 +259,10 @@ export class PlazaTerrain {
     this.group.add(pondCurb);
 
     // 2. Countdown Tower cobblestone terrace disc
-    const towerDiscGeo = this.trackGeo(new THREE.CircleGeometry(10.2, 48));
+    const towerDiscGeo = this.trackGeo(new THREE.CircleGeometry(TOWER_DISC_RADIUS, 48));
     towerDiscGeo.rotateX(-Math.PI / 2);
     const towerDiscMat = this.trackMat(
-      PBRTextureFactory.createMaterial('cobble', 4.5, 4.5, {
+      PBRTextureFactory.createMaterial('cobble', 5.5, 5.5, {
         roughness: 0.86,
         metalness: 0.04,
       })
@@ -268,16 +272,18 @@ export class PlazaTerrain {
     towerDisc.receiveShadow = true;
     this.group.add(towerDisc);
 
-    const towerRingGeo = this.trackGeo(new THREE.RingGeometry(9.6, 10.25, 48));
+    const towerRingGeo = this.trackGeo(
+      new THREE.RingGeometry(TOWER_DISC_RADIUS - 0.65, TOWER_DISC_RADIUS + 0.05, 48)
+    );
     towerRingGeo.rotateX(-Math.PI / 2);
     const towerRing = new THREE.Mesh(towerRingGeo, stoneMat);
     towerRing.position.set(TOWER_POSITION.x, 0.04, TOWER_POSITION.z);
     towerRing.receiveShadow = true;
     this.group.add(towerRing);
 
-    // 3. Radiating cobblestone walkways with dressed stone curbs
-    const curbGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 0.16, 1));
-    const curbSnowGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 0.05, 1));
+    // 3. Radiating cobblestone boulevards with dressed stone curbs
+    const curbGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 0.16, 1));
+    const curbSnowGeo = this.trackGeo(new THREE.BoxGeometry(0.36, 0.05, 1));
 
     for (const w of this.walkways) {
       const diff = w.to.clone().sub(w.from);
@@ -287,7 +293,7 @@ export class PlazaTerrain {
       const angle = Math.atan2(diff.x, diff.y);
 
       const rx = Math.max(1, Math.round(w.width * 0.55));
-      const ry = Math.max(1, Math.round(len * 0.38));
+      const ry = Math.max(1, Math.round(len * 0.36));
       const pathMat = this.trackMat(
         PBRTextureFactory.createMaterial('cobble', rx, ry, {
           roughness: 0.86,
@@ -302,10 +308,10 @@ export class PlazaTerrain {
       pathMesh.receiveShadow = true;
       this.group.add(pathMesh);
 
-      // Left & right stone curbs
+      // Left & right dressed stone curbs
       const perp = new THREE.Vector2(-diff.y, diff.x).normalize();
       for (const side of [-1, 1]) {
-        const curbOffset = (w.width / 2 + 0.14) * side;
+        const curbOffset = (w.width / 2 + 0.16) * side;
         const cx = mid.x + perp.x * curbOffset;
         const cz = mid.y + perp.y * curbOffset;
         const curb = new THREE.Mesh(curbGeo, stoneMat);
@@ -324,30 +330,30 @@ export class PlazaTerrain {
       }
     }
 
-    // Venue welcome cobble aprons so transitions feel seamless
+    // Venue welcome cobble aprons so building entrances feel grounded
     const apronIds: { id: VenueId; radius: number }[] = [
-      { id: 'kahvehane', radius: 9.8 },
-      { id: 'arcade', radius: 9.5 },
-      { id: 'fairground', radius: 9.2 },
-      { id: 'dj_stage', radius: 10.6 },
-      { id: 'boxing', radius: 8.6 },
+      { id: 'kahvehane', radius: 13.5 },
+      { id: 'arcade', radius: 13.2 },
+      { id: 'fairground', radius: 13.0 },
+      { id: 'dj_stage', radius: 14.5 },
+      { id: 'boxing', radius: 11.4 },
     ];
     for (const a of apronIds) {
       const c = VENUES[a.id].center;
-      const g = this.trackGeo(new THREE.CircleGeometry(a.radius, 36));
+      const g = this.trackGeo(new THREE.CircleGeometry(a.radius, 40));
       g.rotateX(-Math.PI / 2);
       const m = this.trackMat(
-        PBRTextureFactory.createMaterial('cobble', 4, 4, { roughness: 0.88 })
+        PBRTextureFactory.createMaterial('cobble', 5, 5, { roughness: 0.88 })
       );
       const mesh = new THREE.Mesh(g, m);
-      mesh.position.set(c.x, 0.022, c.z);
+      mesh.position.set(c.x, 0.02, c.z);
       mesh.receiveShadow = true;
       this.group.add(mesh);
     }
   }
 
   private buildCentralBalustrade(collision?: SpatialCollision): void {
-    const r = 22.8;
+    const r = MAIN_PLAZA_OUTER;
     const stoneMat = this.trackMat(
       PBRTextureFactory.createMaterial('stone_wall', 1, 1, {
         roughness: 0.84,
@@ -366,50 +372,50 @@ export class PlazaTerrain {
       })
     );
 
-    const postBaseGeo = this.trackGeo(new THREE.BoxGeometry(0.62, 0.22, 0.62));
-    const postShaftGeo = this.trackGeo(new THREE.BoxGeometry(0.46, 0.86, 0.46));
-    const postCapGeo = this.trackGeo(new THREE.BoxGeometry(0.58, 0.14, 0.58));
-    const snowCapGeo = this.trackGeo(new THREE.SphereGeometry(0.28, 8, 6));
-    const orbGeo = this.trackGeo(new THREE.SphereGeometry(0.11, 10, 8));
+    const postBaseGeo = this.trackGeo(new THREE.BoxGeometry(0.68, 0.24, 0.68));
+    const postShaftGeo = this.trackGeo(new THREE.BoxGeometry(0.5, 0.9, 0.5));
+    const postCapGeo = this.trackGeo(new THREE.BoxGeometry(0.62, 0.14, 0.62));
+    const snowCapGeo = this.trackGeo(new THREE.SphereGeometry(0.3, 8, 6));
+    const orbGeo = this.trackGeo(new THREE.SphereGeometry(0.12, 10, 8));
 
-    const postCount = 24;
+    const postCount = 28;
     for (let i = 0; i < postCount; i++) {
       const ang = (i / postCount) * Math.PI * 2;
       const x = POND_POSITION.x + Math.sin(ang) * r;
       const z = POND_POSITION.z + Math.cos(ang) * r;
 
-      // Leave generous openings wherever a walkway crosses the plaza perimeter
-      if (this.isPointOnWalkway(x, z, 1.5)) continue;
+      // Leave wide generous openings wherever a boulevard crosses the ring
+      if (this.isPointOnWalkway(x, z, 2.2)) continue;
 
       const post = new THREE.Group();
       post.position.set(x, 0, z);
       post.rotation.y = ang;
 
       const base = new THREE.Mesh(postBaseGeo, stoneMat);
-      base.position.y = 0.11;
+      base.position.y = 0.12;
       base.castShadow = true;
       base.receiveShadow = true;
       post.add(base);
 
       const shaft = new THREE.Mesh(postShaftGeo, stoneMat);
-      shaft.position.y = 0.65;
+      shaft.position.y = 0.68;
       shaft.castShadow = true;
       shaft.receiveShadow = true;
       post.add(shaft);
 
       const cap = new THREE.Mesh(postCapGeo, stoneMat);
-      cap.position.y = 1.15;
+      cap.position.y = 1.2;
       cap.castShadow = true;
       post.add(cap);
 
       const snowPuff = new THREE.Mesh(snowCapGeo, snowMat);
       snowPuff.scale.set(1.05, 0.36, 1.05);
-      snowPuff.position.y = 1.25;
+      snowPuff.position.y = 1.3;
       post.add(snowPuff);
 
       if (i % 2 === 0) {
         const orb = new THREE.Mesh(orbGeo, brassMat);
-        orb.position.y = 1.38;
+        orb.position.y = 1.44;
         post.add(orb);
       }
 
@@ -419,7 +425,7 @@ export class PlazaTerrain {
         id: `plaza_balustrade_${i}`,
         x,
         z,
-        radius: 0.42,
+        radius: 0.45,
       });
     }
   }
@@ -427,8 +433,8 @@ export class PlazaTerrain {
   private buildStreetLamps(collision?: SpatialCollision): void {
     const ironMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#20262e',
-        roughness: 0.46,
+        color: '#1C2128',
+        roughness: 0.44,
         metalness: 0.78,
       })
     );
@@ -442,101 +448,110 @@ export class PlazaTerrain {
       PBRTextureFactory.createMaterial('snow', 1, 1, { roughness: 0.9 })
     );
 
-    // Shared geometries for lamps
-    const plinthGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.32, 0.55, 8));
-    const lowerShaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 1.4, 8));
+    const plinthGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.34, 0.56, 8));
+    const lowerShaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 1.48, 8));
     const collarGeo = this.trackGeo(new THREE.TorusGeometry(0.13, 0.032, 6, 10));
-    const upperShaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.065, 0.1, 2.35, 8));
-    const glassGeo = this.trackGeo(new THREE.CylinderGeometry(0.19, 0.13, 0.44, 6));
-    const lanternCapGeo = this.trackGeo(new THREE.ConeGeometry(0.29, 0.24, 6));
-    const finialGeo = this.trackGeo(new THREE.SphereGeometry(0.055, 8, 6));
-    const roofSnowGeo = this.trackGeo(new THREE.ConeGeometry(0.26, 0.12, 6));
+    const upperShaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.068, 0.1, 2.55, 8));
+    const glassGeo = this.trackGeo(new THREE.CylinderGeometry(0.21, 0.14, 0.48, 6));
+    const lanternCapGeo = this.trackGeo(new THREE.ConeGeometry(0.31, 0.25, 6));
+    const finialGeo = this.trackGeo(new THREE.SphereGeometry(0.058, 8, 6));
+    const roofSnowGeo = this.trackGeo(new THREE.ConeGeometry(0.28, 0.13, 6));
 
-    // Curated positions flanking major avenues & central ring
     const lampSpots: { x: number; z: number; hasLight: boolean }[] = [
-      // Flanking north boulevard from pond to CountdownTower
-      { x: -4.2, z: -6.5, hasLight: true },
-      { x: 4.2, z: -6.5, hasLight: true },
+      // Central plaza ring around pond
+      { x: -16.5, z: 22.0, hasLight: true },
+      { x: 16.5, z: 22.0, hasLight: true },
+      { x: -20.5, z: 5.5, hasLight: true },
+      { x: 20.5, z: 5.5, hasLight: true },
+      // Grand north boulevard (Pond -> Tower)
+      { x: -4.8, z: -4.0, hasLight: true },
+      { x: 4.8, z: -4.0, hasLight: true },
       { x: -4.8, z: -13.5, hasLight: false },
       { x: 4.8, z: -13.5, hasLight: false },
-      // South & diagonal plaza ring lamps
-      { x: -12.5, z: 16.0, hasLight: true },
-      { x: 12.5, z: 16.0, hasLight: true },
-      { x: -17.8, z: 4.5, hasLight: true },
-      { x: 17.8, z: 4.5, hasLight: true },
-      // Kahvehane walkway
-      { x: -21.5, z: -2.2, hasLight: false },
-      { x: -26.5, z: 4.2, hasLight: false },
-      // Ice skating walkway
-      { x: 21.5, z: 6.2, hasLight: false },
-      // Arcade walkway
-      { x: -3.8, z: 24.5, hasLight: true },
-      { x: 3.8, z: 24.5, hasLight: false },
-      // Fairground & Karting approaches
-      { x: 18.5, z: 22.5, hasLight: false },
-      { x: -19.5, z: 21.5, hasLight: false },
-      // Boxing & Snowball approaches
-      { x: -16.5, z: -24.5, hasLight: false },
-      { x: 16.5, z: -24.5, hasLight: false },
-      // DJ Stage boulevard
-      { x: -4.2, z: -28.0, hasLight: true },
-      { x: 4.2, z: -28.0, hasLight: true },
     ];
+
+    // Add flanking boulevard lamps along all radiating spokes to distant venues
+    let realLightsAdded = lampSpots.filter((l) => l.hasLight).length;
+    const maxPointLights = 14;
+
+    for (const w of this.walkways) {
+      const diff = w.to.clone().sub(w.from);
+      const len = diff.length();
+      if (len < 16) continue;
+      const dir = diff.clone().divideScalar(len);
+      const perp = new THREE.Vector2(-dir.y, dir.x);
+      const stepDist = 20;
+      const count = Math.max(1, Math.floor((len - 10) / stepDist));
+      for (let i = 0; i <= count; i++) {
+        const d = 7 + i * stepDist;
+        if (d > len - 4) break;
+        const center = w.from.clone().addScaledVector(dir, d);
+        const offset = w.width * 0.5 + 1.05;
+        for (const side of [-1, 1]) {
+          const lx = center.x + perp.x * offset * side;
+          const lz = center.y + perp.y * offset * side;
+          // Avoid overlapping an existing lamp
+          if (lampSpots.some((s) => Math.hypot(s.x - lx, s.z - lz) < 6.0)) continue;
+          const giveLight = side === -1 && i === 0 && realLightsAdded < maxPointLights;
+          if (giveLight) realLightsAdded++;
+          lampSpots.push({ x: lx, z: lz, hasLight: giveLight });
+        }
+      }
+    }
 
     lampSpots.forEach((spot, idx) => {
       const lamp = new THREE.Group();
       lamp.position.set(spot.x, 0, spot.z);
 
       const plinth = new THREE.Mesh(plinthGeo, ironMat);
-      plinth.position.y = 0.275;
+      plinth.position.y = 0.28;
       plinth.castShadow = true;
       plinth.receiveShadow = true;
       lamp.add(plinth);
 
       const lower = new THREE.Mesh(lowerShaftGeo, ironMat);
-      lower.position.y = 1.25;
+      lower.position.y = 1.3;
       lower.castShadow = true;
       lamp.add(lower);
 
       const collar1 = new THREE.Mesh(collarGeo, brassMat);
       collar1.rotation.x = Math.PI / 2;
-      collar1.position.y = 1.95;
+      collar1.position.y = 2.04;
       lamp.add(collar1);
 
       const upper = new THREE.Mesh(upperShaftGeo, ironMat);
-      upper.position.y = 3.12;
+      upper.position.y = 3.3;
       upper.castShadow = true;
       lamp.add(upper);
 
       const collar2 = new THREE.Mesh(collarGeo, brassMat);
       collar2.scale.setScalar(0.85);
       collar2.rotation.x = Math.PI / 2;
-      collar2.position.y = 4.25;
+      collar2.position.y = 4.55;
       lamp.add(collar2);
 
-      // Victorian lantern cage base
       const glass = new THREE.Mesh(glassGeo, this.lanternGlassMat);
-      glass.position.y = 4.55;
+      glass.position.y = 4.86;
       lamp.add(glass);
 
       const cap = new THREE.Mesh(lanternCapGeo, ironMat);
-      cap.position.y = 4.88;
+      cap.position.y = 5.22;
       lamp.add(cap);
 
       const capSnow = new THREE.Mesh(roofSnowGeo, snowMat);
-      capSnow.position.y = 4.94;
+      capSnow.position.y = 5.28;
       lamp.add(capSnow);
 
       const finial = new THREE.Mesh(finialGeo, brassMat);
-      finial.position.y = 5.06;
+      finial.position.y = 5.42;
       lamp.add(finial);
 
       if (spot.hasLight) {
-        const pt = new THREE.PointLight('#ffba66', 2.4, 18, 2);
-        pt.position.set(0, 4.5, 0);
+        const pt = new THREE.PointLight('#FFBE6B', 2.6, 22, 2);
+        pt.position.set(0, 4.8, 0);
         lamp.add(pt);
         this.lampLights.push(pt);
-        this.baseLampIntensities.push(2.4);
+        this.baseLampIntensities.push(2.6);
       }
 
       this.group.add(lamp);
@@ -545,7 +560,7 @@ export class PlazaTerrain {
         id: `street_lamp_${idx}`,
         x: spot.x,
         z: spot.z,
-        radius: 0.34,
+        radius: 0.36,
       });
     });
   }
@@ -553,14 +568,14 @@ export class PlazaTerrain {
   private buildOverheadStringLights(collision?: SpatialCollision): void {
     const poleMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#252c35',
+        color: '#1C2128',
         roughness: 0.5,
         metalness: 0.72,
       })
     );
     const cableMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#1b1f26',
+        color: '#14171C',
         roughness: 0.8,
         metalness: 0.2,
       })
@@ -573,10 +588,10 @@ export class PlazaTerrain {
     );
 
     const poleCount = 8;
-    const poleRadius = 21.0;
-    const poleHeight = 6.9;
-    const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.08, 0.14, poleHeight, 8));
-    const poleCapGeo = this.trackGeo(new THREE.SphereGeometry(0.14, 10, 8));
+    const poleRadius = 25.5;
+    const poleHeight = 7.4;
+    const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.085, 0.145, poleHeight, 8));
+    const poleCapGeo = this.trackGeo(new THREE.SphereGeometry(0.15, 10, 8));
 
     const poleTops: THREE.Vector3[] = [];
     for (let i = 0; i < poleCount; i++) {
@@ -593,31 +608,31 @@ export class PlazaTerrain {
       cap.position.set(x, poleHeight + 0.08, z);
       this.group.add(cap);
 
-      poleTops.push(new THREE.Vector3(x, poleHeight - 0.1, z));
+      poleTops.push(new THREE.Vector3(x, poleHeight - 0.12, z));
 
       collision?.addCircle({
         id: `festoon_pole_${i}`,
         x,
         z,
-        radius: 0.25,
+        radius: 0.26,
       });
     }
 
     // Perimeter octagon festoons + 4 dramatic crisscrossing overhead plaza spans
     const spans: [THREE.Vector3, THREE.Vector3, number][] = [];
     for (let i = 0; i < poleCount; i++) {
-      spans.push([poleTops[i], poleTops[(i + 1) % poleCount], 1.15]);
+      spans.push([poleTops[i], poleTops[(i + 1) % poleCount], 1.25]);
     }
-    spans.push([poleTops[0], poleTops[4], 1.9]);
-    spans.push([poleTops[1], poleTops[5], 1.9]);
-    spans.push([poleTops[2], poleTops[6], 1.9]);
-    spans.push([poleTops[3], poleTops[7], 1.9]);
+    spans.push([poleTops[0], poleTops[4], 2.2]);
+    spans.push([poleTops[1], poleTops[5], 2.2]);
+    spans.push([poleTops[2], poleTops[6], 2.2]);
+    spans.push([poleTops[3], poleTops[7], 2.2]);
 
     const bulbPalette = [
-      new THREE.Color('#ffd37a'),
-      new THREE.Color('#ffe8b6'),
-      new THREE.Color('#ffb562'),
-      new THREE.Color('#ff8e66'),
+      new THREE.Color('#FFD37A'),
+      new THREE.Color('#F4EFE6'),
+      new THREE.Color('#D4A259'),
+      new THREE.Color('#E38C64'),
     ];
     const bulbPositions: THREE.Vector3[] = [];
     const rand = seededRandom(2027);
@@ -631,7 +646,7 @@ export class PlazaTerrain {
       this.group.add(cable);
 
       const length = a.distanceTo(b);
-      const bulbCount = Math.max(8, Math.floor(length / 1.55));
+      const bulbCount = Math.max(10, Math.floor(length / 1.75));
       for (let j = 1; j < bulbCount; j++) {
         const t = j / bulbCount;
         const p = curve.getPoint(t);
@@ -640,7 +655,7 @@ export class PlazaTerrain {
       }
     }
 
-    const bulbGeo = this.trackGeo(new THREE.SphereGeometry(0.11, 8, 6));
+    const bulbGeo = this.trackGeo(new THREE.SphereGeometry(0.115, 8, 6));
     const bulbInst = new THREE.InstancedMesh(bulbGeo, this.twinkleMat, bulbPositions.length);
     const dummy = new THREE.Object3D();
 
@@ -676,26 +691,27 @@ export class PlazaTerrain {
       })
     );
 
-    // Sculpted snowdrift mounds around plaza borders & hill transition
+    // Sculpted snowdrift mounds across the spacious 320m winter grounds
     const driftGeo = this.trackGeo(new THREE.SphereGeometry(1, 14, 10));
-    const driftCount = 68;
+    const driftCount = 110;
     const driftInst = new THREE.InstancedMesh(driftGeo, snowMat, driftCount);
     const dummy = new THREE.Object3D();
 
     let placed = 0;
     let attempts = 0;
-    while (placed < driftCount && attempts < 600) {
+    while (placed < driftCount && attempts < 1400) {
       attempts++;
       const ang = rand() * Math.PI * 2;
-      const dist = 24 + rand() * 88;
+      const dist = 32 + rand() * 130;
       const x = Math.sin(ang) * dist;
       const z = Math.cos(ang) * dist;
-      if (this.isInsideExclusion(x, z, 3.0)) continue;
+      if (Math.abs(x) > 168 || Math.abs(z) > 168) continue;
+      if (this.isInsideExclusion(x, z, 3.2)) continue;
 
       const y = getTerrainHeight(x, z);
-      const sx = 2.0 + rand() * 3.8;
-      const sy = 0.42 + rand() * 0.72;
-      const sz = 1.6 + rand() * 3.0;
+      const sx = 2.4 + rand() * 4.4;
+      const sy = 0.45 + rand() * 0.82;
+      const sz = 1.9 + rand() * 3.4;
       dummy.position.set(x, y + sy * 0.12, z);
       dummy.rotation.set(0, rand() * Math.PI * 2, 0);
       dummy.scale.set(sx, sy, sz);
@@ -720,22 +736,25 @@ export class PlazaTerrain {
     bPos.needsUpdate = true;
     boulderGeo.computeVertexNormals();
 
-    const boulderCapGeo = this.trackGeo(new THREE.SphereGeometry(0.95, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.45));
-    const boulderCount = 46;
+    const boulderCapGeo = this.trackGeo(
+      new THREE.SphereGeometry(0.95, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.45)
+    );
+    const boulderCount = 72;
     const boulderInst = new THREE.InstancedMesh(boulderGeo, boulderMat, boulderCount);
     const capInst = new THREE.InstancedMesh(boulderCapGeo, snowMat, boulderCount);
     let bPlaced = 0;
     attempts = 0;
-    while (bPlaced < boulderCount && attempts < 600) {
+    while (bPlaced < boulderCount && attempts < 1200) {
       attempts++;
       const ang = rand() * Math.PI * 2;
-      const dist = 48 + rand() * 75;
+      const dist = 52 + rand() * 114;
       const x = Math.sin(ang) * dist;
       const z = Math.cos(ang) * dist;
-      if (this.isInsideExclusion(x, z, 2.8)) continue;
+      if (Math.abs(x) > 168 || Math.abs(z) > 168) continue;
+      if (this.isInsideExclusion(x, z, 3.0)) continue;
 
       const y = getTerrainHeight(x, z);
-      const s = 0.9 + rand() * 2.1;
+      const s = 1.0 + rand() * 2.3;
       const ry = rand() * Math.PI * 2;
 
       dummy.position.set(x, y + s * 0.25, z);
@@ -749,7 +768,7 @@ export class PlazaTerrain {
       dummy.updateMatrix();
       capInst.setMatrixAt(bPlaced, dummy.matrix);
 
-      if (Math.abs(x) < 82 && Math.abs(z) < 82) {
+      if (Math.abs(x) < PLAZA_HALF - 4 && Math.abs(z) < PLAZA_HALF - 4) {
         collision?.addCircle({
           id: `boulder_${bPlaced}`,
           x,
@@ -771,7 +790,7 @@ export class PlazaTerrain {
 
   private buildPineForest(collision?: SpatialCollision): void {
     const rand = seededRandom(20261231);
-    const maxTrees = 360;
+    const maxTrees = 520;
 
     const barkMat = this.trackMat(
       PBRTextureFactory.createMaterial('bark', 1, 2, {
@@ -781,14 +800,14 @@ export class PlazaTerrain {
     );
     const needleMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#1e4234',
+        color: '#2D5447',
         roughness: 0.86,
         metalness: 0.02,
       })
     );
     const pineSnowMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#ecf3fb',
+        color: '#F4EFE6',
         roughness: 0.88,
         metalness: 0.03,
       })
@@ -816,20 +835,21 @@ export class PlazaTerrain {
 
     let count = 0;
     let attempts = 0;
-    while (count < maxTrees && attempts < 4500) {
+    while (count < maxTrees && attempts < 12000) {
       attempts++;
       const ang = rand() * Math.PI * 2;
-      // Richer framing ring between 54..132m plus sparse scenic clusters inside 28..54m
-      const dist = rand() < 0.18 ? 27 + rand() * 30 : 54 + rand() * 78;
+      // Dense alpine pine framing ring between 90..172m plus scenic groves inside 34..90m
+      const dist = rand() < 0.32 ? 34 + rand() * 58 : 88 + rand() * 84;
       const x = Math.sin(ang) * dist;
       const z = Math.cos(ang) * dist;
 
-      if (this.isInsideExclusion(x, z, 3.8)) continue;
-      // Keep direct sightline corridor between central pond and CountdownTower completely clear
-      if (Math.abs(x) < 12 && z > -26 && z < 16) continue;
+      if (Math.abs(x) > 172 || Math.abs(z) > 172) continue;
+      if (this.isInsideExclusion(x, z, 4.2)) continue;
+      // Keep direct sightline corridor from central pond through CountdownTower to DJ stage clear
+      if (Math.abs(x) < 16 && z > -76 && z < 20) continue;
 
       const y = getTerrainHeight(x, z);
-      const scale = 0.78 + rand() * 0.92;
+      const scale = 0.85 + rand() * 1.1;
       const rotY = rand() * Math.PI * 2;
 
       dummy.position.set(x, y + 1.0 * scale, z);
@@ -864,19 +884,18 @@ export class PlazaTerrain {
       dummy.updateMatrix();
       snow3.setMatrixAt(count, dummy.matrix);
 
-      // Subtle foliage tint diversity
-      const tone = 0.8 + rand() * 0.42;
-      shadeColor.setRGB(0.11 * tone, 0.27 * tone, 0.20 * tone);
+      const tone = 0.78 + rand() * 0.44;
+      shadeColor.setRGB(0.14 * tone, 0.30 * tone, 0.24 * tone);
       tier1.setColorAt(count, shadeColor);
       tier2.setColorAt(count, shadeColor);
       tier3.setColorAt(count, shadeColor);
 
-      if (Math.abs(x) < 82 && Math.abs(z) < 82) {
+      if (Math.abs(x) < PLAZA_HALF - 4 && Math.abs(z) < PLAZA_HALF - 4) {
         collision?.addCircle({
           id: `pine_tree_${count}`,
           x,
           z,
-          radius: 0.55 * scale,
+          radius: 0.56 * scale,
         });
       }
 
@@ -911,10 +930,10 @@ export class PlazaTerrain {
 
   private isInsideExclusion(x: number, z: number, pad: number): boolean {
     // Central plaza & pond
-    if (Math.hypot(x - POND_POSITION.x, z - POND_POSITION.z) < 24.5 + pad) return true;
+    if (Math.hypot(x - POND_POSITION.x, z - POND_POSITION.z) < MAIN_PLAZA_OUTER + 2.5 + pad) return true;
     // CountdownTower plaza
-    if (Math.hypot(x - TOWER_POSITION.x, z - TOWER_POSITION.z) < 11.5 + pad) return true;
-    // GoKart track full ellipse + runoff
+    if (Math.hypot(x - TOWER_POSITION.x, z - TOWER_POSITION.z) < TOWER_DISC_RADIUS + 2.0 + pad) return true;
+    // 4x GoKart track full ellipse + tire barrier runoff
     const gdx = (x - GOKART_CENTER_X) / (GOKART_FLAT_RX + pad);
     const gdz = (z - GOKART_CENTER_Z) / (GOKART_FLAT_RZ + pad);
     if (gdx * gdx + gdz * gdz < 1.0) return true;
@@ -922,10 +941,17 @@ export class PlazaTerrain {
     for (const id of Object.keys(VENUES) as VenueId[]) {
       if (id === 'plaza' || id === 'gokart') continue;
       const v = VENUES[id];
-      const extra = id === 'iceskating' ? 3.5 : id === 'dj_stage' ? 4.0 : 2.5;
+      const extra =
+        id === 'iceskating'
+          ? 4.5
+          : id === 'dj_stage'
+          ? 6.0
+          : id === 'snowball'
+          ? 3.0
+          : 3.5;
       if (Math.hypot(x - v.center.x, z - v.center.z) < v.radius + extra + pad) return true;
     }
-    // Walkways
+    // Radiating boulevards
     if (this.isPointOnWalkway(x, z, pad)) return true;
     return false;
   }
@@ -933,15 +959,14 @@ export class PlazaTerrain {
   public update(time: number, nightFactor: number): void {
     const nf = Math.max(0, Math.min(1, nightFactor));
     const lanternPulse = 0.94 + Math.sin(time * 2.1) * 0.04;
-    this.lanternGlassMat.emissiveIntensity = (0.18 + nf * 2.15) * lanternPulse;
-    this.twinkleMat.emissiveIntensity = 0.22 + nf * 2.25;
+    this.lanternGlassMat.emissiveIntensity = (0.2 + nf * 2.15) * lanternPulse;
+    this.twinkleMat.emissiveIntensity = 0.24 + nf * 2.25;
 
     for (let i = 0; i < this.lampLights.length; i++) {
       const flicker = 0.95 + Math.sin(time * 3.1 + i * 1.7) * 0.05;
-      this.lampLights[i].intensity = (0.04 + nf * this.baseLampIntensities[i]) * flicker;
+      this.lampLights[i].intensity = (0.05 + nf * this.baseLampIntensities[i]) * flicker;
     }
 
-    // Subtle organic sparkle across overhead festoon bulbs
     const inst = this.bulbMeshes[0];
     if (inst && inst.instanceColor) {
       const c = new THREE.Color();

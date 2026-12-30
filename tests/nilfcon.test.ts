@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_AVATAR_CONFIG,
+  DEFAULT_DJ_STATE,
   DEFAULT_HOTBAR,
   INVENTORY_CATALOG,
   NEW_YEAR_TARGET_ISO,
   NEW_YEAR_TARGET_MS,
+  PLAZA_SIZE,
+  VENUES,
   addInventoryItem,
   consumeInventoryItem,
   createDefaultInventory,
+  extractYouTubeVideoId,
   getCountdownSnapshot,
   getTurkeyHoursDecimal,
   spendTickets,
@@ -381,5 +385,65 @@ describe('Regression Fixes (Tickets, GameRegistry, Arcade, Tavla, IceSkating, Bo
     const st = sb.getStateForPlayer('snowball_main', 'p1') as { status: string };
     expect(st.status).toBe('finished');
     expect(Array.isArray(freezeEvents)).toBe(true);
+  });
+
+  it('v3: enforces silent default DJ, empty default title, YouTube parsing, prestige force takeover & song persistence', () => {
+    expect(DEFAULT_AVATAR_CONFIG.title).toBe('');
+    expect(DEFAULT_DJ_STATE.isPlaying).toBe(false);
+    expect(PLAZA_SIZE).toBe(320);
+
+    expect(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
+    expect(extractYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ?t=12')).toBe('dQw4w9WgXcQ');
+    expect(extractYouTubeVideoId('https://youtube.com/shorts/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
+    expect(extractYouTubeVideoId('https://example.com/not-youtube')).toBeNull();
+
+    const rm = new RoomManager('nilfcon2027');
+    const a = rm.join({ name: 'Ali', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 1000 });
+    const b = rm.join({ name: 'Veli', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 1000 });
+
+    // Claim DJ & set YouTube track
+    expect(rm.claimDj(a.player.id, 1100).ok).toBe(true);
+    const yt = rm.setDjYouTube(a.player.id, 'https://youtu.be/dQw4w9WgXcQ', 'Test Track', 1200);
+    expect(yt.ok).toBe(true);
+    expect(yt.dj.youtubeVideoId).toBe('dQw4w9WgXcQ');
+    expect(yt.dj.isPlaying).toBe(true);
+
+    // Lower/equal prestige cannot force takeover
+    expect(rm.forceTakeoverDj(b.player.id, 1300).ok).toBe(false);
+
+    // Dance prestige ticks allow Veli to surpass Ali and force takeover!
+    rm.tickDancePrestige(b.player.id, 'halay', 2000);
+    rm.tickDancePrestige(b.player.id, 'disco', 4000);
+    const took = rm.forceTakeoverDj(b.player.id, 4100);
+    expect(took.ok).toBe(true);
+    expect(took.dj.activeDjId).toBe(b.player.id);
+
+    // When DJ leaves booth, last YouTube track & settings PERSIST!
+    const rel = rm.releaseDj(b.player.id, 5000);
+    expect(rel.ok).toBe(true);
+    expect(rel.dj.activeDjId).toBeNull();
+    expect(rel.dj.youtubeVideoId).toBe('dQw4w9WgXcQ');
+    expect(rel.dj.isPlaying).toBe(true);
+  });
+
+  it('v3: spreads 320m venues cleanly without overlap and supports Raffle & Wish Lanterns', () => {
+    const keys = ['kahvehane', 'boxing', 'dj_stage', 'snowball', 'iceskating', 'fairground', 'arcade', 'gokart'] as const;
+    for (let i = 0; i < keys.length; i++) {
+      for (let j = i + 1; j < keys.length; j++) {
+        const a = VENUES[keys[i]].center;
+        const b = VENUES[keys[j]].center;
+        expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(36);
+      }
+    }
+
+    const rm = new RoomManager('nilfcon2027');
+    const p1 = rm.join({ name: 'Ece', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 100 });
+    const l = rm.launchWishLantern(p1.player.id, 'Sağlık ve neşe 2027!', { x: 0, y: 1, z: 0 }, 200);
+    expect(l?.text).toContain('2027');
+    expect(rm.getWishLanterns().length).toBe(1);
+
+    rm.joinRaffle(p1.player.id, 300);
+    const draw = rm.drawRaffle(400);
+    expect(draw?.winnerName).toBe('Ece');
   });
 });

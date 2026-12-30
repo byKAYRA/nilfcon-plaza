@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { MiniGameType } from '@nilfcon/shared';
+import React, { useEffect, useState, useRef } from 'react';
+import type { PlazaMiniEventState } from '@nilfcon/shared';
 import { WorldOrchestrator } from '@/world/WorldOrchestrator';
 import {
   getTicketBalance,
@@ -14,11 +14,6 @@ import { AvatarCustomizerModal } from '@/ui/AvatarCustomizerModal';
 import { DirectorStudioOverlay } from '@/ui/DirectorStudioOverlay';
 import { SettingsModal } from '@/ui/SettingsModal';
 import { MobileControls } from '@/ui/MobileControls';
-import { KahvehaneOverlay } from '@/games/kahvehane/KahvehaneOverlay';
-import { FairgroundGames } from '@/games/fairground/FairgroundGames';
-import { AirHockeyGame } from '@/games/arcade/AirHockeyGame';
-import { FoosballGame } from '@/games/arcade/FoosballGame';
-import { DJBoothPanel } from '@/games/dj/DJBoothPanel';
 import { GoKartHUD, type GoKartServerStateView } from '@/games/gokart/GoKartHUD';
 import type { GoKartHudSnapshot } from '@/games/gokart/GoKartController';
 import { IceSkatingHUD, type IceSkatingServerView } from '@/games/iceskating/IceSkatingHUD';
@@ -27,8 +22,7 @@ import { BoxingHUD } from '@/games/boxing/BoxingHUD';
 import type { BoxingController } from '@/games/boxing/BoxingController';
 import { SnowballHUD } from '@/games/snowball/SnowballHUD';
 import type { SnowballHudSnapshot, SnowballServerState } from '@/games/snowball/SnowballController';
-
-type KahvehaneGameType = 'okey' | 'tavla' | 'pisti' | 'batak';
+import { PASSPORT_STAMPS, loadPassportStamps } from '@/festive/LiveScoreboardsAndPassport';
 
 const DEFAULT_ICE_HUD: SkatingHudSnapshot = {
   speedKmh: 0,
@@ -63,26 +57,26 @@ export const App: React.FC = () => {
   const orchestratorRef = useRef<WorldOrchestrator | null>(null);
 
   const isAuthenticated = useGameStore((s) => s.isAuthenticated);
-  const activeGameModal = useGameStore((s) => s.activeGameModal);
   const active3DGame = useGameStore((s) => s.active3DGame);
-  const isDjPanelOpen = useGameStore((s) => s.isDjPanelOpen);
   const playerId = useGameStore((s) => s.playerId);
-  const nickname = useGameStore((s) => s.nickname);
   const inventory = useGameStore((s) => s.inventory);
   const isMobile = useGameStore((s) => s.isMobile);
   const serverOffsetMs = useGameStore((s) => s.serverOffsetMs);
-  const setActiveGameModal = useGameStore((s) => s.setActiveGameModal);
-  const setIsDjPanelOpen = useGameStore((s) => s.setIsDjPanelOpen);
-  const addItem = useGameStore((s) => s.addItem);
-  const showToast = useGameStore((s) => s.showToast);
 
-  const [arcadeTab, setArcadeTab] = useState<'airhockey' | 'foosball'>('airhockey');
-  const [kahveTable, setKahveTable] = useState<{
-    gameType: KahvehaneGameType;
-    tableId: string;
+  // Minimal 1-line bar for in-world 3D table/booth/DJ interactions (NO big 2D modals!)
+  const [tableBar, setTableBar] = useState<{
+    kind: 'kahvehane' | 'arcade' | 'fairground' | 'dj_deck';
+    title: string;
+    gameType?: string;
   } | null>(null);
-  const [kahveState, setKahveState] = useState<Record<string, unknown> | null>(null);
-  const [kahveError, setKahveError] = useState<string | null>(null);
+
+  // Tiny inline popovers (only when requested by clicking 3D YouTube screen / Wish Lantern / Passport / Event)
+  const [ytModalOpen, setYtModalOpen] = useState(false);
+  const [ytInput, setYtInput] = useState('');
+  const [wishModalOpen, setWishModalOpen] = useState(false);
+  const [wishInput, setWishInput] = useState('');
+  const [passportOpen, setPassportOpen] = useState(false);
+  const [eventModalOpen, setEventModalOpen] = useState(false);
 
   // 3D Minigame HUD States
   const [goKartState, setGoKartState] = useState<GoKartServerStateView | null>(null);
@@ -100,33 +94,25 @@ export const App: React.FC = () => {
     const orch = new WorldOrchestrator(el);
     orchestratorRef.current = orch;
 
-    const unsubGames = orch.addGameStateListener({
-      onGameState: (gameType, tableId, state) => {
-        if (gameType === 'okey' || gameType === 'tavla' || gameType === 'pisti' || gameType === 'batak') {
-          setKahveTable({ gameType, tableId });
-          setKahveState(state);
-          setKahveError(null);
-        } else if (gameType === 'gokart') {
-          setGoKartState(state as unknown as GoKartServerStateView);
-        } else if (gameType === 'iceskating') {
-          setIceState(state as unknown as IceSkatingServerView);
-        } else if (gameType === 'snowball') {
-          setSnowballState(state as unknown as SnowballServerState);
-        }
-      },
-      onGameError: (gameType, _tableId, message) => {
-        if (gameType === 'okey' || gameType === 'tavla' || gameType === 'pisti' || gameType === 'batak') {
-          setKahveError(message);
-        }
-      },
-    });
-
     const unsubHud = orch.addMinigameHudListener({
       onGoKartHud: (snap) => setGoKartHud(snap),
       onIceHud: (snap) => setIceHud(snap),
       onSnowballHud: (snap) => setSnowballHud(snap),
       onBoxingController: (ctrl) => setBoxingController(ctrl),
+      onTableBarChange: (bar) => setTableBar(bar),
+      onYouTubeInputRequest: () => setYtModalOpen(true),
+      onWishLanternRequest: () => setWishModalOpen(true),
+      onGameState: (gameType, state) => {
+        if (gameType === 'gokart') setGoKartState(state as unknown as GoKartServerStateView);
+        else if (gameType === 'iceskating') setIceState(state as unknown as IceSkatingServerView);
+        else if (gameType === 'snowball') setSnowballState(state as unknown as SnowballServerState);
+      },
     });
+
+    const onOpenPassport = () => setPassportOpen(true);
+    const onOpenMiniEvent = () => setEventModalOpen(true);
+    window.addEventListener('nilfcon:open-passport', onOpenPassport);
+    window.addEventListener('nilfcon:open-mini-event', onOpenMiniEvent);
 
     registerGameActions({
       onJoinPlaza: ({ password, nickname: n, avatar }) => orch.joinPlaza(password, n, avatar),
@@ -156,45 +142,13 @@ export const App: React.FC = () => {
     });
 
     return () => {
-      unsubGames();
+      window.removeEventListener('nilfcon:open-passport', onOpenPassport);
+      window.removeEventListener('nilfcon:open-mini-event', onOpenMiniEvent);
       unsubHud();
       orch.dispose();
       orchestratorRef.current = null;
     };
   }, []);
-
-  const handleKahveJoin = (gameType: MiniGameType, tableId: string, preferredSeat?: number) => {
-    setKahveError(null);
-    orchestratorRef.current?.network.send({
-      type: 'game_join',
-      gameType,
-      tableId,
-      preferredSeat,
-    });
-  };
-
-  const handleKahveLeave = (gameType: MiniGameType, tableId: string) => {
-    orchestratorRef.current?.network.send({
-      type: 'game_leave',
-      gameType,
-      tableId,
-    });
-    setKahveTable(null);
-    setKahveState(null);
-  };
-
-  const handleKahveAction = (
-    gameType: MiniGameType,
-    tableId: string,
-    payload: Record<string, unknown>
-  ) => {
-    orchestratorRef.current?.network.send({
-      type: 'game_action',
-      gameType,
-      tableId,
-      payload,
-    });
-  };
 
   const handleLeave3DGame = () => {
     orchestratorRef.current?.leave3DGame(true);
@@ -207,19 +161,20 @@ export const App: React.FC = () => {
   };
 
   const hasHandWarmer = (inventory.find((s) => s.itemId === 'el_isiticisi')?.qty ?? 0) > 0;
+  const stamps = loadPassportStamps();
+
+  const startMiniEvent = (kind: Exclude<PlazaMiniEventState['kind'], null>) => {
+    orchestratorRef.current?.network.send({ type: 'mini_event_start', kind });
+    setEventModalOpen(false);
+  };
 
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100dvh', overflow: 'hidden', background: '#14171C' }}>
-      {/* Live 3D NilfCon Meydanı Canvas */}
-      <div
-        ref={containerRef}
-        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
-      />
+      <div ref={containerRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
 
-      {/* Password-gated Entry Lobby */}
+      {/* Split-screen Lobby with Live 3D Avatar + Always-Open Right Avatar Studio */}
       {!isAuthenticated && <LandingLobby />}
 
-      {/* Active Plaza UI */}
       {isAuthenticated && (
         <>
           <HUD />
@@ -229,6 +184,143 @@ export const App: React.FC = () => {
           <SettingsModal />
           <MobileControls />
         </>
+      )}
+
+      {/* Post-login Avatar Studio modal */}
+      {isAuthenticated && <AvatarCustomizerModal />}
+
+      {/* Minimal 1-line bar when playing directly at a 3D table, 3D booth, or 3D DJ Deck */}
+      {isAuthenticated && tableBar && (
+        <div className="nc-table3d-bar" style={{ position: 'fixed', top: 58, left: '50%', transform: 'translateX(-50%)', zIndex: 45, display: 'flex', alignItems: 'center', gap: 10, padding: '6px 14px', borderRadius: 999, background: 'rgba(20, 23, 28, 0.88)', border: '1px solid rgba(212, 162, 89, 0.45)', color: '#F4EFE6', fontSize: 13 }}>
+          <span>{tableBar.title}</span>
+          {tableBar.kind === 'kahvehane' && tableBar.gameType === 'okey' && (
+            <>
+              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('practice')}>Pratik</button>
+              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('sort_series')}>Seri Diz</button>
+              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('sort_pairs')}>Çift Diz</button>
+              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('finish')}>Bitir</button>
+            </>
+          )}
+          {tableBar.kind === 'kahvehane' && tableBar.gameType === 'tavla' && (
+            <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('roll')}>Zar At</button>
+          )}
+          {tableBar.kind === 'arcade' && (
+            <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.arcade3D.setMode('solo_practice')}>Solo Antrenman</button>
+          )}
+          {tableBar.kind === 'dj_deck' && (
+            <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => setYtModalOpen(true)}>YouTube Linki</button>
+          )}
+          <button className="nc-btn nc-btn-sm nc-btn-ghost" onClick={() => orchestratorRef.current?.leaveActiveMode()}>
+            Kalk [ESC]
+          </button>
+        </div>
+      )}
+
+      {/* Tiny inline YouTube URL prompt triggered by clicking the 3D DJ YouTube screen */}
+      {ytModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.5)' }}>
+          <div style={{ background: '#1C2128', border: '1px solid #D4A259', borderRadius: 12, padding: 18, width: 'min(420px, 92vw)', color: '#F4EFE6' }}>
+            <h3 style={{ margin: '0 0 10px', fontFamily: 'Fraunces, serif' }}>DJ Sahnesi — YouTube Linki</h3>
+            <input
+              type="url"
+              value={ytInput}
+              onChange={(e) => setYtInput(e.target.value)}
+              placeholder="https://www.youtube.com/watch?v=..."
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 8, background: '#14171C', border: '1px solid rgba(244,239,230,0.2)', color: '#F4EFE6', marginBottom: 12 }}
+            />
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="nc-btn nc-btn-ghost nc-btn-sm" onClick={() => setYtModalOpen(false)}>Vazgeç</button>
+              <button
+                className="nc-btn nc-btn-primary nc-btn-sm"
+                onClick={() => {
+                  if (ytInput.trim()) orchestratorRef.current?.setDjYouTubeUrl(ytInput.trim());
+                  setYtInput('');
+                  setYtModalOpen(false);
+                }}
+              >
+                Çal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Wish Lantern Prompt */}
+      {wishModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.5)' }}>
+          <div style={{ background: '#1C2128', border: '1px solid #F4A261', borderRadius: 12, padding: 18, width: 'min(400px, 92vw)', color: '#F4EFE6' }}>
+            <h3 style={{ margin: '0 0 10px', fontFamily: 'Fraunces, serif' }}>2027 Dilek Feneri</h3>
+            <input
+              type="text"
+              maxLength={80}
+              value={wishInput}
+              onChange={(e) => setWishInput(e.target.value)}
+              placeholder="Yeni yıl dileğini yaz..."
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 8, background: '#14171C', border: '1px solid rgba(244,239,230,0.2)', color: '#F4EFE6', marginBottom: 12 }}
+            />
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="nc-btn nc-btn-ghost nc-btn-sm" onClick={() => setWishModalOpen(false)}>Kapat</button>
+              <button
+                className="nc-btn nc-btn-primary nc-btn-sm"
+                onClick={() => {
+                  orchestratorRef.current?.launchWishLantern(wishInput || 'Mutlu yıllar NilfCon 2027!');
+                  setWishInput('');
+                  setWishModalOpen(false);
+                }}
+              >
+                Gökyüzüne Bırak
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* NilfCon 2027 Passport (8 Stamps) */}
+      {passportOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.55)' }}>
+          <div style={{ background: '#1C2128', border: '1px solid #D4A259', borderRadius: 14, padding: 20, width: 'min(460px, 92vw)', color: '#F4EFE6' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h3 style={{ margin: 0, fontFamily: 'Fraunces, serif' }}>NilfCon 2027 Pasaportu ({stamps.length}/{PASSPORT_STAMPS.length})</h3>
+              <span style={{ fontSize: 12, color: '#D4A259' }}>{getTicketBalance(inventory)} Bilet</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 14 }}>
+              {PASSPORT_STAMPS.map((s) => {
+                const done = stamps.includes(s.id);
+                return (
+                  <div
+                    key={s.id}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: done ? '1px solid #D4A259' : '1px solid rgba(244,239,230,0.12)',
+                      background: done ? 'rgba(212,162,89,0.12)' : '#14171C',
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <strong>{done ? '✓ ' : '○ '}{s.title}</strong>
+                  </div>
+                );
+              })}
+            </div>
+            <button className="nc-btn nc-btn-primary nc-btn-sm" onClick={() => setPassportOpen(false)}>Kapat</button>
+          </div>
+        </div>
+      )}
+
+      {/* Plaza Mini-Event Launcher */}
+      {eventModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.55)' }}>
+          <div style={{ background: '#1C2128', border: '1px solid #D4A259', borderRadius: 14, padding: 20, width: 'min(420px, 92vw)', color: '#F4EFE6' }}>
+            <h3 style={{ margin: '0 0 12px', fontFamily: 'Fraunces, serif' }}>Meydan Mini-Etkinlik Çağrısı</h3>
+            <div style={{ display: 'grid', gap: 8, marginBottom: 12 }}>
+              <button className="nc-btn nc-btn-primary" onClick={() => startMiniEvent('gokart_gp')}>Karting GP Başlat</button>
+              <button className="nc-btn" onClick={() => startMiniEvent('snowball_clash')}>Kartopu Baskını</button>
+              <button className="nc-btn" onClick={() => startMiniEvent('ice_hunt')}>Buz Pisti Altın Avı</button>
+              <button className="nc-btn" onClick={() => startMiniEvent('dj_dance_off')}>DJ Sahnesi Dans Kapışması</button>
+            </div>
+            <button className="nc-btn nc-btn-ghost nc-btn-sm" onClick={() => setEventModalOpen(false)}>Kapat</button>
+          </div>
+        </div>
       )}
 
       {/* Active 3D Minigame HUDs */}
@@ -251,21 +343,9 @@ export const App: React.FC = () => {
           localHud={iceHud}
           isMobile={isMobile}
           onSelectMode={(mode) => orchestratorRef.current?.selectIceMode(mode)}
-          onStartRace={() =>
-            orchestratorRef.current?.sendGameAction('iceskating', 'iceskating-1', {
-              type: 'start_race',
-            })
-          }
-          onToggleReady={() =>
-            orchestratorRef.current?.sendGameAction('iceskating', 'iceskating-1', {
-              type: 'ready',
-            })
-          }
-          onResetRun={() =>
-            orchestratorRef.current?.sendGameAction('iceskating', 'iceskating-1', {
-              type: 'reset_run',
-            })
-          }
+          onStartRace={() => orchestratorRef.current?.sendGameAction('iceskating', 'iceskating-1', { type: 'start_race' })}
+          onToggleReady={() => orchestratorRef.current?.sendGameAction('iceskating', 'iceskating-1', { type: 'ready' })}
+          onResetRun={() => orchestratorRef.current?.sendGameAction('iceskating', 'iceskating-1', { type: 'reset_run' })}
           onLeave={handleLeave3DGame}
           onTouchSteer={(steer) => orchestratorRef.current?.setIceTouchSteer(steer)}
           onTouchThrottle={(throttle) => orchestratorRef.current?.setIceTouchThrottle(throttle)}
@@ -277,10 +357,7 @@ export const App: React.FC = () => {
       )}
 
       {isAuthenticated && active3DGame === 'boxing' && boxingController && (
-        <BoxingHUD
-          controller={boxingController}
-          onExit={handleLeave3DGame}
-        />
+        <BoxingHUD controller={boxingController} onExit={handleLeave3DGame} />
       )}
 
       {isAuthenticated && active3DGame === 'snowball' && (
@@ -292,126 +369,19 @@ export const App: React.FC = () => {
           cooldownRatio={snowballHud.cooldownRatio}
           practiceScore={snowballHud.practiceScore}
           practiceHits={snowballHud.practiceHits}
+          isTouchDevice={isMobile}
           hasHandWarmer={hasHandWarmer}
           onChargeStart={() => orchestratorRef.current?.startSnowballCharge()}
           onChargeRelease={() => orchestratorRef.current?.releaseSnowballCharge()}
           onChargeCancel={() => orchestratorRef.current?.cancelSnowballCharge()}
-          onStartMatch={() =>
-            orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', {
-              type: 'start_match',
-            })
-          }
-          onRestartMatch={() =>
-            orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', {
-              type: 'restart_match',
-            })
-          }
-          onSetMode={(mode) =>
-            orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', {
-              type: 'set_mode',
-              mode,
-            })
-          }
-          onSetTeam={(team) =>
-            orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', {
-              type: 'set_team',
-              team,
-            })
-          }
+          onStartMatch={() => orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', { type: 'start_match' })}
+          onRestartMatch={() => orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', { type: 'restart_match' })}
+          onSetMode={(mode) => orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', { type: 'set_mode', mode })}
+          onSetTeam={(team) => orchestratorRef.current?.sendGameAction('snowball', 'snowball_main', { type: 'set_team', team })}
           onUseHandWarmer={() => orchestratorRef.current?.useItem('el_isiticisi')}
           onLeave={handleLeave3DGame}
         />
       )}
-
-      {/* Avatar Customizer can also open from Lobby before joining */}
-      <AvatarCustomizerModal />
-
-      {/* NilfCon Kahvehanesi (Okey, Tavla, Pişti, Batak) */}
-      <KahvehaneOverlay
-        open={activeGameModal === 'kahvehane'}
-        onClose={() => setActiveGameModal(null)}
-        onJoinTable={handleKahveJoin}
-        onLeaveTable={handleKahveLeave}
-        onGameAction={handleKahveAction}
-        activeTable={kahveTable}
-        gameState={kahveState}
-        gameError={kahveError}
-        onOrderTea={() => {
-          orchestratorRef.current?.sound.playSip();
-        }}
-      />
-
-      {/* NilfCon Kış Panayırı */}
-      <FairgroundGames
-        isOpen={activeGameModal === 'fairground'}
-        onClose={() => setActiveGameModal(null)}
-        currentTickets={getTicketBalance(inventory)}
-        onTicketsEarned={(amount) => {
-          addItem('panayir_bileti', amount);
-          showToast(`+${amount} NilfCon Panayır Bileti kazandın!`);
-        }}
-      />
-
-      {/* NilfCon Arcade Salonu (Hava Hokeyi & Langırt) */}
-      {activeGameModal === 'arcade' && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 60,
-            background: 'rgba(10, 13, 18, 0.78)',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '12px',
-          }}
-        >
-          <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
-            <button
-              className={`nc-btn ${arcadeTab === 'airhockey' ? 'nc-btn-primary' : 'nc-btn-ghost'}`}
-              onClick={() => setArcadeTab('airhockey')}
-            >
-              Hava Hokeyi
-            </button>
-            <button
-              className={`nc-btn ${arcadeTab === 'foosball' ? 'nc-btn-primary' : 'nc-btn-ghost'}`}
-              onClick={() => setArcadeTab('foosball')}
-            >
-              Langırt
-            </button>
-            <button className="nc-btn nc-btn-ghost" onClick={() => setActiveGameModal(null)}>
-              Kapat
-            </button>
-          </div>
-          <div style={{ width: '100%', maxWidth: '760px', maxHeight: '84dvh', overflow: 'auto' }}>
-            {arcadeTab === 'airhockey' ? (
-              <AirHockeyGame
-                network={orchestratorRef.current?.network ?? null}
-                playerId={playerId}
-                playerName={nickname}
-                onClose={() => setActiveGameModal(null)}
-              />
-            ) : (
-              <FoosballGame
-                network={orchestratorRef.current?.network ?? null}
-                playerId={playerId}
-                playerName={nickname}
-                onClose={() => setActiveGameModal(null)}
-              />
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* NilfCon Canlı DJ Sahnesi Konsolu */}
-      <DJBoothPanel
-        isOpen={isDjPanelOpen}
-        network={orchestratorRef.current?.network ?? null}
-        soundEngine={orchestratorRef.current?.sound ?? null}
-        onClose={() => setIsDjPanelOpen(false)}
-        onPadTriggered={(idx) => orchestratorRef.current?.djStage.triggerPadPulse(idx)}
-      />
     </div>
   );
 };
