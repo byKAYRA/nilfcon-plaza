@@ -49,84 +49,197 @@ export class FlockingBirds {
     this.group.name = 'nilfcon_flocking_birds';
     this.scene.add(this.group);
 
-    // Shared geometries for stylized pigeons & seagulls
-    const bodyGeo = new THREE.ConeGeometry(0.16, 0.56, 7);
+    // Shared geometries for refined pigeons & seagulls
+    const bodyGeo = new THREE.ConeGeometry(0.155, 0.56, 8);
     bodyGeo.rotateX(Math.PI * 0.5);
-    const headGeo = new THREE.SphereGeometry(0.10, 7, 6);
+    const chestGeo = new THREE.SphereGeometry(0.132, 8, 7);
+    const headGeo = new THREE.SphereGeometry(0.098, 8, 7);
+    const eyeGeo = new THREE.SphereGeometry(0.014, 5, 5);
+    const collarGeo = new THREE.TorusGeometry(0.095, 0.024, 6, 12);
+    collarGeo.rotateX(Math.PI * 0.36);
     const beakGeo = new THREE.ConeGeometry(0.032, 0.11, 5);
     beakGeo.rotateX(Math.PI * 0.5);
-    const tailGeo = new THREE.BoxGeometry(0.22, 0.025, 0.20);
-    const innerWingGeo = new THREE.BoxGeometry(0.42, 0.03, 0.22);
-    const outerWingGeo = new THREE.BoxGeometry(0.32, 0.022, 0.15);
+    const beakTipGeo = new THREE.ConeGeometry(0.021, 0.048, 5);
+    beakTipGeo.rotateX(Math.PI * 0.5);
+    const tailCenterGeo = new THREE.BoxGeometry(0.11, 0.02, 0.24);
+    const tailSideGeo = new THREE.BoxGeometry(0.095, 0.018, 0.21);
+    const tailBandGeo = new THREE.BoxGeometry(0.24, 0.023, 0.048);
+    const innerWingGeo = new THREE.BoxGeometry(0.40, 0.03, 0.22);
+    const secondaryWingGeo = new THREE.BoxGeometry(0.32, 0.022, 0.14);
+    const wingBarGeo = new THREE.BoxGeometry(0.34, 0.034, 0.032);
+    const outerWingGeo = new THREE.BoxGeometry(0.30, 0.02, 0.13);
+    const primaryTipGeo = new THREE.BoxGeometry(0.18, 0.014, 0.046);
 
-    this.ownedGeometries.push(bodyGeo, headGeo, beakGeo, tailGeo, innerWingGeo, outerWingGeo);
+    this.ownedGeometries.push(
+      bodyGeo,
+      chestGeo,
+      headGeo,
+      eyeGeo,
+      collarGeo,
+      beakGeo,
+      beakTipGeo,
+      tailCenterGeo,
+      tailSideGeo,
+      tailBandGeo,
+      innerWingGeo,
+      secondaryWingGeo,
+      wingBarGeo,
+      outerWingGeo,
+      primaryTipGeo
+    );
 
-    // Pigeon materials
-    const pigeonBodyMat = new THREE.MeshStandardMaterial({ color: 0x6f7b87, roughness: 0.72 });
-    const pigeonNeckMat = new THREE.MeshStandardMaterial({ color: 0x4c7c77, roughness: 0.45, metalness: 0.25 });
-    const pigeonWingMat = new THREE.MeshStandardMaterial({ color: 0x56616c, roughness: 0.75 });
-    const pigeonTipMat = new THREE.MeshStandardMaterial({ color: 0x2c343d, roughness: 0.8 });
+    // Pigeon materials (warm slate, sleek teal-bronze iridescent collar band, crisp dark tips)
+    const pigeonBodyMat = new THREE.MeshStandardMaterial({ color: 0x737f8c, roughness: 0.72 });
+    const pigeonBreastMat = new THREE.MeshStandardMaterial({ color: 0x8d97a1, roughness: 0.76 });
+    const pigeonNeckMat = new THREE.MeshStandardMaterial({ color: 0x3b6e67, roughness: 0.38, metalness: 0.32 });
+    const pigeonCollarBandMat = new THREE.MeshStandardMaterial({ color: 0x2d5447, roughness: 0.32, metalness: 0.42 });
+    const pigeonWingMat = new THREE.MeshStandardMaterial({ color: 0x5c6773, roughness: 0.74 });
+    const pigeonTipMat = new THREE.MeshStandardMaterial({ color: 0x1c2128, roughness: 0.78 });
+    const pigeonBeakMat = new THREE.MeshStandardMaterial({ color: 0x3a3532, roughness: 0.55 });
 
-    // Seagull materials
-    const gullBodyMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f8, roughness: 0.65 });
-    const gullWingMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e0, roughness: 0.7 });
-    const gullTipMat = new THREE.MeshStandardMaterial({ color: 0x394452, roughness: 0.75 });
-    const beakMat = new THREE.MeshStandardMaterial({ color: 0xe8a33a, roughness: 0.5 });
+    // Seagull materials (warm parchment white, slate coverts, crisp orange-tipped beak)
+    const gullBodyMat = new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.64 });
+    const gullWingMat = new THREE.MeshStandardMaterial({ color: 0xc8d2dc, roughness: 0.68 });
+    const gullTipMat = new THREE.MeshStandardMaterial({ color: 0x2d3642, roughness: 0.76 });
+    const beakMat = new THREE.MeshStandardMaterial({ color: 0xe8b94a, roughness: 0.46 });
+    const beakOrangeTipMat = new THREE.MeshStandardMaterial({ color: 0xc24136, roughness: 0.42 });
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.22 });
 
     this.ownedMaterials.push(
       pigeonBodyMat,
+      pigeonBreastMat,
       pigeonNeckMat,
+      pigeonCollarBandMat,
       pigeonWingMat,
       pigeonTipMat,
+      pigeonBeakMat,
       gullBodyMat,
       gullWingMat,
       gullTipMat,
-      beakMat
+      beakMat,
+      beakOrangeTipMat,
+      eyeMat
     );
+
+    const freezeStatic = (mesh: THREE.Mesh): THREE.Mesh => {
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
+      return mesh;
+    };
 
     for (let i = 0; i < BIRD_COUNT; i++) {
       const species: BirdAgent['species'] = i < 14 ? 'pigeon' : 'seagull';
       const isGull = species === 'seagull';
-      const scale = isGull ? 1.18 + Math.random() * 0.2 : 0.76 + Math.random() * 0.16;
+      const scale = isGull ? 1.18 + Math.random() * 0.2 : 0.78 + Math.random() * 0.16;
 
       const root = new THREE.Group();
       root.scale.setScalar(scale);
 
       const body = new THREE.Mesh(bodyGeo, isGull ? gullBodyMat : pigeonBodyMat);
       body.castShadow = true;
-      root.add(body);
+      root.add(freezeStatic(body));
+
+      // Rounded breast contour for sleeker airborne silhouette
+      const chest = new THREE.Mesh(chestGeo, isGull ? gullBodyMat : pigeonBreastMat);
+      chest.scale.set(0.95, 0.84, 1.32);
+      chest.position.set(0, -0.015, 0.085);
+      root.add(freezeStatic(chest));
 
       const head = new THREE.Mesh(headGeo, isGull ? gullBodyMat : pigeonNeckMat);
-      head.position.set(0, 0.04, 0.24);
-      root.add(head);
+      head.position.set(0, 0.042, 0.245);
+      root.add(freezeStatic(head));
 
-      const beak = new THREE.Mesh(beakGeo, beakMat);
-      beak.position.set(0, 0.025, 0.35);
-      root.add(beak);
+      // Sleek iridescent neck collar band on pigeons
+      if (!isGull) {
+        const collar = new THREE.Mesh(collarGeo, pigeonCollarBandMat);
+        collar.position.set(0, 0.025, 0.175);
+        root.add(freezeStatic(collar));
+      }
 
-      const tail = new THREE.Mesh(tailGeo, isGull ? gullBodyMat : pigeonTipMat);
-      tail.position.set(0, 0.02, -0.32);
-      root.add(tail);
+      // Crisp eyes
+      for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(eyeGeo, eyeMat);
+        eye.position.set(side * 0.072, 0.062, 0.282);
+        root.add(freezeStatic(eye));
+      }
 
-      const wingL = new THREE.Group();
-      wingL.position.set(0.08, 0.04, 0.02);
-      const innerL = new THREE.Mesh(innerWingGeo, isGull ? gullWingMat : pigeonWingMat);
-      innerL.position.set(0.21, 0, 0);
-      const outerL = new THREE.Mesh(outerWingGeo, isGull ? gullTipMat : pigeonTipMat);
-      outerL.position.set(0.52, -0.02, -0.04);
-      outerL.rotation.y = -0.18;
-      wingL.add(innerL, outerL);
-      root.add(wingL);
+      // Crisp beak (seagulls get an authentic orange-crimson tipped beak!)
+      const beak = new THREE.Mesh(beakGeo, isGull ? beakMat : pigeonBeakMat);
+      beak.position.set(0, 0.028, 0.355);
+      root.add(freezeStatic(beak));
+      if (isGull) {
+        const beakTip = new THREE.Mesh(beakTipGeo, beakOrangeTipMat);
+        beakTip.position.set(0, 0.024, 0.405);
+        beakTip.rotation.x = 0.1;
+        root.add(freezeStatic(beakTip));
+      }
 
-      const wingR = new THREE.Group();
-      wingR.position.set(-0.08, 0.04, 0.02);
-      const innerR = new THREE.Mesh(innerWingGeo, isGull ? gullWingMat : pigeonWingMat);
-      innerR.position.set(-0.21, 0, 0);
-      const outerR = new THREE.Mesh(outerWingGeo, isGull ? gullTipMat : pigeonTipMat);
-      outerR.position.set(-0.52, -0.02, -0.04);
-      outerR.rotation.y = 0.18;
-      wingR.add(innerR, outerR);
-      root.add(wingR);
+      // Layered fanned tail feathers (center + angled left & right rectrices)
+      const tailGroup = new THREE.Group();
+      tailGroup.position.set(0, 0.018, -0.27);
+      const tailBaseMat = isGull ? gullBodyMat : pigeonWingMat;
+      const tailCenter = new THREE.Mesh(tailCenterGeo, tailBaseMat);
+      tailCenter.position.set(0, 0.004, -0.09);
+      const tailL = new THREE.Mesh(tailSideGeo, isGull ? gullBodyMat : pigeonWingMat);
+      tailL.position.set(0.082, 0, -0.072);
+      tailL.rotation.y = -0.34;
+      const tailR = new THREE.Mesh(tailSideGeo, isGull ? gullBodyMat : pigeonWingMat);
+      tailR.position.set(-0.082, 0, -0.072);
+      tailR.rotation.y = 0.34;
+      tailGroup.add(freezeStatic(tailCenter), freezeStatic(tailL), freezeStatic(tailR));
+
+      if (!isGull) {
+        // Signature dark subterminal pigeon tail band
+        const tailBand = new THREE.Mesh(tailBandGeo, pigeonTipMat);
+        tailBand.position.set(0, 0.004, -0.158);
+        tailGroup.add(freezeStatic(tailBand));
+      }
+      tailGroup.updateMatrix();
+      tailGroup.matrixAutoUpdate = false;
+      root.add(tailGroup);
+
+      // Build symmetrical wings with layered secondaries, pigeon wingbars & fanned primary wingtips
+      const buildWing = (side: 1 | -1): THREE.Group => {
+        const wing = new THREE.Group();
+        wing.position.set(side * 0.08, 0.04, 0.02);
+
+        const inner = new THREE.Mesh(innerWingGeo, isGull ? gullWingMat : pigeonWingMat);
+        inner.position.set(side * 0.20, 0, 0.01);
+        wing.add(freezeStatic(inner));
+
+        // Layered secondary trailing-edge feather row
+        const secondary = new THREE.Mesh(secondaryWingGeo, isGull ? gullBodyMat : pigeonBodyMat);
+        secondary.position.set(side * 0.22, -0.01, -0.115);
+        secondary.rotation.y = side * 0.08;
+        wing.add(freezeStatic(secondary));
+
+        // Signature dark twin wingbar on pigeons
+        if (!isGull) {
+          const bar = new THREE.Mesh(wingBarGeo, pigeonTipMat);
+          bar.position.set(side * 0.19, 0.004, -0.065);
+          wing.add(freezeStatic(bar));
+        }
+
+        // Angled outer wing section
+        const outer = new THREE.Mesh(outerWingGeo, isGull ? gullTipMat : pigeonTipMat);
+        outer.position.set(side * 0.50, -0.016, -0.036);
+        outer.rotation.y = side * -0.2;
+        wing.add(freezeStatic(outer));
+
+        // Three distinct layered primary flight feather tips fanned out for crisp sky silhouettes
+        for (let fi = 0; fi < 3; fi++) {
+          const tip = new THREE.Mesh(primaryTipGeo, isGull ? gullTipMat : pigeonTipMat);
+          tip.position.set(side * (0.64 - fi * 0.035), -0.02 - fi * 0.004, -0.015 - fi * 0.056);
+          tip.rotation.y = side * (-0.1 - fi * 0.18);
+          wing.add(freezeStatic(tip));
+        }
+
+        return wing;
+      };
+
+      const wingL = buildWing(1);
+      const wingR = buildWing(-1);
+      root.add(wingL, wingR);
 
       const orbitA = (i / BIRD_COUNT) * Math.PI * 2 + Math.random() * 0.5;
       const orbitR = isGull ? 18 + Math.random() * 14 : 9 + Math.random() * 12;

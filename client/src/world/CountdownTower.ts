@@ -217,24 +217,93 @@ export class CountdownTower {
         metalness: 0.78,
       })
     );
+    const pineMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#2D5447',
+        roughness: 0.86,
+        metalness: 0.04,
+      })
+    );
+    const crimsonRibbonMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#C24136',
+        roughness: 0.48,
+        metalness: 0.14,
+      })
+    );
+    const carvedStoneMat = this.trackMat(
+      PBRTextureFactory.createMaterial('stone_wall', 1.2, 1.2, {
+        color: '#DDD6C9',
+        roughness: 0.76,
+        metalness: 0.06,
+      })
+    );
+    const icicleMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#DCEEF6',
+        emissive: new THREE.Color('#9AC8DB'),
+        emissiveIntensity: 0.18,
+        roughness: 0.08,
+        metalness: 0.16,
+        transparent: true,
+        opacity: 0.78,
+      })
+    );
+
+    const freeze = (obj: THREE.Object3D): void => {
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+    };
+
+    // Helper: create a curved carved timber corbel bracket
+    const corbelShape = new THREE.Shape();
+    corbelShape.moveTo(0, 0);
+    corbelShape.lineTo(0, 0.78);
+    corbelShape.lineTo(0.68, 0.78);
+    corbelShape.quadraticCurveTo(0.58, 0.48, 0.38, 0.44);
+    corbelShape.quadraticCurveTo(0.22, 0.32, 0.16, 0.12);
+    corbelShape.lineTo(0.12, 0);
+    corbelShape.closePath();
+    const corbelGeo = this.trackGeo(
+      new THREE.ExtrudeGeometry(corbelShape, {
+        depth: 0.14,
+        bevelEnabled: true,
+        bevelThickness: 0.025,
+        bevelSize: 0.025,
+        bevelSegments: 2,
+      })
+    );
+    corbelGeo.translate(0, 0, -0.07);
+    // Rotate so bracket protrudes along +Z with top flush along +Y
+    corbelGeo.rotateY(-Math.PI / 2);
 
     // ─── 1. Multi-tier Stone Plinth (y = 0 .. 1.6m) ─────────────────────────
     const step1 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.9, 0.5, 8.9)), stoneMat);
     step1.position.y = 0.25;
     step1.castShadow = true;
     step1.receiveShadow = true;
+    freeze(step1);
     this.group.add(step1);
 
     const step2 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.9, 0.5, 7.9)), stoneMat);
     step2.position.y = 0.75;
     step2.castShadow = true;
     step2.receiveShadow = true;
+    freeze(step2);
     this.group.add(step2);
+
+    // Carved chamfered stone water-table trim ring crowning step2
+    const waterTable = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.42, 0.14, 7.42)), carvedStoneMat);
+    waterTable.position.y = 1.04;
+    waterTable.receiveShadow = true;
+    freeze(waterTable);
+    this.group.add(waterTable);
 
     const plinthCore = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.1, 0.6, 7.1)), stoneMat);
     plinthCore.position.y = 1.3;
     plinthCore.castShadow = true;
     plinthCore.receiveShadow = true;
+    freeze(plinthCore);
     this.group.add(plinthCore);
 
     // Subtle snow cushions on step ledges
@@ -244,11 +313,13 @@ export class CountdownTower {
       const ang = (i * Math.PI) / 2;
       strip.rotation.y = ang;
       strip.position.set(Math.sin(ang) * 4.24, 0.52, Math.cos(ang) * 4.24);
+      freeze(strip);
       this.group.add(strip);
     }
 
-    // 4 ornate corner brass-capped bollards
+    // 4 ornate corner brass-capped bollards with carved collars
     const bollardGeo = this.trackGeo(new THREE.CylinderGeometry(0.2, 0.28, 1.05, 8));
+    const bollardCollarGeo = this.trackGeo(new THREE.CylinderGeometry(0.25, 0.25, 0.1, 8));
     const finialGeo = this.trackGeo(new THREE.SphereGeometry(0.18, 10, 8));
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
@@ -257,10 +328,17 @@ export class CountdownTower {
         const bollard = new THREE.Mesh(bollardGeo, stoneMat);
         bollard.position.set(bx, 1.02, bz);
         bollard.castShadow = true;
+        freeze(bollard);
         this.group.add(bollard);
+
+        const collar = new THREE.Mesh(bollardCollarGeo, carvedStoneMat);
+        collar.position.set(bx, 1.48, bz);
+        freeze(collar);
+        this.group.add(collar);
 
         const cap = new THREE.Mesh(finialGeo, brassMat);
         cap.position.set(bx, 1.64, bz);
+        freeze(cap);
         this.group.add(cap);
       }
     }
@@ -270,25 +348,118 @@ export class CountdownTower {
     baseHall.position.y = 2.42;
     baseHall.castShadow = true;
     baseHall.receiveShadow = true;
+    freeze(baseHall);
     this.group.add(baseHall);
 
-    // Brass base ledge directly beneath the giant screens
+    // Instanced chamfered stone corner quoins up base & upper shaft corners
+    const quoinShape = new THREE.Shape();
+    quoinShape.moveTo(-0.34, -0.15);
+    quoinShape.lineTo(0.34, -0.15);
+    quoinShape.lineTo(0.34, 0.15);
+    quoinShape.lineTo(-0.34, 0.15);
+    quoinShape.closePath();
+    const quoinGeo = this.trackGeo(
+      new THREE.ExtrudeGeometry(quoinShape, {
+        depth: 0.42,
+        bevelEnabled: true,
+        bevelThickness: 0.045,
+        bevelSize: 0.04,
+        bevelSegments: 2,
+      })
+    );
+    quoinGeo.translate(0, 0, -0.21);
+
+    const quoinMatrices: THREE.Matrix4[] = [];
+    const dummy = new THREE.Object3D();
+
+    // Base pedestal corner quoins (alternating long/short courses)
+    const baseQuoinYs = [1.74, 2.08, 2.42, 2.76, 3.06];
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        baseQuoinYs.forEach((qy, idx) => {
+          const isLongX = idx % 2 === 0;
+          dummy.position.set(sx * 3.44, qy, sz * 3.44);
+          dummy.rotation.set(0, isLongX ? 0 : Math.PI / 2, 0);
+          dummy.scale.set(isLongX ? 1.05 : 0.85, 0.9, isLongX ? 0.85 : 1.05);
+          dummy.updateMatrix();
+          quoinMatrices.push(dummy.matrix.clone());
+        });
+      }
+    }
+    // Upper belfry shaft corner quoins flanking the tall columns
+    const shaftQuoinYs = [8.55, 9.15, 9.75, 10.35, 10.95, 11.55, 12.15, 12.75, 13.35, 13.88];
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        shaftQuoinYs.forEach((qy, idx) => {
+          const isLongX = idx % 2 === 0;
+          dummy.position.set(sx * 2.42, qy, sz * 2.42);
+          dummy.rotation.set(0, isLongX ? 0 : Math.PI / 2, 0);
+          dummy.scale.set(isLongX ? 0.92 : 0.72, 1.15, isLongX ? 0.72 : 0.92);
+          dummy.updateMatrix();
+          quoinMatrices.push(dummy.matrix.clone());
+        });
+      }
+    }
+
+    const quoinInst = new THREE.InstancedMesh(quoinGeo, carvedStoneMat, quoinMatrices.length);
+    quoinMatrices.forEach((mat, i) => quoinInst.setMatrixAt(i, mat));
+    quoinInst.instanceMatrix.needsUpdate = true;
+    quoinInst.castShadow = true;
+    quoinInst.receiveShadow = true;
+    freeze(quoinInst);
+    this.group.add(quoinInst);
+
+    // Brass base ledge directly beneath the giant screens + carved stone apron moulding
+    const baseStoneBand = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.32, 0.16, 7.32)), carvedStoneMat);
+    baseStoneBand.position.y = 3.16;
+    freeze(baseStoneBand);
+    this.group.add(baseStoneBand);
+
     const baseCornice = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.65, 0.26, 7.65)), darkWoodMat);
     baseCornice.position.y = 3.28;
     baseCornice.castShadow = true;
+    freeze(baseCornice);
     this.group.add(baseCornice);
 
-    // Warm base accent plaques on each facade
+    // Warm base accent plaques on each facade framed by carved stone arch mouldings & pilasters
     const plaqueGeo = this.trackGeo(new THREE.BoxGeometry(2.6, 0.56, 0.14));
+    const basePilasterGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 1.38, 0.22));
+    const baseArchGeo = this.trackGeo(new THREE.TorusGeometry(1.42, 0.1, 7, 16, Math.PI));
+    const keystoneGeo = this.trackGeo(new THREE.BoxGeometry(0.26, 0.34, 0.24));
     for (let side = 0; side < 4; side++) {
       const f = new THREE.Group();
       f.rotation.y = (side * Math.PI) / 2;
+
       const plaque = new THREE.Mesh(plaqueGeo, brassMat);
       plaque.position.set(0, 2.38, 3.48);
+      freeze(plaque);
       f.add(plaque);
+
       const glow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, 0.22, 0.16)), this.warmWindowMat);
       glow.position.set(0, 2.38, 3.5);
+      freeze(glow);
       f.add(glow);
+
+      for (const px of [-1.52, 1.52]) {
+        const pil = new THREE.Mesh(basePilasterGeo, carvedStoneMat);
+        pil.position.set(px, 2.35, 3.48);
+        freeze(pil);
+        f.add(pil);
+      }
+
+      // Shallow carved stone arch moulding cradling the plaque
+      const baseArch = new THREE.Mesh(baseArchGeo, carvedStoneMat);
+      baseArch.scale.set(1.06, 0.32, 1.0);
+      baseArch.position.set(0, 2.66, 3.46);
+      freeze(baseArch);
+      f.add(baseArch);
+
+      const baseKey = new THREE.Mesh(keystoneGeo, carvedStoneMat);
+      baseKey.position.set(0, 3.06, 3.48);
+      freeze(baseKey);
+      f.add(baseKey);
+
+      freeze(f);
       this.group.add(f);
     }
 
@@ -298,20 +469,24 @@ export class CountdownTower {
     screenCore.position.y = 5.58;
     screenCore.castShadow = true;
     screenCore.receiveShadow = true;
+    freeze(screenCore);
     this.group.add(screenCore);
 
     // Heavy corner timber & brass pilasters flanking the 4 giant screens
     const cornerPillarGeo = this.trackGeo(new THREE.BoxGeometry(0.68, 4.8, 0.68));
+    const strapGeo = this.trackGeo(new THREE.BoxGeometry(0.76, 0.16, 0.76));
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const pillar = new THREE.Mesh(cornerPillarGeo, darkWoodMat);
         pillar.position.set(sx * 3.56, 5.55, sz * 3.56);
         pillar.castShadow = true;
+        freeze(pillar);
         this.group.add(pillar);
 
         for (const sy of [3.55, 5.4, 7.35]) {
-          const strap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.76, 0.16, 0.76)), brassMat);
+          const strap = new THREE.Mesh(strapGeo, brassMat);
           strap.position.set(sx * 3.56, sy, sz * 3.56);
+          freeze(strap);
           this.group.add(strap);
         }
       }
@@ -322,6 +497,17 @@ export class CountdownTower {
     const screenGeo = this.trackGeo(new THREE.PlaneGeometry(SCREEN_WORLD_W, SCREEN_WORLD_H));
     const hoodGeo = this.trackGeo(new THREE.BoxGeometry(SCREEN_WORLD_W + 0.55, 0.26, 0.72));
     const hoodSnowGeo = this.trackGeo(new THREE.BoxGeometry(SCREEN_WORLD_W + 0.6, 0.14, 0.66));
+    const bracePlateGeo = this.trackGeo(new THREE.BoxGeometry(0.22, 0.12, 0.22));
+    const diagBraceGeo = this.trackGeo(new THREE.BoxGeometry(0.11, 0.86, 0.14));
+
+    const icicleMatrices: THREE.Matrix4[] = [];
+    const pushIcicle = (x: number, y: number, z: number, len: number, rad: number, yaw = 0): void => {
+      dummy.position.set(x, y - len * 0.5, z);
+      dummy.rotation.set(Math.PI, yaw, 0);
+      dummy.scale.set(rad, len, rad);
+      dummy.updateMatrix();
+      icicleMatrices.push(dummy.matrix.clone());
+    };
 
     for (let side = 0; side < 4; side++) {
       const sg = new THREE.Group();
@@ -329,27 +515,68 @@ export class CountdownTower {
 
       const brassFrame = new THREE.Mesh(brassBorderGeo, brassMat);
       brassFrame.position.set(0, SCREEN_CENTER_Y, 3.58);
+      freeze(brassFrame);
       sg.add(brassFrame);
 
       const bezel = new THREE.Mesh(bezelGeo, ironMat);
       bezel.position.set(0, SCREEN_CENTER_Y, 3.62);
+      freeze(bezel);
       sg.add(bezel);
 
       // Giant eye-level LED display (7.2m × 3.8m, bottom ~3.5m, top ~7.3m)
       const screen = new THREE.Mesh(screenGeo, this.ledMaterial);
       screen.position.set(0, SCREEN_CENTER_Y, 3.74);
+      freeze(screen);
       sg.add(screen);
 
       // Protective pitched snow hood over each LED screen
       const hood = new THREE.Mesh(hoodGeo, darkWoodMat);
       hood.position.set(0, 7.62, 3.82);
       hood.rotation.x = 0.22;
+      freeze(hood);
       sg.add(hood);
 
       const hoodSnow = new THREE.Mesh(hoodSnowGeo, snowMat);
       hoodSnow.position.set(0, 7.77, 3.84);
       hoodSnow.rotation.x = 0.22;
+      freeze(hoodSnow);
       sg.add(hoodSnow);
+
+      // Diagonal timber support corbels & carved brackets beneath each LED screen hood
+      for (const bx of [-3.32, -1.15, 1.15, 3.32]) {
+        const corbel = new THREE.Mesh(corbelGeo, darkWoodMat);
+        corbel.position.set(bx, 6.76, 3.52);
+        freeze(corbel);
+        sg.add(corbel);
+
+        const strut = new THREE.Mesh(diagBraceGeo, darkWoodMat);
+        strut.position.set(bx, 7.18, 3.84);
+        strut.rotation.x = 0.62;
+        freeze(strut);
+        sg.add(strut);
+
+        const bolt = new THREE.Mesh(bracePlateGeo, brassMat);
+        bolt.position.set(bx, 7.46, 4.02);
+        bolt.rotation.x = 0.22;
+        freeze(bolt);
+        sg.add(bolt);
+      }
+
+      // Subtle glistening icicles along each hood eave (world-space)
+      const ang = (side * Math.PI) / 2;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      const toWorld = (lx: number, lz: number): [number, number] => [
+        lx * cosA + lz * sinA,
+        -lx * sinA + lz * cosA,
+      ];
+      for (let i = 0; i < 11; i++) {
+        const lx = -3.4 + i * 0.68 + ((i + side) % 2 === 0 ? 0.08 : -0.06);
+        const [wx, wz] = toWorld(lx, 4.14);
+        const len = 0.22 + ((i * 37 + side * 13) % 10) * 0.032;
+        const rad = 0.038 + (i % 3) * 0.008;
+        pushIcicle(wx, 7.48, wz, len, rad, i * 0.7);
+      }
 
       // Subtle glowing wash light on south & north faces
       if (side === 0 || side === 2) {
@@ -359,6 +586,7 @@ export class CountdownTower {
         this.screenWashLights.push(wl);
       }
 
+      freeze(sg);
       this.group.add(sg);
     }
 
@@ -367,25 +595,65 @@ export class CountdownTower {
     midCornice.position.y = 7.98;
     midCornice.castShadow = true;
     midCornice.receiveShadow = true;
+    freeze(midCornice);
     this.group.add(midCornice);
 
     const midSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.9, 0.14, 7.9)), snowMat);
     midSnow.position.y = 8.26;
+    freeze(midSnow);
     this.group.add(midSnow);
 
     const railBarGeo = this.trackGeo(new THREE.BoxGeometry(7.2, 0.08, 0.08));
     const railPostGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 0.85, 0.08));
+    const wreathMedallionGeo = this.trackGeo(new THREE.TorusGeometry(0.42, 0.12, 8, 18));
+    const bowLoopGeo = this.trackGeo(new THREE.TorusGeometry(0.11, 0.04, 6, 10));
     for (let side = 0; side < 4; side++) {
       const rg = new THREE.Group();
       rg.rotation.y = (side * Math.PI) / 2;
       const topBar = new THREE.Mesh(railBarGeo, ironMat);
       topBar.position.set(0, 9.02, 3.56);
+      freeze(topBar);
       rg.add(topBar);
       for (let p = -3; p <= 3; p++) {
         const post = new THREE.Mesh(railPostGeo, ironMat);
         post.position.set(p * 1.12, 8.62, 3.56);
+        freeze(post);
         rg.add(post);
       }
+
+      // Festive pine-and-crimson-bow medallion centered on each balcony rail
+      const medallion = new THREE.Mesh(wreathMedallionGeo, pineMat);
+      medallion.position.set(0, 8.65, 3.66);
+      freeze(medallion);
+      rg.add(medallion);
+
+      const bowL = new THREE.Mesh(bowLoopGeo, crimsonRibbonMat);
+      bowL.position.set(-0.1, 8.28, 3.74);
+      bowL.rotation.z = 0.45;
+      freeze(bowL);
+      rg.add(bowL);
+      const bowR = new THREE.Mesh(bowLoopGeo, crimsonRibbonMat);
+      bowR.position.set(0.1, 8.28, 3.74);
+      bowR.rotation.z = -0.45;
+      freeze(bowR);
+      rg.add(bowR);
+      const bowKnot = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.065, 7, 6)), brassMat);
+      bowKnot.position.set(0, 8.28, 3.76);
+      freeze(bowKnot);
+      rg.add(bowKnot);
+
+      // Icicles beneath mid-balcony stone cornice
+      const ang = (side * Math.PI) / 2;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      for (let i = 0; i < 9; i++) {
+        const lx = -3.3 + i * 0.825;
+        const wx = lx * cosA + 3.82 * sinA;
+        const wz = -lx * sinA + 3.82 * cosA;
+        pushIcicle(wx, 7.78, wz, 0.18 + ((i * 19 + side * 7) % 6) * 0.03, 0.034, i * 0.5);
+      }
+
+      freeze(rg);
       this.group.add(rg);
     }
 
@@ -394,6 +662,7 @@ export class CountdownTower {
     upperShaft.position.y = 11.2;
     upperShaft.castShadow = true;
     upperShaft.receiveShadow = true;
+    freeze(upperShaft);
     this.group.add(upperShaft);
 
     const tallColGeo = this.trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 6.0, 10));
@@ -405,75 +674,228 @@ export class CountdownTower {
         const col = new THREE.Mesh(tallColGeo, darkWoodMat);
         col.position.set(cx, 11.25, cz);
         col.castShadow = true;
+        freeze(col);
         this.group.add(col);
 
         for (const ty of [8.7, 11.3, 13.9]) {
           const ring = new THREE.Mesh(tallColTrimGeo, brassMat);
           ring.position.set(cx, ty, cz);
+          freeze(ring);
           this.group.add(ring);
         }
       }
     }
 
-    // Arched glowing stained-amber windows on all 4 upper facades
+    // Arched glowing stained-amber windows with carved stone voussoir arch mouldings
     const portalFrameGeo = this.trackGeo(new THREE.BoxGeometry(2.1, 3.2, 0.28));
     const windowGlassGeo = this.trackGeo(new THREE.BoxGeometry(1.56, 2.6, 0.14));
     const archTopGeo = this.trackGeo(new THREE.CircleGeometry(0.78, 16, 0, Math.PI));
     const archTrimGeo = this.trackGeo(new THREE.TorusGeometry(0.86, 0.1, 8, 18, Math.PI));
+    const stoneArchMouldGeo = this.trackGeo(new THREE.TorusGeometry(1.06, 0.13, 8, 22, Math.PI));
+    const voussoirGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 0.3, 0.22));
+    const sillGeo = this.trackGeo(new THREE.BoxGeometry(2.52, 0.2, 0.44));
+    const sillCorbelGeo = this.trackGeo(new THREE.BoxGeometry(0.26, 0.3, 0.3));
     const mullionVGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 3.0, 0.18));
     const mullionHGeo = this.trackGeo(new THREE.BoxGeometry(1.66, 0.08, 0.18));
+    const crestGeo = this.trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 16));
 
+    const voussoirMatrices: THREE.Matrix4[] = [];
     for (let side = 0; side < 4; side++) {
       const facade = new THREE.Group();
       facade.rotation.y = (side * Math.PI) / 2;
 
       const frame = new THREE.Mesh(portalFrameGeo, darkWoodMat);
       frame.position.set(0, 10.9, 2.48);
+      freeze(frame);
       facade.add(frame);
 
       const glass = new THREE.Mesh(windowGlassGeo, this.warmWindowMat);
       glass.position.set(0, 10.72, 2.54);
+      freeze(glass);
       facade.add(glass);
 
       const archGlass = new THREE.Mesh(archTopGeo, this.warmWindowMat);
       archGlass.position.set(0, 12.02, 2.62);
+      freeze(archGlass);
       facade.add(archGlass);
 
       const trim = new THREE.Mesh(archTrimGeo, brassMat);
       trim.position.set(0, 12.02, 2.63);
+      freeze(trim);
       facade.add(trim);
+
+      // Outer carved stone arch moulding surrounding the brass window arch
+      const stoneArch = new THREE.Mesh(stoneArchMouldGeo, carvedStoneMat);
+      stoneArch.position.set(0, 12.02, 2.56);
+      freeze(stoneArch);
+      facade.add(stoneArch);
+
+      // Carved stone window sill + twin under-sill corbels
+      const sill = new THREE.Mesh(sillGeo, carvedStoneMat);
+      sill.position.set(0, 9.3, 2.62);
+      freeze(sill);
+      facade.add(sill);
+      for (const sx of [-0.96, 0.96]) {
+        const sc = new THREE.Mesh(sillCorbelGeo, carvedStoneMat);
+        sc.position.set(sx, 9.06, 2.56);
+        freeze(sc);
+        facade.add(sc);
+      }
+
+      // Compute world-space matrices for 9 carved stone voussoirs + oversized apex keystone
+      const angSide = (side * Math.PI) / 2;
+      const cosS = Math.cos(angSide);
+      const sinS = Math.sin(angSide);
+      for (let v = 0; v <= 8; v++) {
+        const a = (v / 8) * Math.PI;
+        const lx = Math.cos(a) * 1.1;
+        const ly = 12.02 + Math.sin(a) * 1.1;
+        const lz = v === 4 ? 2.66 : 2.6;
+        dummy.position.set(lx * cosS + lz * sinS, ly, -lx * sinS + lz * cosS);
+        dummy.rotation.set(0, angSide, a - Math.PI / 2);
+        const isKey = v === 4;
+        dummy.scale.set(isKey ? 1.25 : 0.92, isKey ? 1.45 : 0.95, isKey ? 1.25 : 0.95);
+        dummy.updateMatrix();
+        voussoirMatrices.push(dummy.matrix.clone());
+      }
 
       const mv = new THREE.Mesh(mullionVGeo, darkWoodMat);
       mv.position.set(0, 10.9, 2.6);
+      freeze(mv);
       facade.add(mv);
 
       for (const my of [10.2, 11.2, 12.0]) {
         const mh = new THREE.Mesh(mullionHGeo, darkWoodMat);
         mh.position.set(0, my, 2.6);
+        freeze(mh);
         facade.add(mh);
       }
 
-      const crest = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 16)), brassMat);
+      const crest = new THREE.Mesh(crestGeo, brassMat);
       crest.rotation.x = Math.PI / 2;
       crest.position.set(0, 13.38, 2.58);
+      freeze(crest);
       facade.add(crest);
 
+      freeze(facade);
       this.group.add(facade);
     }
 
-    // ─── 6. Upper Gallery & Rotating Antique Brass Progress Ring ─────────────
+    const voussoirInst = new THREE.InstancedMesh(voussoirGeo, carvedStoneMat, voussoirMatrices.length);
+    voussoirMatrices.forEach((m, i) => voussoirInst.setMatrixAt(i, m));
+    voussoirInst.instanceMatrix.needsUpdate = true;
+    freeze(voussoirInst);
+    this.group.add(voussoirInst);
+
+    // ─── 6. Upper Gallery, Festive Wreath Ring & Ornate Brass Clockwork Rings ─
     const upperCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.9, 0.42, 5.9)), stoneMat);
     upperCap.position.y = 14.32;
     upperCap.castShadow = true;
+    freeze(upperCap);
     this.group.add(upperCap);
 
     const upperSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.05, 0.14, 6.05)), snowMat);
     upperSnow.position.y = 14.58;
+    freeze(upperSnow);
     this.group.add(upperSnow);
+
+    // Lush festive pine-and-gold-ribbon wreath ring hugging the gallery drum perimeter
+    const wreathCore = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(2.68, 0.22, 10, 40)),
+      pineMat
+    );
+    wreathCore.rotation.x = Math.PI / 2;
+    wreathCore.position.y = 14.84;
+    freeze(wreathCore);
+    this.group.add(wreathCore);
+
+    // Instanced evergreen pine tufts giving the wreath organic depth & fullness
+    const tuftGeo = this.trackGeo(new THREE.ConeGeometry(0.18, 0.36, 6));
+    const tuftCount = 64;
+    const tuftInst = new THREE.InstancedMesh(tuftGeo, pineMat, tuftCount);
+    for (let i = 0; i < tuftCount; i++) {
+      const a = (i / tuftCount) * Math.PI * 2;
+      const radialJ = 2.68 + ((i % 3) - 1) * 0.11;
+      const yJ = 14.84 + ((i % 2 === 0 ? 1 : -1) * 0.08);
+      dummy.position.set(Math.sin(a) * radialJ, yJ, Math.cos(a) * radialJ);
+      dummy.rotation.set(Math.PI * 0.45 * Math.cos(a), a, Math.PI * 0.45 * (i % 2 === 0 ? 1 : -1));
+      dummy.scale.set(0.95, 1.0 + (i % 3) * 0.15, 0.95);
+      dummy.updateMatrix();
+      tuftInst.setMatrixAt(i, dummy.matrix);
+    }
+    tuftInst.instanceMatrix.needsUpdate = true;
+    freeze(tuftInst);
+    this.group.add(tuftInst);
+
+    // Wrapped diagonal gold ribbon bands spiraling neatly around the wreath ring
+    const ribbonWrapGeo = this.trackGeo(new THREE.TorusGeometry(0.24, 0.045, 7, 14));
+    const ribbonWrapInst = new THREE.InstancedMesh(ribbonWrapGeo, brassMat, 24);
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      dummy.position.set(Math.sin(a) * 2.68, 14.84, Math.cos(a) * 2.68);
+      dummy.rotation.set(0.45, a + Math.PI / 2, 0.35);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      ribbonWrapInst.setMatrixAt(i, dummy.matrix);
+    }
+    ribbonWrapInst.instanceMatrix.needsUpdate = true;
+    freeze(ribbonWrapInst);
+    this.group.add(ribbonWrapInst);
+
+    // Instanced festive crimson & warm gold baubles nestled in the wreath ring
+    const baubleGeo = this.trackGeo(new THREE.SphereGeometry(0.11, 8, 6));
+    const baubleCount = 24;
+    const baubleCrimsonInst = new THREE.InstancedMesh(baubleGeo, crimsonRibbonMat, baubleCount / 2);
+    const baubleGoldInst = new THREE.InstancedMesh(baubleGeo, brassMat, baubleCount / 2);
+    for (let i = 0; i < baubleCount; i++) {
+      const a = (i / baubleCount) * Math.PI * 2 + 0.13;
+      const r = 2.86;
+      const by = 14.82 + (i % 2 === 0 ? 0.08 : -0.06);
+      dummy.position.set(Math.sin(a) * r, by, Math.cos(a) * r);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(0.9 + (i % 3) * 0.14);
+      dummy.updateMatrix();
+      if (i % 2 === 0) {
+        baubleCrimsonInst.setMatrixAt(i / 2, dummy.matrix);
+      } else {
+        baubleGoldInst.setMatrixAt(Math.floor(i / 2), dummy.matrix);
+      }
+    }
+    baubleCrimsonInst.instanceMatrix.needsUpdate = true;
+    baubleGoldInst.instanceMatrix.needsUpdate = true;
+    freeze(baubleCrimsonInst);
+    freeze(baubleGoldInst);
+    this.group.add(baubleCrimsonInst, baubleGoldInst);
+
+    // Glistening icicles beneath upper gallery cornice & main pitched roof snow eaves
+    for (let side = 0; side < 4; side++) {
+      const ang = (side * Math.PI) / 2;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      for (let i = 0; i < 8; i++) {
+        const lx = -2.45 + i * 0.7;
+        pushIcicle(lx * cosA + 2.95 * sinA, 14.12, -lx * sinA + 2.95 * cosA, 0.22 + ((i * 11 + side * 5) % 5) * 0.04, 0.036, i * 0.4);
+      }
+      for (let i = 0; i < 7; i++) {
+        const lx = -2.1 + i * 0.7;
+        pushIcicle(lx * cosA + 2.66 * sinA, 16.26, -lx * sinA + 2.66 * cosA, 0.2 + ((i * 17 + side * 3) % 5) * 0.038, 0.035, i * 0.6);
+      }
+    }
+
+    const icicleInst = new THREE.InstancedMesh(
+      this.trackGeo(new THREE.ConeGeometry(1, 1, 6)),
+      icicleMat,
+      icicleMatrices.length
+    );
+    icicleMatrices.forEach((m, i) => icicleInst.setMatrixAt(i, m));
+    icicleInst.instanceMatrix.needsUpdate = true;
+    freeze(icicleInst);
+    this.group.add(icicleInst);
 
     const galleryDrum = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.15, 2.25, 1.55, 8)), plasterMat);
     galleryDrum.position.y = 15.36;
     galleryDrum.castShadow = true;
+    freeze(galleryDrum);
     this.group.add(galleryDrum);
 
     const colGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 1.65, 8));
@@ -481,52 +903,134 @@ export class CountdownTower {
       const ang = (i / 8) * Math.PI * 2;
       const col = new THREE.Mesh(colGeo, brassMat);
       col.position.set(Math.sin(ang) * 2.55, 15.36, Math.cos(ang) * 2.55);
+      freeze(col);
       this.group.add(col);
     }
 
+    // ─── Rotating Outer Brass Clockwork Ring with Gear Teeth & Filigree ─────
     this.outerBrassRing.position.y = 15.5;
     const outerTorus = new THREE.Mesh(
       this.trackGeo(new THREE.TorusGeometry(3.25, 0.14, 12, 48)),
       brassMat
     );
     outerTorus.rotation.x = Math.PI / 2;
+    freeze(outerTorus);
     this.outerBrassRing.add(outerTorus);
+
+    // Secondary lower filigree rim & decorative brass gear teeth
+    const outerFiligree = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(3.12, 0.055, 8, 48)),
+      ironMat
+    );
+    outerFiligree.rotation.x = Math.PI / 2;
+    outerFiligree.position.y = -0.18;
+    freeze(outerFiligree);
+    this.outerBrassRing.add(outerFiligree);
+
+    const gearToothGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.22, 0.16));
+    const gearTeethCount = 36;
+    const gearTeethInst = new THREE.InstancedMesh(gearToothGeo, brassMat, gearTeethCount);
+    for (let i = 0; i < gearTeethCount; i++) {
+      const ang = (i / gearTeethCount) * Math.PI * 2;
+      dummy.position.set(Math.sin(ang) * 3.38, -0.02, Math.cos(ang) * 3.38);
+      dummy.rotation.set(0, ang, 0);
+      dummy.scale.set(1, i % 3 === 0 ? 1.35 : 0.72, 1);
+      dummy.updateMatrix();
+      gearTeethInst.setMatrixAt(i, dummy.matrix);
+    }
+    gearTeethInst.instanceMatrix.needsUpdate = true;
+    freeze(gearTeethInst);
+    this.outerBrassRing.add(gearTeethInst);
 
     const tickGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.34, 0.18));
     const pipGeo = this.trackGeo(new THREE.SphereGeometry(0.11, 8, 6));
+    const miniCogGeo = this.trackGeo(new THREE.TorusGeometry(0.24, 0.045, 6, 12));
     for (let i = 0; i < 12; i++) {
       const ang = (i / 12) * Math.PI * 2;
       const tick = new THREE.Mesh(tickGeo, brassMat);
       tick.position.set(Math.sin(ang) * 3.25, 0, Math.cos(ang) * 3.25);
       tick.rotation.y = ang;
+      freeze(tick);
       this.outerBrassRing.add(tick);
 
       const pip = new THREE.Mesh(pipGeo, this.ringPipMat);
-      pip.position.set(Math.sin(ang) * 3.46, 0, Math.cos(ang) * 3.46);
+      pip.position.set(Math.sin(ang) * 3.52, 0, Math.cos(ang) * 3.52);
+      freeze(pip);
       this.outerBrassRing.add(pip);
+
+      // Cardinal mini interlocking clockwork gear rings
+      if (i % 3 === 0) {
+        const cog = new THREE.Mesh(miniCogGeo, brassMat);
+        cog.position.set(Math.sin(ang) * 3.22, 0.24, Math.cos(ang) * 3.22);
+        cog.rotation.y = ang;
+        freeze(cog);
+        this.outerBrassRing.add(cog);
+      }
     }
     this.group.add(this.outerBrassRing);
 
+    // ─── Rotating Inner Brass Ring with Escapement Fins & Cardinal Pointers ─
     this.innerBrassRing.position.y = 15.72;
     const innerTorus = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(2.85, 0.075, 10, 40)),
+      this.trackGeo(new THREE.TorusGeometry(2.85, 0.085, 10, 40)),
       brassMat
     );
     innerTorus.rotation.x = Math.PI / 2;
+    freeze(innerTorus);
     this.innerBrassRing.add(innerTorus);
+
+    const innerUpperRim = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(2.92, 0.04, 8, 40)),
+      ironMat
+    );
+    innerUpperRim.rotation.x = Math.PI / 2;
+    innerUpperRim.position.y = 0.2;
+    freeze(innerUpperRim);
+    this.innerBrassRing.add(innerUpperRim);
+
+    const spokeGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 0.55, 0.08));
+    const pointerGeo = this.trackGeo(new THREE.OctahedronGeometry(0.16, 0));
+    const innerRatchetInst = new THREE.InstancedMesh(
+      this.trackGeo(new THREE.BoxGeometry(0.08, 0.14, 0.14)),
+      brassMat,
+      24
+    );
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      dummy.position.set(Math.sin(ang) * 2.78, 0.08, Math.cos(ang) * 2.78);
+      dummy.rotation.set(0, ang, 0.38);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      innerRatchetInst.setMatrixAt(i, dummy.matrix);
+    }
+    innerRatchetInst.instanceMatrix.needsUpdate = true;
+    freeze(innerRatchetInst);
+    this.innerBrassRing.add(innerRatchetInst);
+
     for (let i = 0; i < 8; i++) {
       const ang = (i / 8) * Math.PI * 2;
-      const spoke = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 0.55, 0.08)), brassMat);
+      const spoke = new THREE.Mesh(spokeGeo, brassMat);
       spoke.position.set(Math.sin(ang) * 2.85, 0, Math.cos(ang) * 2.85);
       spoke.rotation.z = 0.25;
       spoke.rotation.y = ang;
+      freeze(spoke);
       this.innerBrassRing.add(spoke);
+
+      if (i % 2 === 0) {
+        const ptr = new THREE.Mesh(pointerGeo, brassMat);
+        ptr.position.set(Math.sin(ang) * 3.05, 0.18, Math.cos(ang) * 3.05);
+        ptr.rotation.y = ang;
+        ptr.scale.set(0.65, 0.65, 1.8);
+        freeze(ptr);
+        this.innerBrassRing.add(ptr);
+      }
     }
     this.group.add(this.innerBrassRing);
 
     // ─── 7. Steep Pitched Slate Roof with Snow Cap & Dormers ────────────────
     const roofBaseCornice = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.95, 2.75, 0.35, 8)), darkWoodMat);
     roofBaseCornice.position.y = 16.22;
+    freeze(roofBaseCornice);
     this.group.add(roofBaseCornice);
 
     const roofCone = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(3.65, 4.15, 4)), slateMat);
@@ -534,11 +1038,13 @@ export class CountdownTower {
     roofCone.rotation.y = Math.PI / 4;
     roofCone.castShadow = true;
     roofCone.receiveShadow = true;
+    freeze(roofCone);
     this.group.add(roofCone);
 
     const roofSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(3.72, 1.85, 4)), snowMat);
     roofSnow.position.y = 19.5;
     roofSnow.rotation.y = Math.PI / 4;
+    freeze(roofSnow);
     this.group.add(roofSnow);
 
     const eaveSnowGeo = this.trackGeo(new THREE.BoxGeometry(5.25, 0.22, 0.52));
@@ -547,34 +1053,42 @@ export class CountdownTower {
       const es = new THREE.Mesh(eaveSnowGeo, snowMat);
       es.position.set(Math.sin(ang) * 2.48, 16.38, Math.cos(ang) * 2.48);
       es.rotation.y = ang;
+      freeze(es);
       this.group.add(es);
 
       const dormer = new THREE.Group();
       dormer.rotation.y = ang;
       const dBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.92, 1.0, 0.9)), darkWoodMat);
       dBox.position.set(0, 17.42, 1.55);
+      freeze(dBox);
       dormer.add(dBox);
       const dGlass = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.54, 0.62)), this.warmWindowMat);
       dGlass.position.set(0, 17.42, 2.01);
+      freeze(dGlass);
       dormer.add(dGlass);
       const dRoof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.75, 0.62, 4)), snowMat);
       dRoof.position.set(0, 18.18, 1.55);
       dRoof.rotation.y = Math.PI / 4;
+      freeze(dRoof);
       dormer.add(dRoof);
+      freeze(dormer);
       this.group.add(dormer);
     }
 
     // ─── 8. Spire & Glowing Top Star Beacon ─────────────────────────────────
     const spire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.22, 1.55, 10)), brassMat);
     spire.position.y = 20.72;
+    freeze(spire);
     this.group.add(spire);
 
     const spireOrb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.28, 12, 10)), brassMat);
     spireOrb.position.y = 20.22;
+    freeze(spireOrb);
     this.group.add(spireOrb);
 
     this.starBeacon.position.y = 21.82;
     const starCore = new THREE.Mesh(this.trackGeo(new THREE.OctahedronGeometry(0.52, 0)), this.starMat);
+    freeze(starCore);
     this.starBeacon.add(starCore);
 
     const rayGeo = this.trackGeo(new THREE.OctahedronGeometry(0.18, 0));
@@ -590,6 +1104,7 @@ export class CountdownTower {
       const ray = new THREE.Mesh(rayGeo, this.starMat);
       ray.scale.set(rx ? 3.2 : 0.75, ry ? 3.6 : 0.75, rz ? 3.2 : 0.75);
       ray.position.set(rx * 0.42, ry * 0.42, rz * 0.42);
+      freeze(ray);
       this.starBeacon.add(ray);
     }
 
@@ -597,6 +1112,7 @@ export class CountdownTower {
       this.trackGeo(new THREE.TorusGeometry(0.95, 0.045, 8, 28)),
       this.ringPipMat
     );
+    freeze(halo);
     this.starBeacon.add(halo);
     this.group.add(this.starBeacon);
   }

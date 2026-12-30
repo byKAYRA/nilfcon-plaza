@@ -434,15 +434,55 @@ class PBRTextureFactoryImpl {
             break;
           }
           case 'asphalt': {
-            const n = fbm(u, v, 12, 4, 83);
-            const speck = hash2d(x, y, 211);
-            const base = 44 + n * 26 + (speck > 0.9 ? 18 : 0);
-            r = base;
-            g = base + 2;
-            b = base + 6;
-            rough = Math.round(180 + n * 55);
-            h = n * 0.5 + speck * 0.3;
-            normalStrength = 2.8;
+            // Fine mineral aggregate speckle, subtle tire-rubber racing sheen & faint micro-cracks
+            const macro = fbm(u, v, 6, 3, 83);
+            const med = fbm(u, v, 24, 3, 211);
+            const fineSpeck = hash2d(x, y, 217);
+            const grit = hash2d(x >> 1, y >> 1, 229);
+
+            // Subtle twin tire-rubber racing lanes running seamlessly along track length (v)
+            const laneSway = Math.sin(v * Math.PI * 2.0) * 0.012;
+            const dLeft = u - (0.28 + laneSway);
+            const dRight = u - (0.72 + laneSway);
+            const wearLeft = Math.exp(-(dLeft * dLeft) / 0.0082);
+            const wearRight = Math.exp(-(dRight * dRight) / 0.0082);
+            const rubberTrack = Math.min(1, wearLeft + wearRight) * (0.78 + 0.22 * macro);
+
+            // Hairline meandering micro-cracks via ridged seamless fbm
+            const crackWarp = (fbm(u, v, 8, 2, 233) - 0.5) * 0.045;
+            const ridge1 = 1.0 - Math.abs(fbm(u + crackWarp, v + crackWarp * 0.8, 10, 3, 239) * 2.0 - 1.0);
+            const ridge2 = 1.0 - Math.abs(fbm(u - crackWarp * 0.7, v + crackWarp, 20, 2, 241) * 2.0 - 1.0);
+            const crack = Math.min(
+              1,
+              smoothstep(0.945, 0.988, ridge1) + smoothstep(0.958, 0.992, ridge2) * 0.55
+            );
+            const crackSeal = smoothstep(0.89, 0.945, ridge1) * (1.0 - crack) * 0.45;
+
+            // Editorial Craft dark charcoal base (#1C2128 family) with multi-scale stone aggregate
+            let base = 36 + macro * 13 + (med - 0.5) * 16;
+            const isLightQuartz = fineSpeck > 0.915;
+            const isWarmFeldspar = fineSpeck < 0.045;
+            const coarseStone = grit > 0.84 ? 10 : grit < 0.14 ? -5 : 0;
+            base += coarseStone - rubberTrack * 8.5;
+
+            r = base + (isLightQuartz ? 24 : isWarmFeldspar ? 18 : 0);
+            g = base + 2 + (isLightQuartz ? 25 : isWarmFeldspar ? 14 : 0);
+            b = base + 7 + (isLightQuartz ? 28 : isWarmFeldspar ? 8 : 0);
+
+            // Darken hairline fissure interiors
+            const crackMul = 1.0 - crack * 0.58;
+            r *= crackMul;
+            g *= crackMul;
+            b *= crackMul;
+
+            // Subtle worn-rubber racing sheen vs rougher unpolished aggregate shoulders
+            const baseRough = 196 + med * 34 + (isLightQuartz ? -24 : 0);
+            rough = baseRough * (1.0 - rubberTrack * 0.42) + 108 * (rubberTrack * 0.42);
+            rough = rough * (1.0 - crackSeal * 0.35) + 122 * (crackSeal * 0.35);
+            rough = rough * (1.0 - crack) + 244 * crack;
+
+            h = 0.52 + med * 0.24 + (fineSpeck - 0.5) * 0.14 + coarseStone * 0.008 - rubberTrack * 0.05 - crack * 0.28;
+            normalStrength = 3.2;
             break;
           }
           case 'ice': {
@@ -478,106 +518,471 @@ class PBRTextureFactoryImpl {
             break;
           }
           case 'tent_stripe': {
-            const stripe = Math.floor(u * 8) % 2 === 0;
-            const weave = fbm(u, v, 16, 2, 131);
-            if (stripe) {
-              r = 186 - weave * 20;
-              g = 56 - weave * 10;
-              b = 46 - weave * 10;
+            // Woven canvas warp/weft thread grain, subtle stitch seams & gentle fabric fold shading
+            const stripeCount = 8;
+            const su = u * stripeCount;
+            const stripeIdx = Math.floor(su);
+            const sf = su - stripeIdx;
+            const isCrimson = stripeIdx % 2 === 0;
+            const seamDist = Math.min(sf, 1 - sf);
+
+            // Organic cotton-canvas slub + subtle vertical drape folds
+            const canvasSlub = fbm(u, v, 16, 2, 131);
+            const macroFold = Math.sin((u * 4.0 + canvasSlub * 0.18) * Math.PI * 2.0) * 0.5 + 0.5;
+            const catenaryFold = Math.sin((v * 2.0 + Math.sin(u * Math.PI * 4.0) * 0.14) * Math.PI * 2.0) * 0.5 + 0.5;
+            const foldShade = 0.88 + macroFold * 0.13 + catenaryFold * 0.06;
+
+            // Crisp periodic warp & weft woven threads scaled gently to avoid moire at 256px
+            const threadFreq = size >= 512 ? 96 : 64;
+            const warpPhase = Math.sin(u * threadFreq * Math.PI * 2.0);
+            const weftPhase = Math.sin(v * threadFreq * Math.PI * 2.0);
+            const cellParity = ((Math.floor(u * threadFreq) + Math.floor(v * threadFreq)) & 1) === 0;
+            const warpVal = warpPhase * 0.5 + 0.5;
+            const weftVal = weftPhase * 0.5 + 0.5;
+            const weaveThread = cellParity ? warpVal * 0.72 + weftVal * 0.28 : weftVal * 0.72 + warpVal * 0.28;
+
+            // Subtle double-needle topstitching flanking each sewn panel seam
+            const seamCrease = smoothstep(0.022, 0.0, seamDist);
+            const seamPucker = Math.sin(v * 34.0 * Math.PI * 2.0) * 0.04 * smoothstep(0.09, 0.0, seamDist);
+            const onStitchLine1 = Math.abs(seamDist - 0.036) < 0.0085;
+            const onStitchLine2 = Math.abs(seamDist - 0.058) < 0.0075;
+            const stitchDash = (v * 52.0) % 1.0 < 0.56;
+            const isStitch = (onStitchLine1 || onStitchLine2) && stitchDash;
+
+            if (isCrimson) {
+              // Heritage crimson (#C24136) woven canvas
+              r = (188 - canvasSlub * 20 + (weaveThread - 0.5) * 18) * foldShade;
+              g = (62 - canvasSlub * 10 + (weaveThread - 0.5) * 8) * foldShade;
+              b = (50 - canvasSlub * 10 + (weaveThread - 0.5) * 7) * foldShade;
             } else {
-              r = 238 - weave * 18;
-              g = 230 - weave * 18;
-              b = 212 - weave * 16;
+              // Warm linen cream (#F4EFE6) woven canvas
+              r = (238 - canvasSlub * 18 + (weaveThread - 0.5) * 14) * foldShade;
+              g = (228 - canvasSlub * 18 + (weaveThread - 0.5) * 14) * foldShade;
+              b = (210 - canvasSlub * 16 + (weaveThread - 0.5) * 12) * foldShade;
             }
-            rough = Math.round(210 + weave * 28);
-            h = 0.5 + weave * 0.16;
-            normalStrength = 1.5;
+
+            if (seamCrease > 0.001) {
+              const seamAO = 1.0 - seamCrease * 0.34;
+              r *= seamAO;
+              g *= seamAO;
+              b *= seamAO;
+            }
+
+            if (isStitch) {
+              if (isCrimson) {
+                r = 232;
+                g = 216;
+                b = 186;
+              } else {
+                r = 128;
+                g = 98;
+                b = 72;
+              }
+            }
+
+            rough = 206 + (1 - weaveThread) * 26 + canvasSlub * 14 + seamCrease * 16 - (isStitch ? 24 : 0);
+            h =
+              0.48 +
+              weaveThread * 0.16 +
+              macroFold * 0.14 +
+              catenaryFold * 0.06 +
+              seamPucker -
+              seamCrease * 0.18 +
+              (isStitch ? 0.08 : 0);
+            normalStrength = 2.2;
             break;
           }
           case 'felt_green': {
-            const n = fbm(u, v, 16, 3, 149);
-            r = 38 + n * 16;
-            g = 94 + n * 24;
-            b = 72 + n * 18;
-            rough = Math.round(228 + n * 20);
-            h = n * 0.25;
-            normalStrength = 1.2;
+            // Plush baize wool micro-nap texture with warm vignette depth (#2D5447 family)
+            const macro = fbm(u, v, 6, 3, 149);
+            const medNap = fbm(u, v, 18, 2, 151);
+            const brushed = valueNoise((u + v) * 64, v * 32, 32, 157);
+            const fuzz = hash2d(x, y, 163);
+            const microFiber = (fuzz - 0.5) * 0.18 + (brushed - 0.5) * 0.28 + (medNap - 0.5) * 0.24;
+
+            // Gentle warm vignette darkening toward borders for plush pool-table depth
+            const dx = (u - 0.5) * 2.0;
+            const dy = (v - 0.5) * 2.0;
+            const vigDist = Math.min(1.0, Math.hypot(dx, dy) * 0.78);
+            const vignette = 1.0 - vigDist * vigDist * 0.34;
+            const warmLift = (1.0 - vigDist * 0.85) * 0.08;
+
+            // Mid-luminous baize so both untinted & color-tinted materials stay rich and velvety
+            r = (76 + macro * 20 + microFiber * 24 + warmLift * 46) * vignette;
+            g = (152 + macro * 28 + microFiber * 32 + warmLift * 28) * vignette;
+            b = (120 + macro * 22 + microFiber * 26 - warmLift * 8) * vignette;
+
+            rough = 224 + medNap * 18 + (fuzz > 0.7 ? 10 : 0) - brushed * 12;
+            h = 0.48 + brushed * 0.16 + fuzz * 0.10 + macro * 0.10;
+            normalStrength = 1.7;
             break;
           }
           case 'tavla_wood': {
+            // Authentic Turkish walnut & maple geometric star-and-diamond marquetry border detail
             const n = fbm(u, v, 8, 3, 157);
-            const checker = (Math.floor(u * 12) + Math.floor(v * 2)) % 2 === 0;
-            if (v < 0.08 || v > 0.92 || Math.abs(u - 0.5) < 0.02) {
-              r = 122 + n * 20;
-              g = 76 + n * 16;
-              b = 44 + n * 10;
+            const grain = Math.sin((v * 54 + n * 3.8) * Math.PI) * 0.5 + 0.5;
+            const microGrain = valueNoise(u * 64, v * 10, 64, 167);
+            const woodTone = 0.88 + grain * 0.14 + (microGrain - 0.5) * 0.08;
+
+            // Helper coordinates for outer molding, marquetry border band, and center hinge
+            const edgeU = Math.min(u, 1 - u);
+            const edgeV = Math.min(v, 1 - v);
+            const centerBar = Math.abs(u - 0.5);
+
+            const inOuterWalnut = edgeU < 0.032 || edgeV < 0.052;
+            const inBorderBand =
+              !inOuterWalnut && (edgeU < 0.072 || edgeV < 0.118 || centerBar < 0.038);
+            const inBorderRule =
+              !inOuterWalnut &&
+              !inBorderBand &&
+              (edgeU < 0.079 || edgeV < 0.128 || centerBar < 0.044);
+
+            if (inOuterWalnut) {
+              // Deep oiled Anatolian walnut rim with warm brass corner kiss
+              r = 66 * woodTone + n * 10;
+              g = 38 * woodTone + n * 6;
+              b = 24 * woodTone + n * 4;
+              rough = 92 + grain * 24;
+              h = 0.72 + grain * 0.06;
+            } else if (inBorderBand) {
+              // Repeating Turkish 8-point star-and-diamond marquetry inlay strip
+              let t = 0;
+              let s = 0;
+              if (edgeV < 0.118 && edgeU >= 0.072 && centerBar >= 0.038) {
+                t = u * 24.0;
+                s = (edgeV - 0.052) / (0.118 - 0.052);
+              } else {
+                t = v * 16.0;
+                s = centerBar < 0.038 ? (u - 0.462) / 0.076 : (edgeU - 0.032) / (0.072 - 0.032);
+              }
+              const fx = (t - Math.floor(t)) - 0.5;
+              const fy = Math.max(0, Math.min(1, s)) - 0.5;
+              const ax = Math.abs(fx);
+              const ay = Math.abs(fy);
+
+              // 8-point star = intersection/union of square & rotated diamond
+              const diamond = ax + ay;
+              const square = Math.max(ax, ay);
+              const outerStar = Math.min(diamond, square * 1.38);
+
+              // Side triangles framing each star repeat
+              if (outerStar < 0.17) {
+                // Warm antique maple/sedef star heart
+                r = 232 - n * 14;
+                g = 204 - n * 14;
+                b = 152 - n * 12;
+                h = 0.64;
+              } else if (outerStar < 0.23) {
+                // Antique brass/gold (#D4A259) star trim veneer
+                r = 212 - n * 16;
+                g = 162 - n * 14;
+                b = 89 - n * 10;
+                h = 0.65;
+              } else if (diamond < 0.44) {
+                // Rich dark ebony/walnut diamond ring
+                r = 46 + n * 12;
+                g = 28 + n * 8;
+                b = 18 + n * 6;
+                h = 0.60;
+              } else if (square < 0.47) {
+                // Honey walnut background fill
+                r = 148 + n * 18;
+                g = 102 + n * 14;
+                b = 58 + n * 10;
+                h = 0.61;
+              } else {
+                // Crisp maple pinstripe separator
+                r = 218 - n * 12;
+                g = 184 - n * 12;
+                b = 128 - n * 10;
+                h = 0.63;
+              }
+
+              // Brass hinge rivets down the central spine
+              if (centerBar < 0.038) {
+                const pin1 = Math.hypot((u - 0.5) * 1.9, v - 0.24);
+                const pin2 = Math.hypot((u - 0.5) * 1.9, v - 0.76);
+                if (pin1 < 0.014 || pin2 < 0.014) {
+                  r = 224;
+                  g = 178;
+                  b = 98;
+                  h = 0.74;
+                  rough = 48;
+                } else {
+                  rough = 86 + n * 24;
+                }
+              } else {
+                rough = 84 + n * 24;
+              }
+            } else if (inBorderRule) {
+              // Fine inlaid maple & ebony pinstripe separating border from board well
+              const ruleBrass = edgeU > 0.075 && edgeV > 0.122 && centerBar > 0.041;
+              if (ruleBrass) {
+                r = 212;
+                g = 162;
+                b = 89;
+                rough = 62;
+                h = 0.58;
+              } else {
+                r = 38;
+                g = 24;
+                b = 16;
+                rough = 105;
+                h = 0.52;
+              }
             } else {
-              const p = checker ? [168, 124, 78] : [92, 52, 34];
-              r = p[0] + (n - 0.5) * 20;
-              g = p[1] + (n - 0.5) * 16;
-              b = p[2] + (n - 0.5) * 12;
+              // Inner tavla playing field: 12 alternating walnut & maple triangular points per side
+              const halfU = u < 0.5 ? (u - 0.079) / (0.456 - 0.079) : (u - 0.544) / (0.921 - 0.544);
+              const qIdx = Math.floor(Math.max(0, Math.min(5.999, halfU * 6.0)));
+              const qf = Math.max(0, Math.min(1, halfU * 6.0 - qIdx));
+              const tipX = Math.abs(qf - 0.5) * 2.0; // 0 at point center, 1 at base corners
+              const normV = (v - 0.128) / (0.872 - 0.128);
+              const distFromEdge = Math.min(normV, 1.0 - normV); // 0 at border, 0.5 at center
+              const isTop = normV < 0.5;
+              const pointLen = 0.415;
+              const pointHalfW = Math.max(0, 1.0 - distFromEdge / pointLen);
+              const isInsidePoint = distFromEdge < pointLen && tipX < pointHalfW;
+              const isPointOutline =
+                distFromEdge < pointLen && Math.abs(tipX - pointHalfW) < 0.055;
+
+              const isLightPoint = (qIdx + (isTop ? 0 : 1)) % 2 === 0;
+
+              if (isPointOutline) {
+                r = 42;
+                g = 26;
+                b = 16;
+                rough = 104;
+                h = 0.46;
+              } else if (isInsidePoint) {
+                // Subtle inlaid diamond accent pip near triangle base
+                const pipDist = Math.abs(tipX) * 0.9 + Math.abs(distFromEdge - 0.095) * 10.0;
+                if (pipDist < 0.28) {
+                  r = 216;
+                  g = 172;
+                  b = 98;
+                  rough = 64;
+                  h = 0.52;
+                } else if (isLightPoint) {
+                  r = 214 * woodTone + (n - 0.5) * 14;
+                  g = 174 * woodTone + (n - 0.5) * 12;
+                  b = 120 * woodTone + (n - 0.5) * 10;
+                  rough = 76 + grain * 22;
+                  h = 0.49 + grain * 0.04;
+                } else {
+                  r = 78 * woodTone + (n - 0.5) * 12;
+                  g = 44 * woodTone + (n - 0.5) * 8;
+                  b = 28 * woodTone + (n - 0.5) * 6;
+                  rough = 80 + grain * 24;
+                  h = 0.49 + grain * 0.04;
+                }
+              } else {
+                // Warm golden-birch lacquered playing well base
+                r = 176 * woodTone + (n - 0.5) * 16;
+                g = 132 * woodTone + (n - 0.5) * 14;
+                b = 86 * woodTone + (n - 0.5) * 10;
+                rough = 74 + grain * 24;
+                h = 0.45 + grain * 0.04;
+              }
             }
-            rough = Math.round(115 + n * 40);
-            h = 0.5 + n * 0.1;
-            normalStrength = 1.4;
+            normalStrength = 2.1;
             break;
           }
           case 'stone_wall': {
-            const row = Math.floor(v * 6);
-            const ux = (u * 4 + (row % 2) * 0.5) % 4;
-            const vy = (v * 6) % 1;
-            const mortar = Math.min(ux % 1, 1 - (ux % 1), vy, 1 - vy) < 0.06;
+            // Dressed ashlar stone blocks with chiseled edge bevels, mortar recesses & baked crevice AO
+            const rows = 6;
+            const cols = 4;
+            const row = Math.floor(v * rows);
+            const ux = (u * cols + (row % 2) * 0.5) % cols;
+            const vy = v * rows - row;
+            const col = Math.floor(ux);
+            const fx = ux - col;
             const n = fbm(u, v, 8, 4, 173);
-            const sid = hash2d(Math.floor(ux), row, 179);
-            if (mortar) {
-              r = 112;
-              g = 114;
-              b = 118;
-              rough = 235;
-              h = 0.12;
+            const micro = fbm(u, v, 28, 2, 181);
+            const sid = hash2d(col, row, 179);
+            const tempId = hash2d(col, row, 191);
+
+            const chipJitter = (micro - 0.5) * 0.022;
+            const edgeX = Math.min(fx, 1 - fx) * 1.35;
+            const edgeY = Math.min(vy, 1 - vy);
+            const jointDist = Math.min(edgeX, edgeY) + chipJitter;
+
+            if (jointDist < 0.068) {
+              // Deep recessed mortar joint with baked crevice AO & optional winter frost shelf
+              const depth = smoothstep(0.0, 0.068, Math.max(0, jointDist));
+              const mAO = 0.44 + depth * 0.36;
+              const frostNoise = fbm(u, v, 14, 2, 197);
+              if (vy < 0.072 && frostNoise > 0.52) {
+                const fMix = smoothstep(0.52, 0.78, frostNoise) * 0.65;
+                r = (114 + fMix * 112) * (0.68 + depth * 0.32);
+                g = (116 + fMix * 114) * (0.68 + depth * 0.32);
+                b = (120 + fMix * 116) * (0.68 + depth * 0.32);
+                rough = 228;
+                h = 0.14 + fMix * 0.06;
+              } else {
+                r = (108 + (micro - 0.5) * 22) * mAO;
+                g = (106 + (micro - 0.5) * 20) * mAO;
+                b = (102 + (micro - 0.5) * 18) * mAO;
+                rough = 244;
+                h = 0.09 + micro * 0.05;
+              }
             } else {
-              const tone = 132 + sid * 36 + (n - 0.5) * 26;
-              r = tone + 6;
-              g = tone + 2;
-              b = tone - 4;
-              rough = 195 + sid * 35;
-              h = 0.55 + n * 0.3;
+              // Chiseled edge bevel framing dressed ashlar face
+              const bevelLin = Math.min(1, (jointDist - 0.068) / 0.088);
+              const bevel = Math.pow(bevelLin, 0.65);
+              // Baked crevice AO wrapping around block perimeter + subtle overhang shadow
+              const topShadow = smoothstep(0.0, 0.22, vy);
+              const perimAO = 0.64 + 0.36 * smoothstep(0.0, 1.0, bevelLin);
+              const ao = perimAO * (0.86 + 0.14 * topShadow);
+
+              // Subtle hand-chisel diagonal tooling marks on dressed ashlar faces
+              const chisel =
+                Math.sin((u * 46.0 + v * 46.0 + sid * 12.0) * Math.PI * 2.0) * 0.5 + 0.5;
+              const draftedMargin = smoothstep(0.088, 0.02, bevelLin);
+              const tooling = (chisel - 0.5) * (0.045 + draftedMargin * 0.055);
+
+              // Subtle warm limestone vs cool slate ashlar variance
+              const warmCool = (tempId - 0.5) * 2.0;
+              const tone = 126 + sid * 36 + (n - 0.5) * 24 + (micro - 0.5) * 12 + tooling * 95;
+              r = (tone + 8 + warmCool * 11) * ao;
+              g = (tone + 4 + warmCool * 4) * ao;
+              b = (tone - 2 - warmCool * 8) * ao;
+
+              // Light rime frost catching upper stone edge
+              if (vy > 0.84 && n > 0.6) {
+                const frost = Math.min(0.45, (n - 0.6) * 1.4) * smoothstep(0.84, 0.94, vy);
+                r = r * (1 - frost) + 228 * frost;
+                g = g * (1 - frost) + 232 * frost;
+                b = b * (1 - frost) + 238 * frost;
+              }
+
+              rough = 172 + (1 - bevel) * 44 + (1 - sid) * 26 + (micro - 0.5) * 18;
+              h = 0.34 + bevel * 0.44 + n * 0.12 + tooling * 0.18 + (micro - 0.5) * 0.05;
             }
-            normalStrength = 4.2;
+            normalStrength = 5.2;
             break;
           }
           case 'bark': {
-            const n = fbm(u, v, 8, 4, 193);
-            const ridge = Math.sin(u * Math.PI * 16 + n * 4.5) * 0.5 + 0.5;
-            r = 72 + ridge * 26;
-            g = 52 + ridge * 18;
-            b = 38 + ridge * 12;
-            rough = 232;
-            h = ridge * 0.7 + n * 0.3;
-            normalStrength = 5.0;
+            // Deep furrowed winter pine bark ridges with subtle frosted lichen highlights
+            const warp = fbm(u, v, 6, 4, 193);
+            const fine = fbm(u, v, 24, 2, 199);
+            // Interlocking organic pine bark plates curving down the trunk
+            const ridgeWave1 = Math.sin((u * 14.0 + warp * 2.2) * Math.PI * 2.0) * 0.5 + 0.5;
+            const ridgeWave2 = Math.sin((u * 28.0 - warp * 1.6 + v * 4.0) * Math.PI * 2.0) * 0.5 + 0.5;
+            const crossBreak = smoothstep(0.28, 0.72, valueNoise(u * 12, v * 24, 12, 205));
+            const rawRidge = ridgeWave1 * 0.68 + ridgeWave2 * 0.32;
+            const furrowMask = smoothstep(0.16, 0.62, rawRidge) * (0.72 + 0.28 * crossBreak);
+
+            // Crevice AO deep in fissures vs warm russet flaky pine plates
+            const creviceAO = 0.36 + 0.64 * furrowMask;
+            const barkPlate = furrowMask * 0.78 + fine * 0.22;
+            let br = (42 + barkPlate * 68 + (warp - 0.5) * 20) * creviceAO;
+            let bg = (30 + barkPlate * 46 + (warp - 0.5) * 14) * creviceAO;
+            let bb = (23 + barkPlate * 32 + (warp - 0.5) * 10) * creviceAO;
+
+            // Subtle winter sage-emerald crustose lichen patches on mid-flanks
+            const lichenNoise = fbm(u, v, 12, 3, 211);
+            const lichenMask =
+              smoothstep(0.61, 0.80, lichenNoise) *
+              smoothstep(0.28, 0.72, furrowMask) *
+              0.52;
+            br = br * (1 - lichenMask) + 114 * lichenMask;
+            bg = bg * (1 - lichenMask) + 138 * lichenMask;
+            bb = bb * (1 - lichenMask) + 122 * lichenMask;
+
+            // Delicate frosted rime highlight kissing prominent bark ridge crests
+            const frostMask =
+              smoothstep(0.74, 0.94, ridgeWave1) *
+              smoothstep(0.54, 0.78, fine) *
+              0.44;
+            r = br * (1 - frostMask) + 224 * frostMask;
+            g = bg * (1 - frostMask) + 232 * frostMask;
+            b = bb * (1 - frostMask) + 238 * frostMask;
+
+            rough = 228 + (1 - furrowMask) * 18 - frostMask * 32 + (fine - 0.5) * 14;
+            h = furrowMask * 0.72 + fine * 0.18 + (crossBreak - 0.5) * 0.10;
+            normalStrength = 5.8;
             break;
           }
           case 'roof_slate': {
-            const row = Math.floor(v * 8);
-            const ux = (u * 6 + (row % 2) * 0.5) % 6;
-            const vy = (v * 8) % 1;
-            const sid = hash2d(Math.floor(ux), row, 223);
-            const n = fbm(u, v, 10, 3, 227);
-            const edge = vy < 0.08;
-            if (edge) {
-              r = 34;
-              g = 40;
-              b = 48;
-              h = 0.15;
+            // Overlapping scalloped winter slate shingles with frosty edge dusting & crisp step normals
+            const rows = 8;
+            const cols = 6;
+            const micro = fbm(u, v, 24, 2, 229);
+            const row = Math.floor(v * rows);
+            const fy = v * rows - row;
+            const rowPrev = (row - 1 + rows) % rows;
+
+            // Upper overlapping row coordinates (staggered half-width)
+            const uxPrev = (u * cols + (rowPrev % 2) * 0.5) % cols;
+            const colPrev = Math.floor(uxPrev);
+            const fxPrev = uxPrev - colPrev;
+            const lipPrev =
+              0.24 * Math.sin(Math.max(0, Math.min(1, fxPrev)) * Math.PI) + (micro - 0.5) * 0.018;
+
+            // Current row coordinates
+            const uxCur = (u * cols + (row % 2) * 0.5) % cols;
+            const colCur = Math.floor(uxCur);
+            const fxCur = uxCur - colCur;
+            const lipCur =
+              0.24 * Math.sin(Math.max(0, Math.min(1, fxCur)) * Math.PI) + (micro - 0.5) * 0.018;
+
+            let activeRow = row;
+            let activeCol = colCur;
+            let localFx = fxCur;
+            let distToLip = 1.0 - fy + lipCur;
+            let underShadow = 1.0;
+
+            if (fy < lipPrev) {
+              // Pixel lies on the scalloped rounded tongue overhanging from the row above
+              activeRow = rowPrev;
+              activeCol = colPrev;
+              localFx = fxPrev;
+              distToLip = lipPrev - fy;
+              underShadow = 1.0;
             } else {
-              const base = 54 + sid * 26 + (n - 0.5) * 18;
-              r = base;
-              g = base + 8;
-              b = base + 16;
-              h = 0.5 + vy * 0.3 + n * 0.15;
+              // Shaded step-recess crevice shadow directly beneath the upper scalloped lip
+              underShadow = 0.48 + 0.52 * smoothstep(0.0, 0.19, fy - lipPrev);
+              distToLip = (1.0 - fy) + lipCur;
             }
-            rough = 165 + sid * 40;
-            normalStrength = 3.8;
+
+            const sid = hash2d(activeCol, activeRow, 223);
+            const tempId = hash2d(activeCol, activeRow, 233);
+            const n = fbm(u, v, 10, 3, 227);
+            // Layered slate cleavage micro-striations
+            const cleavage =
+              Math.sin((u * 18.0 + v * 34.0 + sid * 7.0 + n * 1.4) * Math.PI * 2.0) * 0.5 + 0.5;
+
+            const sideEdge = Math.min(localFx, 1 - localFx);
+            const sideAO = 0.62 + 0.38 * smoothstep(0.0, 0.075, sideEdge);
+            const lipCreaseAO = 0.72 + 0.28 * smoothstep(0.0, 0.045, distToLip);
+            const totalAO = underShadow * sideAO * lipCreaseAO;
+
+            // Cool slate charcoal palette (#1C2128 lifted for lighting with faint blue/plum nuance)
+            const tone = 54 + sid * 26 + (n - 0.5) * 18 + (cleavage - 0.5) * 8;
+            const coolWarm = (tempId - 0.5) * 10;
+            let sr = (tone + 2 + coolWarm * 0.6) * totalAO;
+            let sg = (tone + 8 + coolWarm * 0.2) * totalAO;
+            let sb = (tone + 18 - coolWarm * 0.5) * totalAO;
+
+            // Frosty winter edge dusting hugging scalloped bottom rims & tucked under overlaps
+            const frostEdge = smoothstep(0.14, 0.0, distToLip) * smoothstep(0.32, 0.72, n);
+            const frostShelf =
+              fy >= lipPrev
+                ? smoothstep(0.11, 0.0, fy - lipPrev) * smoothstep(0.38, 0.78, n) * 0.68
+                : 0.0;
+            const frostMask = Math.min(0.82, frostEdge * 0.78 + frostShelf);
+
+            r = sr * (1 - frostMask) + 230 * frostMask;
+            g = sg * (1 - frostMask) + 234 * frostMask;
+            b = sb * (1 - frostMask) + 242 * frostMask;
+
+            rough = (156 + sid * 42 + (1 - cleavage) * 16) * (1 - frostMask) + 224 * frostMask;
+            // Proud step ramp sloping down-to-lip for razor-crisp overlapping scalloped normals
+            const normSlope = Math.max(0, Math.min(1, 1.0 - distToLip / 1.15));
+            const bevelLip = smoothstep(0.0, 0.055, distToLip);
+            const seamCut = smoothstep(0.0, 0.04, sideEdge);
+            h = (0.38 + normSlope * 0.44 + n * 0.08 + cleavage * 0.04) * (0.65 + 0.35 * seamCut) * (0.72 + 0.28 * bevelLip);
+            normalStrength = 5.2;
             break;
           }
         }

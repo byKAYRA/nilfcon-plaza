@@ -81,12 +81,15 @@ export class PlazaTerrain {
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
+  private readonly textures: THREE.Texture[] = [];
   private readonly bulbMeshes: THREE.InstancedMesh[] = [];
   private readonly bulbInfos: BulbInstanceInfo[] = [];
+  private readonly lampHalos: { sprite: THREE.Sprite; baseOpacity: number; phase: number }[] = [];
   private readonly baseLampIntensities: number[] = [];
   private readonly walkways: WalkwaySegment[] = [];
   private readonly twinkleMat: THREE.MeshStandardMaterial;
   private readonly lanternGlassMat: THREE.MeshStandardMaterial;
+  private readonly heroPineBaubleMat: THREE.MeshStandardMaterial;
   private readonly tempBulbColor = new THREE.Color();
 
   constructor(collision?: SpatialCollision) {
@@ -115,6 +118,17 @@ export class PlazaTerrain {
       })
     );
     this.nightLightMaterials.push(this.twinkleMat);
+
+    this.heroPineBaubleMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#D4A259',
+        emissive: new THREE.Color('#FFBE63'),
+        emissiveIntensity: 0.55,
+        roughness: 0.24,
+        metalness: 0.86,
+      })
+    );
+    this.nightLightMaterials.push(this.heroPineBaubleMat);
 
     this.defineWalkways();
     this.buildSnowTerrain();
@@ -147,6 +161,84 @@ export class PlazaTerrain {
   private trackMat<T extends THREE.Material>(mat: T): T {
     this.materials.push(mat);
     return mat;
+  }
+
+  private trackTex<T extends THREE.Texture>(tex: T): T {
+    this.textures.push(tex);
+    return tex;
+  }
+
+  private createWarmHaloTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const c = size * 0.5;
+    const grad = ctx.createRadialGradient(c, c, 2, c, c, c);
+    grad.addColorStop(0.0, 'rgba(255, 244, 214, 0.92)');
+    grad.addColorStop(0.22, 'rgba(232, 185, 108, 0.48)');
+    grad.addColorStop(0.55, 'rgba(212, 162, 89, 0.14)');
+    grad.addColorStop(1.0, 'rgba(212, 162, 89, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return this.trackTex(tex);
+  }
+
+  private createBeveledKerbGeometry(width: number, height: number, length: number): THREE.BufferGeometry {
+    const hw = width * 0.5;
+    const ch = Math.min(0.055, width * 0.2, height * 0.28);
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw, 0);
+    shape.lineTo(hw, 0);
+    shape.lineTo(hw, height - ch);
+    shape.lineTo(hw - ch, height);
+    shape.lineTo(-hw + ch, height);
+    shape.lineTo(-hw, height - ch);
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: length,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.022,
+      bevelSegments: 2,
+      curveSegments: 1,
+    });
+    geo.translate(0, 0, -length * 0.5);
+    return this.trackGeo(geo);
+  }
+
+  private createScallopedConeGeometry(
+    radius: number,
+    height: number,
+    radialSegs: number,
+    heightSegs: number,
+    scallopAmp: number,
+    droopAmp: number
+  ): THREE.BufferGeometry {
+    const geo = new THREE.ConeGeometry(radius, height, radialSegs, heightSegs);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const halfH = height * 0.5;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const r = Math.hypot(vx, vz);
+      if (r < 0.001) continue;
+      // 0 at tip, 1 at bottom skirt
+      const t = Math.max(0, Math.min(1, (halfH - vy) / height));
+      const ang = Math.atan2(vz, vx);
+      const lobe = Math.sin(ang * Math.floor(radialSegs * 0.5));
+      const flare = 1 + t * t * (0.09 + lobe * scallopAmp);
+      const droop = -t * t * droopAmp * (0.55 + 0.45 * Math.max(0, lobe));
+      pos.setXYZ(i, vx * flare, vy + droop, vz * flare);
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    return this.trackGeo(geo);
   }
 
   private defineWalkways(): void {
@@ -254,7 +346,7 @@ export class PlazaTerrain {
     mainRing.receiveShadow = true;
     this.group.add(mainRing);
 
-    // Decorative inlaid antique brass compass ring on the central plaza
+    // Decorative inlaid antique brass compass ring + diamond medallions on the central plaza
     const inlayGeo = this.trackGeo(new THREE.RingGeometry(16.2, 16.65, 84));
     inlayGeo.rotateX(-Math.PI / 2);
     const inlay = new THREE.Mesh(inlayGeo, brassMat);
@@ -262,17 +354,89 @@ export class PlazaTerrain {
     inlay.receiveShadow = true;
     this.group.add(inlay);
 
-    // Pond perimeter dressed stone curbing collar
-    const pondCurbGeo = this.trackGeo(new THREE.TorusGeometry(POND_RADIUS + 0.15, 0.34, 10, 64));
+    const innerInlayGeo = this.trackGeo(new THREE.RingGeometry(15.96, 16.08, 84));
+    innerInlayGeo.rotateX(-Math.PI / 2);
+    const innerInlay = new THREE.Mesh(innerInlayGeo, brassMat);
+    innerInlay.position.set(POND_POSITION.x, 0.041, POND_POSITION.z);
+    innerInlay.receiveShadow = true;
+    this.group.add(innerInlay);
+
+    const medallionGeo = this.trackGeo(new THREE.BoxGeometry(0.62, 0.03, 0.62));
+    const medallionInst = new THREE.InstancedMesh(medallionGeo, brassMat, 8);
+    const mDummy = new THREE.Object3D();
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      mDummy.position.set(
+        POND_POSITION.x + Math.sin(ang) * 16.425,
+        0.04,
+        POND_POSITION.z + Math.cos(ang) * 16.425
+      );
+      mDummy.rotation.set(0, ang + Math.PI / 4, 0);
+      mDummy.scale.set(1, 1, 1);
+      mDummy.updateMatrix();
+      medallionInst.setMatrixAt(i, mDummy.matrix);
+    }
+    medallionInst.instanceMatrix.needsUpdate = true;
+    medallionInst.receiveShadow = true;
+    this.group.add(medallionInst);
+
+    // Carved kerbstone block & snow-cap geometries shared across pond rim, plaza circle, and boulevards
+    const kerbGeo = this.createBeveledKerbGeometry(0.36, 0.21, 0.96);
+    const kerbSnowGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 0.06, 0.8));
+    const kerbPlacements: { x: number; y: number; z: number; rotY: number; sx: number; sy: number; sz: number; hasSnow: boolean; tint: number }[] = [];
+    const kerbRand = seededRandom(4099);
+
+    // Pond perimeter carved stone curbing blocks over subtle mortar collar
+    const pondCurbGeo = this.trackGeo(new THREE.TorusGeometry(POND_RADIUS + 0.15, 0.26, 8, 64));
     pondCurbGeo.rotateX(Math.PI / 2);
     const pondCurb = new THREE.Mesh(pondCurbGeo, stoneMat);
-    pondCurb.scale.set(1, 1, 0.62);
-    pondCurb.position.set(POND_POSITION.x, 0.12, POND_POSITION.z);
+    pondCurb.scale.set(1, 1, 0.56);
+    pondCurb.position.set(POND_POSITION.x, 0.1, POND_POSITION.z);
     pondCurb.castShadow = true;
     pondCurb.receiveShadow = true;
     this.group.add(pondCurb);
 
-    // 2. Countdown Tower cobblestone terrace disc
+    const pondBlockCount = 48;
+    const pondBlockCircum = 2 * Math.PI * (POND_RADIUS + 0.22);
+    const pondBlockLen = (pondBlockCircum / pondBlockCount) * 0.93;
+    for (let i = 0; i < pondBlockCount; i++) {
+      const ang = (i / pondBlockCount) * Math.PI * 2;
+      kerbPlacements.push({
+        x: POND_POSITION.x + Math.sin(ang) * (POND_RADIUS + 0.22),
+        y: 0.01,
+        z: POND_POSITION.z + Math.cos(ang) * (POND_RADIUS + 0.22),
+        rotY: ang + Math.PI / 2,
+        sx: 1.25,
+        sy: 1.22 + (kerbRand() - 0.5) * 0.06,
+        sz: pondBlockLen / 0.96,
+        hasSnow: kerbRand() > 0.35,
+        tint: 0.88 + kerbRand() * 0.18,
+      });
+    }
+
+    // Central plaza circle outer carved stone kerbstones (skipping walkway openings)
+    const plazaBlockCount = 128;
+    const plazaCircum = 2 * Math.PI * MAIN_PLAZA_OUTER;
+    const plazaBlockLen = (plazaCircum / plazaBlockCount) * 0.94;
+    for (let i = 0; i < plazaBlockCount; i++) {
+      const ang = (i / plazaBlockCount) * Math.PI * 2;
+      const kx = POND_POSITION.x + Math.sin(ang) * MAIN_PLAZA_OUTER;
+      const kz = POND_POSITION.z + Math.cos(ang) * MAIN_PLAZA_OUTER;
+      if (this.isPointOnWalkway(kx, kz, 0.25)) continue;
+      kerbPlacements.push({
+        x: kx,
+        y: -0.02,
+        z: kz,
+        rotY: ang + Math.PI / 2,
+        sx: 1.18,
+        sy: 1.0 + (kerbRand() - 0.5) * 0.08,
+        sz: plazaBlockLen / 0.96,
+        hasSnow: kerbRand() > 0.22,
+        tint: 0.85 + kerbRand() * 0.22,
+      });
+    }
+
+    // 2. Countdown Tower cobblestone terrace disc + carved edging ring
     const towerDiscGeo = this.trackGeo(new THREE.CircleGeometry(TOWER_DISC_RADIUS, 48));
     towerDiscGeo.rotateX(-Math.PI / 2);
     const towerDiscMat = this.trackMat(
@@ -295,14 +459,32 @@ export class PlazaTerrain {
     towerRing.receiveShadow = true;
     this.group.add(towerRing);
 
-    // 3. Radiating cobblestone boulevards with dressed stone curbs
-    const curbGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 0.16, 1));
-    const curbSnowGeo = this.trackGeo(new THREE.BoxGeometry(0.36, 0.05, 1));
+    const towerKerbCount = 56;
+    const towerKerbLen = ((2 * Math.PI * (TOWER_DISC_RADIUS + 0.08)) / towerKerbCount) * 0.93;
+    for (let i = 0; i < towerKerbCount; i++) {
+      const ang = (i / towerKerbCount) * Math.PI * 2;
+      const kx = TOWER_POSITION.x + Math.sin(ang) * (TOWER_DISC_RADIUS + 0.08);
+      const kz = TOWER_POSITION.z + Math.cos(ang) * (TOWER_DISC_RADIUS + 0.08);
+      if (this.isPointOnWalkway(kx, kz, 0.2)) continue;
+      kerbPlacements.push({
+        x: kx,
+        y: -0.02,
+        z: kz,
+        rotY: ang + Math.PI / 2,
+        sx: 1.05,
+        sy: 0.94 + (kerbRand() - 0.5) * 0.06,
+        sz: towerKerbLen / 0.96,
+        hasSnow: kerbRand() > 0.28,
+        tint: 0.87 + kerbRand() * 0.2,
+      });
+    }
 
+    // 3. Radiating cobblestone boulevards with individual carved stone kerbstones
     for (const w of this.walkways) {
       const diff = w.to.clone().sub(w.from);
       const len = diff.length();
       if (len < 0.5) continue;
+      const dir = diff.clone().divideScalar(len);
       const mid = w.from.clone().addScaledVector(diff, 0.5);
       const angle = Math.atan2(diff.x, diff.y);
 
@@ -322,26 +504,66 @@ export class PlazaTerrain {
       pathMesh.receiveShadow = true;
       this.group.add(pathMesh);
 
-      // Left & right dressed stone curbs
-      const perp = new THREE.Vector2(-diff.y, diff.x).normalize();
+      // Left & right individual carved stone kerbstones with mortar joints
+      const perp = new THREE.Vector2(-dir.y, dir.x);
+      const segStep = 1.08;
+      const segCount = Math.max(1, Math.floor(len / segStep));
+      const actualStep = len / segCount;
       for (const side of [-1, 1]) {
-        const curbOffset = (w.width / 2 + 0.16) * side;
-        const cx = mid.x + perp.x * curbOffset;
-        const cz = mid.y + perp.y * curbOffset;
-        const curb = new THREE.Mesh(curbGeo, stoneMat);
-        curb.scale.set(1, 1, len);
-        curb.position.set(cx, 0.06, cz);
-        curb.rotation.y = angle;
-        curb.receiveShadow = true;
-        this.group.add(curb);
-
-        const cap = new THREE.Mesh(curbSnowGeo, snowTrimMat);
-        cap.scale.set(1, 1, len * 0.98);
-        cap.position.set(cx, 0.155, cz);
-        cap.rotation.y = angle;
-        cap.receiveShadow = true;
-        this.group.add(cap);
+        const curbOffset = (w.width / 2 + 0.19) * side;
+        for (let s = 0; s < segCount; s++) {
+          const dist = (s + 0.5) * actualStep;
+          const cx = w.from.x + dir.x * dist + perp.x * curbOffset;
+          const cz = w.from.y + dir.y * dist + perp.y * curbOffset;
+          kerbPlacements.push({
+            x: cx,
+            y: -0.02,
+            z: cz,
+            rotY: angle,
+            sx: 1.0,
+            sy: 0.92 + (kerbRand() - 0.5) * 0.1,
+            sz: (actualStep * 0.94) / 0.96,
+            hasSnow: kerbRand() > 0.2,
+            tint: 0.84 + kerbRand() * 0.24,
+          });
+        }
       }
+    }
+
+    // Batch all carved stone kerbstones & snow caps into 2 InstancedMeshes (minimal draw calls!)
+    if (kerbPlacements.length > 0) {
+      const kerbInst = new THREE.InstancedMesh(kerbGeo, stoneMat, kerbPlacements.length);
+      const snowPlacements = kerbPlacements.filter((k) => k.hasSnow);
+      const snowInst = new THREE.InstancedMesh(kerbSnowGeo, snowTrimMat, Math.max(1, snowPlacements.length));
+      const dummy = new THREE.Object3D();
+      const tintColor = new THREE.Color();
+
+      kerbPlacements.forEach((k, i) => {
+        dummy.position.set(k.x, k.y, k.z);
+        dummy.rotation.set(0, k.rotY, 0);
+        dummy.scale.set(k.sx, k.sy, k.sz);
+        dummy.updateMatrix();
+        kerbInst.setMatrixAt(i, dummy.matrix);
+        tintColor.setRGB(k.tint, k.tint * 0.98, k.tint * 0.94);
+        kerbInst.setColorAt(i, tintColor);
+      });
+      kerbInst.instanceMatrix.needsUpdate = true;
+      if (kerbInst.instanceColor) kerbInst.instanceColor.needsUpdate = true;
+      kerbInst.castShadow = true;
+      kerbInst.receiveShadow = true;
+      this.group.add(kerbInst);
+
+      snowPlacements.forEach((k, i) => {
+        dummy.position.set(k.x, k.y + 0.21 * k.sy + 0.015, k.z);
+        dummy.rotation.set(0, k.rotY, 0);
+        dummy.scale.set(k.sx * 0.92, 0.8 + kerbRand() * 0.45, k.sz * 0.88);
+        dummy.updateMatrix();
+        snowInst.setMatrixAt(i, dummy.matrix);
+      });
+      snowInst.count = snowPlacements.length;
+      snowInst.instanceMatrix.needsUpdate = true;
+      snowInst.receiveShadow = true;
+      this.group.add(snowInst);
     }
 
     // Venue welcome cobble aprons so building entrances feel grounded
@@ -462,14 +684,62 @@ export class PlazaTerrain {
       PBRTextureFactory.createMaterial('snow', 1, 1, { roughness: 0.9 })
     );
 
-    const plinthGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.34, 0.56, 8));
-    const lowerShaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 1.48, 8));
-    const collarGeo = this.trackGeo(new THREE.TorusGeometry(0.13, 0.032, 6, 10));
-    const upperShaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.068, 0.1, 2.55, 8));
-    const glassGeo = this.trackGeo(new THREE.CylinderGeometry(0.21, 0.14, 0.48, 6));
-    const lanternCapGeo = this.trackGeo(new THREE.ConeGeometry(0.31, 0.25, 6));
-    const finialGeo = this.trackGeo(new THREE.SphereGeometry(0.058, 8, 6));
-    const roofSnowGeo = this.trackGeo(new THREE.ConeGeometry(0.28, 0.13, 6));
+    const plinthGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.36, 0.56, 8));
+    const plinthLipGeo = this.trackGeo(new THREE.CylinderGeometry(0.26, 0.24, 0.12, 8));
+    const lowerShaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.165, 1.48, 8));
+    const collarGeo = this.trackGeo(new THREE.TorusGeometry(0.135, 0.032, 6, 12));
+    const upperShaftGeo = this.trackGeo(new THREE.CylinderGeometry(0.065, 0.1, 2.52, 8));
+    const ladderBarGeo = this.trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.72, 6));
+    const ladderTipGeo = this.trackGeo(new THREE.SphereGeometry(0.036, 8, 6));
+
+    // Shared wrought-iron S-scroll bracket geometry under the lantern crown
+    const scrollCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.055, -0.34, 0),
+      new THREE.Vector3(0.19, -0.27, 0),
+      new THREE.Vector3(0.26, -0.14, 0),
+      new THREE.Vector3(0.21, -0.02, 0),
+      new THREE.Vector3(0.14, -0.06, 0),
+      new THREE.Vector3(0.16, -0.13, 0),
+      new THREE.Vector3(0.23, -0.04, 0),
+      new THREE.Vector3(0.32, 0.02, 0),
+    ]);
+    const scrollBracketGeo = this.trackGeo(new THREE.TubeGeometry(scrollCurve, 18, 0.017, 6, false));
+
+    // Smaller lower plinth volute scroll
+    const baseScrollCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.14, 0.08, 0),
+      new THREE.Vector3(0.23, 0.14, 0),
+      new THREE.Vector3(0.22, 0.28, 0),
+      new THREE.Vector3(0.15, 0.42, 0),
+      new THREE.Vector3(0.11, 0.54, 0),
+    ]);
+    const baseScrollGeo = this.trackGeo(new THREE.TubeGeometry(baseScrollCurve, 10, 0.015, 5, false));
+
+    // Hexagonal lantern cage geometries
+    const lanternTrayGeo = this.trackGeo(new THREE.CylinderGeometry(0.175, 0.095, 0.1, 6));
+    const glassGeo = this.trackGeo(new THREE.CylinderGeometry(0.215, 0.145, 0.5, 6));
+    const cageStrutGeo = this.trackGeo(new THREE.CylinderGeometry(0.013, 0.011, 0.56, 5));
+    const cageMidBandGeo = this.trackGeo(new THREE.TorusGeometry(0.186, 0.014, 5, 6));
+    const cageRimGeo = this.trackGeo(new THREE.TorusGeometry(0.228, 0.018, 6, 6));
+    const lanternCapGeo = this.trackGeo(new THREE.ConeGeometry(0.33, 0.25, 6));
+    const lanternCapTrimGeo = this.trackGeo(new THREE.CylinderGeometry(0.34, 0.315, 0.045, 6));
+    const finialBaseGeo = this.trackGeo(new THREE.CylinderGeometry(0.04, 0.07, 0.09, 6));
+    const finialGeo = this.trackGeo(new THREE.SphereGeometry(0.056, 8, 6));
+    const finialSpikeGeo = this.trackGeo(new THREE.ConeGeometry(0.025, 0.14, 6));
+    const roofSnowGeo = this.trackGeo(new THREE.ConeGeometry(0.295, 0.125, 6));
+
+    // Shared warm halo glow sprite material texture
+    const haloTex = this.createWarmHaloTexture();
+    const haloBaseMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        color: '#FFD38A',
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
 
     const lampSpots: { x: number; z: number; hasLight: boolean }[] = [
       // Central plaza ring around pond
@@ -523,10 +793,22 @@ export class PlazaTerrain {
       plinth.receiveShadow = true;
       lamp.add(plinth);
 
+      const plinthLip = new THREE.Mesh(plinthLipGeo, brassMat);
+      plinthLip.position.y = 0.58;
+      lamp.add(plinthLip);
+
       const lower = new THREE.Mesh(lowerShaftGeo, ironMat);
       lower.position.y = 1.3;
       lower.castShadow = true;
       lamp.add(lower);
+
+      // Decorative base scrolls around plinth shoulder
+      for (let b = 0; b < 4; b++) {
+        const bs = new THREE.Mesh(baseScrollGeo, ironMat);
+        bs.position.y = 0.54;
+        bs.rotation.y = b * (Math.PI / 2);
+        lamp.add(bs);
+      }
 
       const collar1 = new THREE.Mesh(collarGeo, brassMat);
       collar1.rotation.x = Math.PI / 2;
@@ -534,35 +816,108 @@ export class PlazaTerrain {
       lamp.add(collar1);
 
       const upper = new THREE.Mesh(upperShaftGeo, ironMat);
-      upper.position.y = 3.3;
+      upper.position.y = 3.28;
       upper.castShadow = true;
       lamp.add(upper);
 
+      // Classic Victorian lamplighter crossbar
+      const bar = new THREE.Mesh(ladderBarGeo, ironMat);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.y = 4.18;
+      lamp.add(bar);
+      for (const side of [-1, 1]) {
+        const tip = new THREE.Mesh(ladderTipGeo, brassMat);
+        tip.position.set(side * 0.37, 4.18, 0);
+        lamp.add(tip);
+      }
+
       const collar2 = new THREE.Mesh(collarGeo, brassMat);
-      collar2.scale.setScalar(0.85);
+      collar2.scale.setScalar(0.84);
       collar2.rotation.x = Math.PI / 2;
-      collar2.position.y = 4.55;
+      collar2.position.y = 4.46;
       lamp.add(collar2);
 
+      // 4 decorative wrought-iron scroll brackets under the lantern crown
+      for (let s = 0; s < 4; s++) {
+        const bracket = new THREE.Mesh(scrollBracketGeo, ironMat);
+        bracket.position.y = 4.56;
+        bracket.rotation.y = s * (Math.PI / 2);
+        lamp.add(bracket);
+      }
+
+      // Hexagonal lantern cage assembly
+      const tray = new THREE.Mesh(lanternTrayGeo, ironMat);
+      tray.position.y = 4.59;
+      lamp.add(tray);
+
       const glass = new THREE.Mesh(glassGeo, this.lanternGlassMat);
-      glass.position.y = 4.86;
+      glass.position.y = 4.88;
       lamp.add(glass);
 
+      const midBand = new THREE.Mesh(cageMidBandGeo, ironMat);
+      midBand.rotation.x = Math.PI / 2;
+      midBand.rotation.z = Math.PI / 6;
+      midBand.position.y = 4.88;
+      lamp.add(midBand);
+
+      const topRim = new THREE.Mesh(cageRimGeo, brassMat);
+      topRim.rotation.x = Math.PI / 2;
+      topRim.rotation.z = Math.PI / 6;
+      topRim.position.y = 5.13;
+      lamp.add(topRim);
+
+      // 6 tapered wrought-iron corner struts framing the hexagonal glass
+      for (let c = 0; c < 6; c++) {
+        const ang = (c / 6) * Math.PI * 2 + Math.PI / 6;
+        const strut = new THREE.Mesh(cageStrutGeo, ironMat);
+        const midR = 0.19;
+        strut.position.set(Math.cos(ang) * midR, 4.88, Math.sin(ang) * midR);
+        strut.rotation.z = -Math.cos(ang) * 0.135;
+        strut.rotation.x = Math.sin(ang) * 0.135;
+        lamp.add(strut);
+      }
+
+      const capTrim = new THREE.Mesh(lanternCapTrimGeo, ironMat);
+      capTrim.position.y = 5.15;
+      lamp.add(capTrim);
+
       const cap = new THREE.Mesh(lanternCapGeo, ironMat);
-      cap.position.y = 5.22;
+      cap.position.y = 5.29;
       lamp.add(cap);
 
       const capSnow = new THREE.Mesh(roofSnowGeo, snowMat);
-      capSnow.position.y = 5.28;
+      capSnow.position.y = 5.34;
       lamp.add(capSnow);
 
+      const finialBase = new THREE.Mesh(finialBaseGeo, brassMat);
+      finialBase.position.y = 5.44;
+      lamp.add(finialBase);
+
       const finial = new THREE.Mesh(finialGeo, brassMat);
-      finial.position.y = 5.42;
+      finial.position.y = 5.52;
       lamp.add(finial);
+
+      const spike = new THREE.Mesh(finialSpikeGeo, brassMat);
+      spike.position.y = 5.62;
+      lamp.add(spike);
+
+      // Soft warm halo glow sprite visible at dusk/night
+      const haloMat = haloBaseMat.clone();
+      this.trackMat(haloMat);
+      const halo = new THREE.Sprite(haloMat);
+      const haloScale = spot.hasLight ? 2.55 : 2.05;
+      halo.scale.set(haloScale, haloScale, 1);
+      halo.position.set(0, 4.9, 0);
+      lamp.add(halo);
+      this.lampHalos.push({
+        sprite: halo,
+        baseOpacity: spot.hasLight ? 0.62 : 0.44,
+        phase: idx * 1.13,
+      });
 
       if (spot.hasLight) {
         const pt = new THREE.PointLight('#FFBE6B', 2.6, 22, 2);
-        pt.position.set(0, 4.8, 0);
+        pt.position.set(0, 4.82, 0);
         lamp.add(pt);
         this.lampLights.push(pt);
         this.baseLampIntensities.push(2.6);
@@ -827,16 +1182,23 @@ export class PlazaTerrain {
       })
     );
 
-    const trunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 2.2, 7));
-    const tier1Geo = this.trackGeo(new THREE.ConeGeometry(2.15, 2.8, 7));
-    const tier2Geo = this.trackGeo(new THREE.ConeGeometry(1.65, 2.45, 7));
-    const tier3Geo = this.trackGeo(new THREE.ConeGeometry(1.08, 2.15, 7));
+    const trunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 0.36, 2.35, 7));
 
-    const snow1Geo = this.trackGeo(new THREE.ConeGeometry(2.02, 1.05, 7));
-    const snow2Geo = this.trackGeo(new THREE.ConeGeometry(1.52, 0.95, 7));
-    const snow3Geo = this.trackGeo(new THREE.ConeGeometry(0.98, 0.92, 7));
+    // Richer 4-tier sculpted scalloped snow-draped pine silhouettes (shared geometries!)
+    const tier1Geo = this.createScallopedConeGeometry(2.3, 2.65, 10, 3, 0.14, 0.24);
+    const tier2Geo = this.createScallopedConeGeometry(1.88, 2.45, 10, 3, 0.14, 0.22);
+    const tier3Geo = this.createScallopedConeGeometry(1.42, 2.15, 9, 3, 0.13, 0.18);
+    const tier4Geo = this.createScallopedConeGeometry(0.92, 1.85, 8, 2, 0.11, 0.14);
+
+    const snow1Geo = this.createScallopedConeGeometry(2.16, 1.05, 10, 2, 0.13, 0.22);
+    const snow2Geo = this.createScallopedConeGeometry(1.75, 0.98, 10, 2, 0.13, 0.2);
+    const snow3Geo = this.createScallopedConeGeometry(1.3, 0.9, 9, 2, 0.12, 0.16);
+    const snow4Geo = this.createScallopedConeGeometry(0.84, 0.85, 8, 2, 0.1, 0.12);
+
+    const baubleGeo = this.trackGeo(new THREE.SphereGeometry(0.115, 7, 6));
 
     const innerShadowRadius = 92;
+    const heroBaubleRadius = 64;
     interface PinePlacement {
       x: number;
       y: number;
@@ -844,6 +1206,7 @@ export class PlazaTerrain {
       scale: number;
       rotY: number;
       tone: number;
+      dist: number;
     }
     const innerTrees: PinePlacement[] = [];
     const outerTrees: PinePlacement[] = [];
@@ -868,7 +1231,7 @@ export class PlazaTerrain {
       const rotY = rand() * Math.PI * 2;
       const tone = 0.78 + rand() * 0.44;
 
-      const placement: PinePlacement = { x, y, z, scale, rotY, tone };
+      const placement: PinePlacement = { x, y, z, scale, rotY, tone, dist };
       if (dist <= innerShadowRadius) {
         innerTrees.push(placement);
       } else {
@@ -889,6 +1252,7 @@ export class PlazaTerrain {
 
     const dummy = new THREE.Object3D();
     const shadeColor = new THREE.Color();
+    const upperShade = new THREE.Color();
 
     const populatePineRing = (trees: PinePlacement[], castShadows: boolean): void => {
       if (trees.length === 0) return;
@@ -897,52 +1261,65 @@ export class PlazaTerrain {
       const tier1 = new THREE.InstancedMesh(tier1Geo, needleMat, trees.length);
       const tier2 = new THREE.InstancedMesh(tier2Geo, needleMat, trees.length);
       const tier3 = new THREE.InstancedMesh(tier3Geo, needleMat, trees.length);
+      const tier4 = new THREE.InstancedMesh(tier4Geo, needleMat, trees.length);
       const snow1 = new THREE.InstancedMesh(snow1Geo, pineSnowMat, trees.length);
       const snow2 = new THREE.InstancedMesh(snow2Geo, pineSnowMat, trees.length);
       const snow3 = new THREE.InstancedMesh(snow3Geo, pineSnowMat, trees.length);
+      const snow4 = new THREE.InstancedMesh(snow4Geo, pineSnowMat, trees.length);
 
       for (let i = 0; i < trees.length; i++) {
         const { x, y, z, scale, rotY, tone } = trees[i];
 
-        dummy.position.set(x, y + 1.0 * scale, z);
+        dummy.position.set(x, y + 1.05 * scale, z);
         dummy.rotation.set(0, rotY, 0);
         dummy.scale.set(scale, scale, scale);
         dummy.updateMatrix();
         trunks.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(x, y + 2.85 * scale, z);
+        dummy.position.set(x, y + 2.55 * scale, z);
         dummy.updateMatrix();
         tier1.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(x, y + 3.82 * scale, z);
+        dummy.position.set(x, y + 3.4 * scale, z);
         dummy.updateMatrix();
         snow1.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(x, y + 4.45 * scale, z);
-        dummy.rotation.y = rotY + 0.45;
+        dummy.position.set(x, y + 4.05 * scale, z);
+        dummy.rotation.y = rotY + 0.52;
         dummy.updateMatrix();
         tier2.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(x, y + 5.3 * scale, z);
+        dummy.position.set(x, y + 4.84 * scale, z);
         dummy.updateMatrix();
         snow2.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(x, y + 5.95 * scale, z);
-        dummy.rotation.y = rotY + 0.9;
+        dummy.position.set(x, y + 5.42 * scale, z);
+        dummy.rotation.y = rotY + 1.05;
         dummy.updateMatrix();
         tier3.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(x, y + 6.7 * scale, z);
+        dummy.position.set(x, y + 6.12 * scale, z);
         dummy.updateMatrix();
         snow3.setMatrixAt(i, dummy.matrix);
 
-        shadeColor.setRGB(0.14 * tone, 0.30 * tone, 0.24 * tone);
+        dummy.position.set(x, y + 6.68 * scale, z);
+        dummy.rotation.y = rotY + 1.62;
+        dummy.updateMatrix();
+        tier4.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(x, y + 7.26 * scale, z);
+        dummy.updateMatrix();
+        snow4.setMatrixAt(i, dummy.matrix);
+
+        shadeColor.setRGB(0.13 * tone, 0.28 * tone, 0.23 * tone);
+        upperShade.setRGB(0.17 * tone, 0.34 * tone, 0.27 * tone);
         tier1.setColorAt(i, shadeColor);
         tier2.setColorAt(i, shadeColor);
-        tier3.setColorAt(i, shadeColor);
+        tier3.setColorAt(i, upperShade);
+        tier4.setColorAt(i, upperShade);
       }
 
-      const meshes = [trunks, tier1, tier2, tier3, snow1, snow2, snow3];
+      const meshes = [trunks, tier1, tier2, tier3, tier4, snow1, snow2, snow3, snow4];
       for (const m of meshes) {
         m.count = trees.length;
         m.instanceMatrix.needsUpdate = true;
@@ -962,6 +1339,52 @@ export class PlazaTerrain {
     // Only inner visible ring casts shadows; distant outer-ring pines skip shadow pass
     populatePineRing(innerTrees, true);
     populatePineRing(outerTrees, false);
+
+    // Warm subtle golden bauble glints on inner plaza hero pines (single InstancedMesh = 1 draw call!)
+    const heroPines = innerTrees.filter((t) => t.dist <= heroBaubleRadius);
+    if (heroPines.length > 0) {
+      const baubleSpots: { x: number; y: number; z: number; s: number; tone: number }[] = [];
+      const tierBaubleSpec = [
+        { yOff: 1.95, rad: 1.98, count: 4 },
+        { yOff: 3.45, rad: 1.6, count: 3 },
+        { yOff: 4.9, rad: 1.18, count: 3 },
+        { yOff: 6.18, rad: 0.72, count: 2 },
+      ];
+      for (const hp of heroPines) {
+        for (let ti = 0; ti < tierBaubleSpec.length; ti++) {
+          const spec = tierBaubleSpec[ti];
+          for (let b = 0; b < spec.count; b++) {
+            const ang = hp.rotY + ti * 0.7 + (b / spec.count) * Math.PI * 2 + (rand() - 0.5) * 0.4;
+            const r = spec.rad * hp.scale * (0.94 + rand() * 0.08);
+            baubleSpots.push({
+              x: hp.x + Math.cos(ang) * r,
+              y: hp.y + (spec.yOff + (rand() - 0.5) * 0.22) * hp.scale,
+              z: hp.z + Math.sin(ang) * r,
+              s: (0.78 + rand() * 0.45) * hp.scale,
+              tone: 0.85 + rand() * 0.3,
+            });
+          }
+        }
+      }
+
+      const baubleInst = new THREE.InstancedMesh(baubleGeo, this.heroPineBaubleMat, baubleSpots.length);
+      const bCol = new THREE.Color();
+      baubleSpots.forEach((b, i) => {
+        dummy.position.set(b.x, b.y, b.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(b.s);
+        dummy.updateMatrix();
+        baubleInst.setMatrixAt(i, dummy.matrix);
+        bCol.setRGB(0.92 * b.tone, 0.72 * b.tone, 0.38 * b.tone);
+        baubleInst.setColorAt(i, bCol);
+      });
+      baubleInst.count = baubleSpots.length;
+      baubleInst.instanceMatrix.needsUpdate = true;
+      if (baubleInst.instanceColor) baubleInst.instanceColor.needsUpdate = true;
+      baubleInst.castShadow = false;
+      baubleInst.receiveShadow = false;
+      this.group.add(baubleInst);
+    }
   }
 
   private isPointOnWalkway(x: number, z: number, extraPad = 0): boolean {
@@ -1010,10 +1433,17 @@ export class PlazaTerrain {
     const lanternPulse = 0.94 + Math.sin(time * 2.1) * 0.04;
     this.lanternGlassMat.emissiveIntensity = (0.2 + nf * 2.15) * lanternPulse;
     this.twinkleMat.emissiveIntensity = 0.24 + nf * 2.25;
+    this.heroPineBaubleMat.emissiveIntensity = (0.08 + nf * 0.95) * (0.9 + Math.sin(time * 1.65) * 0.1);
 
     for (let i = 0; i < this.lampLights.length; i++) {
       const flicker = 0.95 + Math.sin(time * 3.1 + i * 1.7) * 0.05;
       this.lampLights[i].intensity = (0.05 + nf * this.baseLampIntensities[i]) * flicker;
+    }
+
+    for (let i = 0; i < this.lampHalos.length; i++) {
+      const h = this.lampHalos[i];
+      const glowFlicker = 0.92 + Math.sin(time * 2.4 + h.phase) * 0.08;
+      (h.sprite.material as THREE.SpriteMaterial).opacity = Math.max(0, nf * h.baseOpacity * glowFlicker);
     }
 
     const inst = this.bulbMeshes[0];
@@ -1033,10 +1463,13 @@ export class PlazaTerrain {
   public dispose(): void {
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
+    for (const t of this.textures) t.dispose();
     this.geometries.length = 0;
     this.materials.length = 0;
+    this.textures.length = 0;
     this.bulbMeshes.length = 0;
     this.bulbInfos.length = 0;
+    this.lampHalos.length = 0;
     this.lampLights.length = 0;
     this.nightLightMaterials.length = 0;
   }

@@ -800,68 +800,126 @@ export class ChibiAvatarMesh {
   }
 
   private buildLegsAndBoots(): void {
-    const { bottomStyle, bottomColor, shoeColor, skinTone } = this.config;
+    const { bottomStyle, bottomColor, shoeColor, skinTone, topAccent } = this.config;
     const legMat = makeStd(bottomColor, 0.78);
-    const bootMat = makeStd(shoeColor, 0.56, 0.08);
-    const soleMat = makeStd('#1E2228', 0.88);
-    const furMat = makeStd('#EFECE4', 0.92);
+    const bootMat = makeStd(shoeColor, 0.52, 0.08);
+    const bootTrimMat = makeStd(darkenColor(shoeColor, 0.78), 0.58, 0.1);
+    const soleMat = makeStd('#1C2128', 0.88);
+    const furMat = makeStd('#F4EFE6', 0.92);
+    const furShadowMat = makeStd('#E6DEC8', 0.94);
+    const brassMat = makeStd('#D4A259', 0.28, 0.86);
+    const laceMat = makeStd('#3A2E28', 0.82);
     const skinMat = makeStd(skinTone, 0.62);
 
+    // Shared geometries reused across both legs/boots for 60 FPS craft detail
+    const legGeo = new THREE.CapsuleGeometry(0.105, 0.12, 8, 14);
+    const bootGeo = new THREE.BoxGeometry(0.19, 0.13, 0.25);
+    const toeGeo = new THREE.SphereGeometry(0.098, 14, 10);
+    const soleGeo = new THREE.BoxGeometry(0.208, 0.034, 0.294);
+    const weltGeo = new THREE.BoxGeometry(0.202, 0.014, 0.282);
+    const cuffRingGeo = new THREE.TorusGeometry(0.102, 0.029, 8, 16);
+    const furBeadGeo = new THREE.SphereGeometry(0.034, 8, 7);
+    const strapGeo = new THREE.BoxGeometry(0.2, 0.024, 0.038);
+    const buckleGeo = new THREE.BoxGeometry(0.038, 0.034, 0.022);
+    const eyeletGeo = new THREE.SphereGeometry(0.011, 6, 6);
+    const laceGeo = new THREE.BoxGeometry(0.072, 0.01, 0.012);
+
+    const freezeStatic = (m: THREE.Mesh): THREE.Mesh => {
+      m.updateMatrix();
+      m.matrixAutoUpdate = false;
+      return m;
+    };
+
     const buildLeg = (pivot: THREE.Group, isLeft: boolean): void => {
+      const footX = isLeft ? -0.01 : 0.01;
       // Short chunky thigh/shin
       const upperMat = bottomStyle === 9 ? skinMat : legMat;
-      const legMesh = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.105, 0.12, 8, 14),
-        upperMat
-      );
+      const legMesh = new THREE.Mesh(legGeo, upperMat);
       legMesh.position.set(0, -0.1, 0);
       legMesh.castShadow = true;
-      pivot.add(legMesh);
+      pivot.add(freezeStatic(legMesh));
 
       if (bottomStyle === 9) {
         // Shorts cuff + cozy sock
         const shortCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.118, 0.12, 14), legMat);
         shortCuff.position.set(0, -0.02, 0);
-        pivot.add(shortCuff);
+        pivot.add(freezeStatic(shortCuff));
         const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.11, 14), furMat);
         sock.position.set(0, -0.18, 0);
-        pivot.add(sock);
+        pivot.add(freezeStatic(sock));
       } else if (bottomStyle === 2) {
         // Puffy snow pants cuff
         const puff = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.036, 8, 16), legMat);
         puff.rotation.x = Math.PI / 2;
         puff.position.set(0, -0.17, 0);
-        pivot.add(puff);
+        pivot.add(freezeStatic(puff));
       } else if (bottomStyle === 4 || bottomStyle === 8) {
         // Plaid/pajama stripe accent
         const stripe = new THREE.Mesh(
           new THREE.CylinderGeometry(0.11, 0.11, 0.05, 14),
-          makeStd(this.config.topAccent, 0.8)
+          makeStd(topAccent, 0.8)
         );
         stripe.position.set(0, -0.12, 0);
-        pivot.add(stripe);
+        pivot.add(freezeStatic(stripe));
       }
 
       // Cozy chunky winter boot
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.13, 0.25), bootMat);
-      boot.position.set(isLeft ? -0.01 : 0.01, -0.265, 0.04);
+      const boot = new THREE.Mesh(bootGeo, bootMat);
+      boot.position.set(footX, -0.265, 0.04);
       boot.castShadow = true;
-      pivot.add(boot);
+      pivot.add(freezeStatic(boot));
 
-      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.098, 14, 10), bootMat);
-      toe.position.set(isLeft ? -0.01 : 0.01, -0.268, 0.135);
-      toe.scale.set(0.96, 0.68, 0.9);
-      pivot.add(toe);
+      const toe = new THREE.Mesh(toeGeo, bootMat);
+      toe.position.set(footX, -0.268, 0.135);
+      toe.scale.set(0.97, 0.7, 0.92);
+      pivot.add(freezeStatic(toe));
 
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.032, 0.29), soleMat);
-      sole.position.set(isLeft ? -0.01 : 0.01, -0.324, 0.052);
-      pivot.add(sole);
+      // Handcrafted stitched welt trim between sole and upper
+      const welt = new THREE.Mesh(weltGeo, brassMat);
+      welt.position.set(footX, -0.305, 0.05);
+      pivot.add(freezeStatic(welt));
 
-      // Fluffy boot collar
-      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.028, 8, 16), furMat);
+      const sole = new THREE.Mesh(soleGeo, soleMat);
+      sole.position.set(footX, -0.324, 0.052);
+      pivot.add(freezeStatic(sole));
+
+      // Side heel counter & buckle strap detail
+      const heel = new THREE.Mesh(strapGeo, bootTrimMat);
+      heel.position.set(footX, -0.258, 0.088);
+      pivot.add(freezeStatic(heel));
+
+      const buckle = new THREE.Mesh(buckleGeo, brassMat);
+      buckle.position.set(footX + (isLeft ? -0.102 : 0.102), -0.258, 0.088);
+      pivot.add(freezeStatic(buckle));
+
+      // Mini laced front vamp + brass eyelets
+      for (let li = 0; li < 2; li++) {
+        const ly = -0.236 - li * 0.026;
+        const lz = 0.168 + li * 0.014;
+        const lace = new THREE.Mesh(laceGeo, laceMat);
+        lace.position.set(footX, ly, lz);
+        pivot.add(freezeStatic(lace));
+        for (const ex of [-0.036, 0.036]) {
+          const eyelet = new THREE.Mesh(eyeletGeo, brassMat);
+          eyelet.position.set(footX + ex, ly, lz - 0.002);
+          pivot.add(freezeStatic(eyelet));
+        }
+      }
+
+      // Plush layered boot fur-trim cuff (inner collar + scalloped puff beads)
+      const cuff = new THREE.Mesh(cuffRingGeo, furMat);
       cuff.rotation.x = Math.PI / 2;
       cuff.position.set(0, -0.205, 0.01);
-      pivot.add(cuff);
+      pivot.add(freezeStatic(cuff));
+
+      const puffCount = 8;
+      for (let pi = 0; pi < puffCount; pi++) {
+        const ang = (pi / puffCount) * Math.PI * 2 + 0.2;
+        const bead = new THREE.Mesh(furBeadGeo, pi % 2 === 0 ? furMat : furShadowMat);
+        bead.scale.set(1.12, 0.88, 1.05);
+        bead.position.set(Math.cos(ang) * 0.106, -0.202 + (pi % 2 === 0 ? 0.006 : -0.004), 0.01 + Math.sin(ang) * 0.104);
+        pivot.add(freezeStatic(bead));
+      }
     };
 
     buildLeg(this.leftLegPivot, true);
@@ -879,7 +937,7 @@ export class ChibiAvatarMesh {
 
       const hem = new THREE.Mesh(
         new THREE.TorusGeometry(0.4, 0.018, 8, 24),
-        makeStd(this.config.topAccent, 0.78)
+        makeStd(topAccent, 0.78)
       );
       hem.rotation.x = Math.PI / 2;
       hem.position.set(0, 0.225, 0);
@@ -890,31 +948,71 @@ export class ChibiAvatarMesh {
   private buildTorsoOutfit(): void {
     const { topStyle, topColor, topAccent, bottomColor } = this.config;
     const bodyMat = makeStd(topColor, topStyle === 6 ? 0.36 : 0.78, topStyle === 6 ? 0.22 : 0.04);
+    const bodyShadeMat = makeStd(darkenColor(topColor, 0.84), topStyle === 6 ? 0.42 : 0.82, topStyle === 6 ? 0.2 : 0.04);
     const accentMat = makeStd(topAccent, 0.72, 0.05);
-    const darkMat = makeStd('#1E2228', 0.55, 0.15);
-    const goldMat = makeStd('#D4A259', 0.3, 0.85);
-    const creamMat = makeStd('#F2ECE1', 0.9);
+    const darkMat = makeStd('#1C2128', 0.55, 0.15);
+    const goldMat = makeStd('#D4A259', 0.24, 0.88);
+    const creamMat = makeStd('#F4EFE6', 0.88);
+
+    const freezeStatic = (m: THREE.Mesh): THREE.Mesh => {
+      m.updateMatrix();
+      m.matrixAutoUpdate = false;
+      return m;
+    };
+
+    // Shared small craft detail geometries
+    const btnGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.014, 12);
+    btnGeo.rotateX(Math.PI / 2);
+    const btnBackGeo = new THREE.CylinderGeometry(0.026, 0.026, 0.008, 12);
+    btnBackGeo.rotateX(Math.PI / 2);
+    const lapelGeo = new THREE.BoxGeometry(0.095, 0.175, 0.036);
+    const pocketFlapGeo = new THREE.BoxGeometry(0.115, 0.032, 0.028);
+    const zipPullGeo = new THREE.BoxGeometry(0.022, 0.046, 0.022);
+
+    const addBrassButton = (x: number, y: number, z: number, mat: THREE.Material = goldMat): void => {
+      const back = new THREE.Mesh(btnBackGeo, darkMat);
+      back.position.set(x, y, z - 0.004);
+      const btn = new THREE.Mesh(btnGeo, mat);
+      btn.position.set(x, y, z + 0.003);
+      this.outfitGroup.add(freezeStatic(back), freezeStatic(btn));
+    };
+
+    const addCollarLapels = (mat: THREE.Material, y = 0.71, z = 0.255, spread = 0.088): void => {
+      for (const side of [-1, 1]) {
+        const lapel = new THREE.Mesh(lapelGeo, mat);
+        lapel.position.set(side * spread, y, z);
+        lapel.rotation.z = side * -0.32;
+        lapel.rotation.y = side * -0.22;
+        lapel.rotation.x = -0.14;
+        this.outfitGroup.add(freezeStatic(lapel));
+      }
+      const neckFold = new THREE.Mesh(new THREE.TorusGeometry(0.172, 0.028, 8, 20, Math.PI * 1.25), mat);
+      neckFold.rotation.x = Math.PI / 2;
+      neckFold.rotation.z = Math.PI * 0.875;
+      neckFold.position.set(0, 0.805, -0.02);
+      this.outfitGroup.add(freezeStatic(neckFold));
+    };
 
     // Cute plump pear-shaped chibi torso
     const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.325, 0.48, 20), bodyMat);
     torso.position.set(0, 0.56, 0);
     torso.castShadow = true;
     torso.receiveShadow = true;
-    this.outfitGroup.add(torso);
+    this.outfitGroup.add(freezeStatic(torso));
 
     const torsoTop = new THREE.Mesh(new THREE.SphereGeometry(0.26, 20, 14), bodyMat);
     torsoTop.position.set(0, 0.76, 0);
     torsoTop.scale.set(1.06, 0.52, 0.92);
-    this.outfitGroup.add(torsoTop);
+    this.outfitGroup.add(freezeStatic(torsoTop));
 
     const torsoBottom = new THREE.Mesh(new THREE.SphereGeometry(0.322, 20, 14), bodyMat);
     torsoBottom.position.set(0, 0.34, 0);
     torsoBottom.scale.set(1.0, 0.34, 0.92);
-    this.outfitGroup.add(torsoBottom);
+    this.outfitGroup.add(freezeStatic(torsoBottom));
 
     // Style-specific details
     if (topStyle === 0 || topStyle === 9) {
-      // Puffer jacket / ski coat quilted bands + zipper
+      // Puffer jacket / ski coat quilted bands + storm placket + brass zipper & collar lapels
       for (const y of [0.44, 0.56, 0.68]) {
         const rib = new THREE.Mesh(
           new THREE.TorusGeometry(0.28 + (0.68 - y) * 0.16, 0.032, 8, 22),
@@ -923,163 +1021,279 @@ export class ChibiAvatarMesh {
         rib.rotation.x = Math.PI / 2;
         rib.position.set(0, y, 0);
         rib.scale.set(1.02, 0.9, 1);
-        this.outfitGroup.add(rib);
+        this.outfitGroup.add(freezeStatic(rib));
       }
-      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.46, 0.03), topStyle === 9 ? accentMat : goldMat);
-      zip.position.set(0, 0.56, 0.285);
-      this.outfitGroup.add(zip);
+      const placket = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.47, 0.026), bodyShadeMat);
+      placket.position.set(0, 0.56, 0.278);
+      this.outfitGroup.add(freezeStatic(placket));
+      const zipMat = topStyle === 9 ? accentMat : goldMat;
+      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.46, 0.032), zipMat);
+      zip.position.set(0, 0.56, 0.292);
+      this.outfitGroup.add(freezeStatic(zip));
+      const pull = new THREE.Mesh(zipPullGeo, goldMat);
+      pull.position.set(0, 0.72, 0.308);
+      this.outfitGroup.add(freezeStatic(pull));
+      addCollarLapels(topStyle === 9 ? accentMat : bodyShadeMat, 0.725, 0.258, 0.086);
+      // Warm hand-warmer welt pockets
+      for (const sx of [-0.155, 0.155]) {
+        const flap = new THREE.Mesh(pocketFlapGeo, bodyShadeMat);
+        flap.position.set(sx, 0.46, 0.255);
+        flap.rotation.y = sx > 0 ? 0.45 : -0.45;
+        flap.rotation.z = sx > 0 ? -0.14 : 0.14;
+        this.outfitGroup.add(freezeStatic(flap));
+        addBrassButton(sx, 0.46, 0.272);
+      }
     } else if (topStyle === 2) {
-      // Hoodie front pocket + drawstrings + hood behind neck
-      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.08), makeStd(darkenColor(topColor, 0.85), 0.82));
+      // Hoodie front pocket + ribbed hem + brass-aglet drawstrings + hood behind neck
+      const hem = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.024, 8, 22), bodyShadeMat);
+      hem.rotation.x = Math.PI / 2;
+      hem.position.set(0, 0.355, 0);
+      hem.scale.set(1, 0.92, 1);
+      this.outfitGroup.add(freezeStatic(hem));
+      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.08), bodyShadeMat);
       pocket.position.set(0, 0.44, 0.275);
-      this.outfitGroup.add(pocket);
+      this.outfitGroup.add(freezeStatic(pocket));
+      const eyeletGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.014, 8);
+      eyeletGeo.rotateX(Math.PI / 2);
       for (const sx of [-0.07, 0.07]) {
+        const eyelet = new THREE.Mesh(eyeletGeo, goldMat);
+        eyelet.position.set(sx, 0.76, 0.268);
         const str = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.18, 6), creamMat);
-        str.position.set(sx, 0.68, 0.275);
-        this.outfitGroup.add(str);
+        str.position.set(sx, 0.675, 0.278);
+        const aglet = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.032, 6), goldMat);
+        aglet.position.set(sx, 0.585, 0.278);
+        this.outfitGroup.add(freezeStatic(eyelet), freezeStatic(str), freezeStatic(aglet));
       }
       const hood = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.075, 10, 18, Math.PI * 1.1), bodyMat);
       hood.position.set(0, 0.82, -0.09);
       hood.rotation.x = Math.PI * 0.45;
       hood.rotation.z = -Math.PI * 0.05;
-      this.outfitGroup.add(hood);
+      this.outfitGroup.add(freezeStatic(hood));
     } else if (topStyle === 3) {
-      // Long winter kaban with double-breasted gold buttons + belt
+      // Long winter kaban with sculpted lapels, double-breasted brass buttons, pocket flaps & belt
       const coatHem = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.16, 20), bodyMat);
       coatHem.position.set(0, 0.28, 0);
-      this.outfitGroup.add(coatHem);
+      this.outfitGroup.add(freezeStatic(coatHem));
+      const trim = new THREE.Mesh(new THREE.TorusGeometry(0.355, 0.016, 8, 22), bodyShadeMat);
+      trim.rotation.x = Math.PI / 2;
+      trim.position.set(0, 0.208, 0);
+      this.outfitGroup.add(freezeStatic(trim));
+      addCollarLapels(bodyShadeMat, 0.715, 0.258, 0.092);
       const belt = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.026, 8, 22), darkMat);
       belt.rotation.x = Math.PI / 2;
       belt.position.set(0, 0.46, 0);
       belt.scale.set(1.0, 0.92, 1);
-      this.outfitGroup.add(belt);
-      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 0.03), goldMat);
+      this.outfitGroup.add(freezeStatic(belt));
+      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.062, 0.03), goldMat);
       buckle.position.set(0, 0.46, 0.285);
-      this.outfitGroup.add(buckle);
-      for (const by of [0.58, 0.69]) {
-        for (const bx of [-0.075, 0.075]) {
-          const btn = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), goldMat);
-          btn.position.set(bx, by, 0.285);
-          this.outfitGroup.add(btn);
+      const buckleIn = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.034, 0.034), darkMat);
+      buckleIn.position.set(0, 0.46, 0.285);
+      this.outfitGroup.add(freezeStatic(buckle), freezeStatic(buckleIn));
+      for (const by of [0.56, 0.665]) {
+        for (const bx of [-0.072, 0.072]) {
+          addBrassButton(bx, by, 0.285);
         }
       }
+      for (const sx of [-0.16, 0.16]) {
+        const flap = new THREE.Mesh(pocketFlapGeo, bodyShadeMat);
+        flap.position.set(sx, 0.37, 0.27);
+        flap.rotation.y = sx > 0 ? 0.42 : -0.42;
+        this.outfitGroup.add(freezeStatic(flap));
+      }
     } else if (topStyle === 4 || topStyle === 10) {
-      // Pajama / plaid shirt stripe + buttons
+      // Plaid / heritage flannel shirt with folded collar, placket & buttons
       for (const y of [0.43, 0.56, 0.69]) {
-        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.275 + (0.69 - y) * 0.15, 0.295 + (0.69 - y) * 0.15, 0.045, 20), accentMat);
+        const band = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.275 + (0.69 - y) * 0.15, 0.295 + (0.69 - y) * 0.15, 0.045, 20),
+          accentMat
+        );
         band.position.set(0, y, 0);
         band.scale.set(1.01, 1, 0.93);
-        this.outfitGroup.add(band);
+        this.outfitGroup.add(freezeStatic(band));
       }
-      for (const by of [0.48, 0.6, 0.72]) {
-        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), creamMat);
-        btn.position.set(0, by, 0.285);
-        this.outfitGroup.add(btn);
+      const placket = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.44, 0.022), bodyShadeMat);
+      placket.position.set(0, 0.56, 0.28);
+      this.outfitGroup.add(freezeStatic(placket));
+      addCollarLapels(accentMat, 0.745, 0.252, 0.072);
+      for (const by of [0.47, 0.585, 0.7]) {
+        addBrassButton(0, by, 0.292, topStyle === 10 ? goldMat : creamMat);
       }
     } else if (topStyle === 5) {
-      // Puffer vest over cream inner sweater
+      // Quilted puffer vest over cream inner sweater + brass zipper + collar stand
       const vest = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.345, 0.36, 18), accentMat);
       vest.position.set(0, 0.55, 0);
       vest.scale.set(1.02, 1, 0.95);
-      this.outfitGroup.add(vest);
-      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.35, 0.03), darkMat);
+      this.outfitGroup.add(freezeStatic(vest));
+      const ribMid = new THREE.Mesh(new THREE.TorusGeometry(0.312, 0.024, 8, 20), accentMat);
+      ribMid.rotation.x = Math.PI / 2;
+      ribMid.position.set(0, 0.55, 0);
+      ribMid.scale.set(1.02, 0.94, 1);
+      this.outfitGroup.add(freezeStatic(ribMid));
+      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.35, 0.03), goldMat);
       zip.position.set(0, 0.55, 0.305);
-      this.outfitGroup.add(zip);
+      const pull = new THREE.Mesh(zipPullGeo, darkMat);
+      pull.position.set(0, 0.67, 0.32);
+      this.outfitGroup.add(freezeStatic(zip), freezeStatic(pull));
+      addCollarLapels(accentMat, 0.735, 0.258, 0.088);
     } else if (topStyle === 6) {
-      // Leather jacket diagonal zip + lapels
+      // Leather jacket diagonal brass zip + snapped lapels
       const tee = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.06), creamMat);
       tee.position.set(0, 0.58, 0.255);
-      this.outfitGroup.add(tee);
-      const lapelL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.18, 0.04), bodyMat);
-      lapelL.position.set(-0.09, 0.69, 0.265);
-      lapelL.rotation.z = 0.28;
-      const lapelR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.18, 0.04), bodyMat);
-      lapelR.position.set(0.09, 0.69, 0.265);
-      lapelR.rotation.z = -0.28;
-      this.outfitGroup.add(lapelL, lapelR);
-      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.36, 0.03), goldMat);
-      zip.position.set(0.08, 0.54, 0.285);
+      this.outfitGroup.add(freezeStatic(tee));
+      addCollarLapels(bodyMat, 0.695, 0.268, 0.092);
+      for (const sx of [-0.115, 0.115]) {
+        addBrassButton(sx, 0.72, 0.286);
+      }
+      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.36, 0.03), goldMat);
+      zip.position.set(0.08, 0.54, 0.286);
       zip.rotation.z = 0.08;
-      this.outfitGroup.add(zip);
+      const pull = new THREE.Mesh(zipPullGeo, goldMat);
+      pull.position.set(0.09, 0.68, 0.302);
+      this.outfitGroup.add(freezeStatic(zip), freezeStatic(pull));
     } else if (topStyle === 11) {
-      // Velvet blazer with brass pocket square
+      // Velvet blazer with sculpted lapels, brass buttons & pocket square
       const shirtV = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.22, 12), creamMat);
       shirtV.rotation.x = Math.PI;
       shirtV.position.set(0, 0.69, 0.255);
-      this.outfitGroup.add(shirtV);
+      this.outfitGroup.add(freezeStatic(shirtV));
+      addCollarLapels(bodyShadeMat, 0.69, 0.262, 0.092);
+      addBrassButton(0, 0.51, 0.288);
+      addBrassButton(0, 0.415, 0.302);
       const pocketSq = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.02), goldMat);
-      pocketSq.position.set(0.12, 0.63, 0.285);
-      this.outfitGroup.add(pocketSq);
+      pocketSq.position.set(0.125, 0.635, 0.282);
+      this.outfitGroup.add(freezeStatic(pocketSq));
     } else if (topStyle === 12) {
-      // Winter overalls
-      const bib = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.08), makeStd(bottomColor, 0.78));
+      // Winter overalls with chest pocket & brass hardware
+      const bibMat = makeStd(bottomColor, 0.78);
+      const bib = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.08), bibMat);
       bib.position.set(0, 0.56, 0.255);
-      this.outfitGroup.add(bib);
+      const bibPocket = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.022), makeStd(darkenColor(bottomColor, 0.85), 0.82));
+      bibPocket.position.set(0, 0.56, 0.296);
+      this.outfitGroup.add(freezeStatic(bib), freezeStatic(bibPocket));
       for (const sx of [-0.11, 0.11]) {
-        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.3, 0.28), makeStd(bottomColor, 0.78));
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.3, 0.28), bibMat);
         strap.position.set(sx, 0.68, 0.08);
-        this.outfitGroup.add(strap);
-        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), goldMat);
-        btn.position.set(sx, 0.65, 0.295);
-        this.outfitGroup.add(btn);
+        this.outfitGroup.add(freezeStatic(strap));
+        addBrassButton(sx, 0.65, 0.295);
       }
     } else if (topStyle === 13) {
-      // Ugly Christmas Sweater with mini pine tree + star!
-      const tree = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.22, 4), makeStd('#2F7A4D', 0.8));
+      // Cozy knit holiday sweater with mini pine tree, tiny baubles, ribbed collar & hem
+      const tree = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.22, 4), makeStd('#2D5447', 0.8));
       tree.position.set(0, 0.54, 0.295);
       tree.scale.set(1.0, 1.0, 0.25);
-      this.outfitGroup.add(tree);
-      const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.032), makeStd('#F2C14E', 0.25, 0.6, { emissive: '#F2C14E', emissiveIntensity: 0.4 }));
+      this.outfitGroup.add(freezeStatic(tree));
+      const star = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.032),
+        makeStd('#D4A259', 0.22, 0.75, { emissive: '#D4A259', emissiveIntensity: 0.32 })
+      );
       star.position.set(0, 0.665, 0.3);
-      this.outfitGroup.add(star);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.025, 8, 22), creamMat);
+      this.outfitGroup.add(freezeStatic(star));
+      const baubleGeo = new THREE.SphereGeometry(0.015, 8, 6);
+      const redMat = makeStd('#C24136', 0.32, 0.45);
+      for (const [bx, by] of [[-0.04, 0.50], [0.045, 0.48], [0.0, 0.57]]) {
+        const bauble = new THREE.Mesh(baubleGeo, bx === 0 ? goldMat : redMat);
+        bauble.position.set(bx, by, 0.312);
+        this.outfitGroup.add(freezeStatic(bauble));
+      }
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.026, 8, 22), creamMat);
       rim.rotation.x = Math.PI / 2;
       rim.position.set(0, 0.36, 0);
-      this.outfitGroup.add(rim);
+      this.outfitGroup.add(freezeStatic(rim));
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.034, 8, 18), creamMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.set(0, 0.8, 0);
+      this.outfitGroup.add(freezeStatic(collar));
     } else {
-      // Classic cozy knit sweater / sweatshirt / fleece ribbed hem
-      const hem = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.026, 8, 22), accentMat);
+      // Classic cozy knit cardigan/sweater with ribbed hem, shawl collar lapels & brass buttons
+      const hem = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.027, 8, 22), accentMat);
       hem.rotation.x = Math.PI / 2;
       hem.position.set(0, 0.35, 0);
       hem.scale.set(1, 0.92, 1);
-      this.outfitGroup.add(hem);
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.032, 8, 18), accentMat);
+      this.outfitGroup.add(freezeStatic(hem));
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.162, 0.033, 8, 18), accentMat);
       collar.rotation.x = Math.PI / 2;
       collar.position.set(0, 0.8, 0);
-      this.outfitGroup.add(collar);
+      this.outfitGroup.add(freezeStatic(collar));
+      const placket = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.38, 0.018), bodyShadeMat);
+      placket.position.set(0, 0.555, 0.278);
+      this.outfitGroup.add(freezeStatic(placket));
+      addCollarLapels(accentMat, 0.725, 0.245, 0.072);
+      for (const by of [0.46, 0.565, 0.67]) {
+        addBrassButton(0, by, 0.289);
+      }
     }
   }
 
   private buildArmsAndMittens(): void {
     const { topStyle, topColor, topAccent, scarfColor } = this.config;
-    const sleeveColor = topStyle === 5 ? '#EAE2D2' : topColor;
+    const sleeveColor = topStyle === 5 ? '#F4EFE6' : topColor;
     const sleeveMat = makeStd(sleeveColor, 0.78);
     const mittenMat = makeStd(scarfColor || topAccent, 0.85);
-    const cuffMat = makeStd('#F0EBE1', 0.92);
+    const mittenTrimMat = makeStd(darkenColor(scarfColor || topAccent, 0.82), 0.88);
+    const cuffMat = makeStd('#F4EFE6', 0.92);
+    const cuffBandMat = makeStd(topAccent, 0.82);
+    const brassMat = makeStd('#D4A259', 0.26, 0.86);
+
+    const freezeStatic = (m: THREE.Mesh): THREE.Mesh => {
+      m.updateMatrix();
+      m.matrixAutoUpdate = false;
+      return m;
+    };
+
+    const sleeveGeo = new THREE.CapsuleGeometry(0.092, 0.19, 8, 14);
+    const cuffOuterGeo = new THREE.TorusGeometry(0.088, 0.026, 8, 16);
+    const cuffRibGeo = new THREE.CylinderGeometry(0.098, 0.093, 0.056, 14);
+    const cuffBeadGeo = new THREE.SphereGeometry(0.026, 8, 6);
+    const cuffBtnGeo = new THREE.SphereGeometry(0.013, 8, 6);
+    const mittenGeo = new THREE.SphereGeometry(0.088, 14, 12);
+    const thumbGeo = new THREE.SphereGeometry(0.034, 10, 8);
+    const mittenBandGeo = new THREE.TorusGeometry(0.078, 0.014, 6, 14);
 
     const buildArm = (pivot: THREE.Group, isLeft: boolean): void => {
       const sign = isLeft ? -1 : 1;
-      const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.092, 0.19, 8, 14), sleeveMat);
+      const sleeve = new THREE.Mesh(sleeveGeo, sleeveMat);
       sleeve.position.set(sign * 0.03, -0.14, 0.01);
       sleeve.rotation.z = sign * 0.16;
       sleeve.castShadow = true;
-      pivot.add(sleeve);
+      pivot.add(freezeStatic(sleeve));
 
-      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.024, 8, 14), cuffMat);
+      // Cozy cuffed sleeve (turned-back band + plush trim + tiny brass cuff button)
+      const cuffRib = new THREE.Mesh(cuffRibGeo, cuffBandMat);
+      cuffRib.position.set(sign * 0.044, -0.228, 0.018);
+      cuffRib.rotation.z = sign * 0.14;
+      pivot.add(freezeStatic(cuffRib));
+
+      const cuff = new THREE.Mesh(cuffOuterGeo, cuffMat);
       cuff.rotation.x = Math.PI / 2;
-      cuff.position.set(sign * 0.045, -0.26, 0.02);
-      pivot.add(cuff);
+      cuff.position.set(sign * 0.046, -0.26, 0.02);
+      pivot.add(freezeStatic(cuff));
 
-      // Cute round mitten hand
-      const mitten = new THREE.Mesh(new THREE.SphereGeometry(0.088, 14, 12), mittenMat);
+      for (let bi = 0; bi < 6; bi++) {
+        const ang = (bi / 6) * Math.PI * 2;
+        const bead = new THREE.Mesh(cuffBeadGeo, cuffMat);
+        bead.position.set(sign * 0.046 + Math.cos(ang) * 0.084, -0.26, 0.02 + Math.sin(ang) * 0.084);
+        pivot.add(freezeStatic(bead));
+      }
+
+      const cuffBtn = new THREE.Mesh(cuffBtnGeo, brassMat);
+      cuffBtn.position.set(sign * 0.132, -0.228, 0.028);
+      pivot.add(freezeStatic(cuffBtn));
+
+      // Cute round mitten hand with stitched wrist trim
+      const mittenBand = new THREE.Mesh(mittenBandGeo, mittenTrimMat);
+      mittenBand.rotation.x = Math.PI / 2;
+      mittenBand.position.set(sign * 0.048, -0.292, 0.032);
+      pivot.add(freezeStatic(mittenBand));
+
+      const mitten = new THREE.Mesh(mittenGeo, mittenMat);
       mitten.position.set(sign * 0.048, -0.32, 0.035);
       mitten.scale.set(0.95, 1.0, 1.05);
       mitten.castShadow = true;
-      pivot.add(mitten);
+      pivot.add(freezeStatic(mitten));
 
-      const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), mittenMat);
+      const thumb = new THREE.Mesh(thumbGeo, mittenMat);
       thumb.position.set(sign * 0.01, -0.30, 0.095);
-      pivot.add(thumb);
+      pivot.add(freezeStatic(thumb));
     };
 
     buildArm(this.leftArmPivot, true);
@@ -2460,22 +2674,55 @@ export class ChibiAvatarMesh {
 
     const { eyeStyle, eyeColor, eyebrowStyle, beardStyle, blush } = this.config;
 
-    // Blush cheeks
-    if (blush) {
-      for (const cx of [146, 366]) {
-        const grad = ctx.createRadialGradient(cx, 312, 6, cx, 312, 54);
-        grad.addColorStop(0, 'rgba(232, 118, 128, 0.62)');
-        grad.addColorStop(1, 'rgba(232, 118, 128, 0)');
-        ctx.fillStyle = grad;
+    // Soft warm cheek shading (always a whisper of vinyl-figure warmth, richer when blush is enabled)
+    for (const cx of [144, 368]) {
+      const outerGrad = ctx.createRadialGradient(cx, 310, 8, cx, 312, 74);
+      outerGrad.addColorStop(0, blush ? 'rgba(226, 114, 104, 0.52)' : 'rgba(218, 126, 98, 0.20)');
+      outerGrad.addColorStop(0.58, blush ? 'rgba(232, 134, 120, 0.26)' : 'rgba(218, 138, 110, 0.08)');
+      outerGrad.addColorStop(1, 'rgba(232, 134, 120, 0)');
+      ctx.fillStyle = outerGrad;
+      ctx.beginPath();
+      ctx.ellipse(cx, 312, 72, 46, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (blush) {
+        // Inner warm rosy core + delicate porcelain sheen fleck
+        const coreGrad = ctx.createRadialGradient(cx, 308, 2, cx, 308, 34);
+        coreGrad.addColorStop(0, 'rgba(218, 92, 92, 0.42)');
+        coreGrad.addColorStop(1, 'rgba(218, 92, 92, 0)');
+        ctx.fillStyle = coreGrad;
         ctx.beginPath();
-        ctx.ellipse(cx, 312, 52, 34, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, 308, 36, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 244, 232, 0.34)';
+        ctx.beginPath();
+        ctx.ellipse(cx + (cx < 256 ? -12 : 12), 299, 10, 5, cx < 256 ? -0.25 : 0.25, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
+    // Subtle warm under-nose shadow + gentle nose bridge highlight for collectible figurine depth
+    const noseShadow = ctx.createRadialGradient(256, 306, 2, 256, 306, 26);
+    noseShadow.addColorStop(0, 'rgba(138, 72, 54, 0.22)');
+    noseShadow.addColorStop(1, 'rgba(138, 72, 54, 0)');
+    ctx.fillStyle = noseShadow;
+    ctx.beginPath();
+    ctx.ellipse(256, 306, 24, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const noseGlow = ctx.createRadialGradient(256, 286, 1, 256, 286, 22);
+    noseGlow.addColorStop(0, 'rgba(255, 246, 235, 0.46)');
+    noseGlow.addColorStop(0.55, 'rgba(255, 238, 220, 0.16)');
+    noseGlow.addColorStop(1, 'rgba(255, 238, 220, 0)');
+    ctx.fillStyle = noseGlow;
+    ctx.beginPath();
+    ctx.ellipse(256, 286, 20, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     // Stubble texture if beardStyle === 1
     if (beardStyle === 1) {
-      ctx.fillStyle = 'rgba(42, 32, 26, 0.22)';
+      ctx.fillStyle = 'rgba(42, 32, 26, 0.20)';
       for (let i = 0; i < 65; i++) {
         const ang = (i / 65) * Math.PI;
         const rx = 256 + Math.cos(ang) * (100 + (i % 5) * 8);
@@ -2486,50 +2733,87 @@ export class ChibiAvatarMesh {
       }
     }
 
-    // Eyebrows
+    // Softer crafted eyebrows (subtle feathered under-stroke + softly tapered brow arc)
     if (eyebrowStyle !== 5) {
-      ctx.strokeStyle = this.config.hairColor;
-      ctx.lineCap = 'round';
-      ctx.lineWidth = eyebrowStyle === 1 ? 18 : eyebrowStyle === 2 ? 8 : 13;
+      const browBaseW = eyebrowStyle === 1 ? 17 : eyebrowStyle === 2 ? 7.5 : 12;
       const yBase = eyebrowStyle === 3 ? 132 : 154;
-      for (const side of [-1, 1]) {
-        const ex = 256 + side * 98;
+      const traceBrow = (ex: number, side: number): void => {
         ctx.beginPath();
         if (eyebrowStyle === 4) {
-          ctx.moveTo(ex - side * 42, yBase + 16);
-          ctx.lineTo(ex + side * 40, yBase - 12);
+          ctx.moveTo(ex - side * 42, yBase + 15);
+          ctx.quadraticCurveTo(ex, yBase + 1, ex + side * 40, yBase - 11);
         } else if (eyebrowStyle === 3) {
           ctx.arc(ex, yBase + 22, 42, Math.PI * 1.18, Math.PI * 1.82);
         } else {
-          ctx.moveTo(ex - 42, yBase + 4);
-          ctx.quadraticCurveTo(ex, yBase - 18, ex + 42, yBase + 4);
+          ctx.moveTo(ex - 42, yBase + 5);
+          ctx.quadraticCurveTo(ex, yBase - 17, ex + 42, yBase + 5);
         }
+      };
+
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const side of [-1, 1]) {
+        const ex = 256 + side * 98;
+        // Soft feathered warm shadow halo beneath the brow
+        ctx.save();
+        ctx.globalAlpha = 0.26;
+        ctx.strokeStyle = darkenColor(this.config.hairColor, 0.78);
+        ctx.lineWidth = browBaseW + 6;
+        traceBrow(ex, side);
         ctx.stroke();
+
+        // Main softly opaque brow stroke
+        ctx.globalAlpha = 0.84;
+        ctx.strokeStyle = this.config.hairColor;
+        ctx.lineWidth = browBaseW;
+        traceBrow(ex, side);
+        ctx.stroke();
+
+        // Delicate upper warm edge highlight
+        ctx.globalAlpha = 0.2;
+        ctx.strokeStyle = '#F4EFE6';
+        ctx.lineWidth = Math.max(2, browBaseW * 0.28);
+        traceBrow(ex, side);
+        ctx.stroke();
+        ctx.restore();
       }
     }
 
-    // Eyes
+    // Eyes with glossy dual specular catchlights & subtle iris depth
     const drawEye = (cx: number, cy: number, side: number): void => {
       if (blinking || eyeStyle === 1 || (eyeStyle === 4 && side === 1)) {
-        // Cute curved happy closed eye arc
-        ctx.strokeStyle = '#241B18';
-        ctx.lineWidth = 14;
+        // Cute curved happy closed eye arc with soft brow-side lash taper
+        ctx.save();
+        ctx.globalAlpha = 0.2;
+        ctx.strokeStyle = '#4A2B24';
+        ctx.lineWidth = 18;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.arc(cx, cy + 16, 40, Math.PI * 1.18, Math.PI * 1.82);
         ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#241B18';
+        ctx.lineWidth = 13;
+        ctx.beginPath();
+        ctx.arc(cx, cy + 16, 40, Math.PI * 1.18, Math.PI * 1.82);
+        ctx.stroke();
+        ctx.restore();
         return;
       }
 
       if (eyeStyle === 7) {
-        // Cute minimalist dot eyes
+        // Cute minimalist dot eyes with glossy dual catchlights
         ctx.fillStyle = '#241B18';
         ctx.beginPath();
         ctx.ellipse(cx, cy, 22, 26, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
-        ctx.arc(cx - 7, cy - 9, 8, 0, Math.PI * 2);
+        ctx.arc(cx - 7, cy - 9, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 250, 240, 0.82)';
+        ctx.beginPath();
+        ctx.arc(cx + 7, cy + 8, 3.8, 0, Math.PI * 2);
         ctx.fill();
         return;
       }
@@ -2537,28 +2821,65 @@ export class ChibiAvatarMesh {
       const rX = eyeStyle === 2 ? 48 : 40;
       const rY = eyeStyle === 2 ? 58 : eyeStyle === 3 ? 34 : eyeStyle === 6 ? 38 : 48;
 
-      // Sclera
-      ctx.fillStyle = '#FFFFFF';
+      // Soft warm socket halo around eye
+      const socketGrad = ctx.createRadialGradient(cx, cy + 2, rX * 0.65, cx, cy + 2, rX + 14);
+      socketGrad.addColorStop(0, 'rgba(120, 72, 58, 0)');
+      socketGrad.addColorStop(0.75, 'rgba(120, 72, 58, 0.14)');
+      socketGrad.addColorStop(1, 'rgba(120, 72, 58, 0)');
+      ctx.fillStyle = socketGrad;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 2, rX + 14, rY + 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sclera with delicate upper lid tint
+      const scleraGrad = ctx.createLinearGradient(cx, cy - rY, cx, cy + rY);
+      scleraGrad.addColorStop(0, '#E8E3DC');
+      scleraGrad.addColorStop(0.28, '#FFFDF9');
+      scleraGrad.addColorStop(1, '#F6F1EA');
+      ctx.fillStyle = scleraGrad;
       ctx.beginPath();
       ctx.ellipse(cx, cy, rX, rY, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Iris
-      ctx.fillStyle = eyeColor;
+      // Iris with rich vertical gradient (deep shaded upper rim -> luminous lower crescent)
+      const irisRX = rX * 0.74;
+      const irisRY = rY * 0.78;
+      const irisY = cy + 4;
+      const irisGrad = ctx.createLinearGradient(cx, irisY - irisRY, cx, irisY + irisRY);
+      irisGrad.addColorStop(0, darkenColor(eyeColor, 0.56));
+      irisGrad.addColorStop(0.5, eyeColor);
+      irisGrad.addColorStop(1, new THREE.Color(eyeColor).lerp(new THREE.Color('#F4EFE6'), 0.34).getStyle());
+      ctx.fillStyle = irisGrad;
       ctx.beginPath();
-      ctx.ellipse(cx, cy + 4, rX * 0.72, rY * 0.76, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, irisY, irisRX, irisRY, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Pupil
-      ctx.fillStyle = '#181418';
+      // Soft dark limbal ring framing the iris
+      ctx.strokeStyle = darkenColor(eyeColor, 0.42);
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.ellipse(cx, cy + 5, rX * 0.42, rY * 0.46, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, irisY, irisRX - 1, irisRY - 1, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Lower translucent bounce crescent glow inside the iris
+      const bounceGrad = ctx.createRadialGradient(cx, irisY + irisRY * 0.48, 2, cx, irisY + irisRY * 0.45, irisRX * 0.7);
+      bounceGrad.addColorStop(0, 'rgba(255, 245, 224, 0.52)');
+      bounceGrad.addColorStop(1, 'rgba(255, 245, 224, 0)');
+      ctx.fillStyle = bounceGrad;
+      ctx.beginPath();
+      ctx.ellipse(cx, irisY + irisRY * 0.38, irisRX * 0.62, irisRY * 0.34, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Sparkling chibi catchlights
-      ctx.fillStyle = '#FFFFFF';
+      // Deep glossy pupil
+      ctx.fillStyle = '#141318';
+      ctx.beginPath();
+      ctx.ellipse(cx, irisY + 1, rX * 0.41, rY * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dual specular glossy chibi catchlights
       if (eyeStyle === 5) {
-        // Star sparkle
+        // Primary star sparkle
+        ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
         for (let i = 0; i < 8; i++) {
           const ang = (i / 8) * Math.PI * 2;
@@ -2570,21 +2891,48 @@ export class ChibiAvatarMesh {
         }
         ctx.closePath();
         ctx.fill();
-      } else {
+        // Secondary warm lower glint
+        ctx.fillStyle = 'rgba(255, 246, 226, 0.88)';
         ctx.beginPath();
-        ctx.arc(cx - 12, cy - 12, 13, 0, Math.PI * 2);
+        ctx.arc(cx + 12, cy + 15, 5.5, 0, Math.PI * 2);
         ctx.fill();
+      } else {
+        // Primary crisp oval top-left specular window highlight
+        ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
-        ctx.arc(cx + 12, cy + 12, 6, 0, Math.PI * 2);
+        ctx.ellipse(cx - 12, cy - 13, 13.5, 11.5, -0.35, 0, Math.PI * 2);
+        ctx.fill();
+        // Secondary glossy rim-bounce highlight (lower right)
+        ctx.fillStyle = 'rgba(255, 248, 236, 0.92)';
+        ctx.beginPath();
+        ctx.arc(cx + 12, cy + 12, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Micro pinpoint catchlight for vinyl-doll gloss
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.beginPath();
+        ctx.arc(cx - 17, cy + 4, 2.8, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Upper lash line
-      ctx.strokeStyle = '#241B18';
-      ctx.lineWidth = 11;
+      // Soft upper lash shadow + crisp lash line
+      ctx.strokeStyle = 'rgba(36, 27, 24, 0.24)';
+      ctx.lineWidth = 17;
       ctx.lineCap = 'round';
       ctx.beginPath();
+      ctx.arc(cx, cy + 8, rX + 1, Math.PI * 1.14, Math.PI * 1.86);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#241B18';
+      ctx.lineWidth = 10.5;
+      ctx.beginPath();
       ctx.arc(cx, cy + 6, rX + 2, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+
+      // Delicate lower waterline accent
+      ctx.strokeStyle = 'rgba(92, 56, 48, 0.22)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 3, rX - 1, Math.PI * 0.24, Math.PI * 0.76);
       ctx.stroke();
 
       // Sleepy eyelid clip
@@ -2619,8 +2967,15 @@ export class ChibiAvatarMesh {
       ctx.arc(256, my - 10, 42, 0.1 * Math.PI, 0.9 * Math.PI);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = '#E07A82';
+      ctx.beginPath();
+      ctx.ellipse(256, my + 16, 20, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.strokeStyle = '#4A2424';
       ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(256, my - 10, 42, 0.1 * Math.PI, 0.9 * Math.PI);
+      ctx.closePath();
       ctx.stroke();
     } else {
       ctx.strokeStyle = '#5C3128';

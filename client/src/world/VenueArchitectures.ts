@@ -266,6 +266,255 @@ function makeSignTexture(title: string, subtitle = '', opts: SignOptions = {}): 
   return tex;
 }
 
+function freezeObj(obj: THREE.Object3D): void {
+  obj.updateMatrix();
+  obj.matrixAutoUpdate = false;
+}
+
+function makeTurkishCarpetTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+
+  // Rich Editorial Craft Anatolian kilim base (deep madder crimson)
+  ctx.fillStyle = '#7F2822';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Outer charcoal-navy & antique-gold borders
+  ctx.strokeStyle = '#1C2128';
+  ctx.lineWidth = 34;
+  ctx.strokeRect(17, 17, 478, 478);
+
+  ctx.strokeStyle = '#D4A259';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(36, 36, 440, 440);
+
+  // Forest pine geometric inner guard border with repeating cream/gold lozenges
+  ctx.strokeStyle = '#2D5447';
+  ctx.lineWidth = 28;
+  ctx.strokeRect(56, 56, 400, 400);
+
+  ctx.fillStyle = '#F4EFE6';
+  for (let i = 0; i <= 10; i++) {
+    const pos = 56 + i * 40;
+    for (const [dx, dy] of [
+      [pos, 56],
+      [pos, 456],
+      [56, pos],
+      [456, pos],
+    ]) {
+      ctx.beginPath();
+      ctx.moveTo(dx, dy - 7);
+      ctx.lineTo(dx + 7, dy);
+      ctx.lineTo(dx, dy + 7);
+      ctx.lineTo(dx - 7, dy);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Inner cream pinstripe
+  ctx.strokeStyle = '#F4EFE6';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(76, 76, 360, 360);
+
+  // Field corner spandrels (dark charcoal & gold accents)
+  ctx.fillStyle = '#1C2128';
+  const sp = 74;
+  for (const [cx, cy, sx, sy] of [
+    [78, 78, 1, 1],
+    [434, 78, -1, 1],
+    [78, 434, 1, -1],
+    [434, 434, -1, -1],
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + sx * sp, cy);
+    ctx.lineTo(cx, cy + sy * sp);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Subtle woven diamond lattice across crimson field
+  ctx.strokeStyle = 'rgba(212, 162, 89, 0.2)';
+  ctx.lineWidth = 2;
+  for (let gx = 80; gx <= 432; gx += 32) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 80);
+    ctx.lineTo(gx, 432);
+    ctx.stroke();
+  }
+  for (let gy = 80; gy <= 432; gy += 32) {
+    ctx.beginPath();
+    ctx.moveTo(80, gy);
+    ctx.lineTo(432, gy);
+    ctx.stroke();
+  }
+
+  // Central octagonal Anatolian star medallion
+  const drawDiamond = (rX: number, rY: number, fill: string, stroke?: string, lw = 3): void => {
+    ctx.beginPath();
+    ctx.moveTo(256, 256 - rY);
+    ctx.lineTo(256 + rX, 256);
+    ctx.lineTo(256, 256 + rY);
+    ctx.lineTo(256 - rX, 256);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+    }
+  };
+
+  drawDiamond(128, 128, '#1C2128', '#D4A259', 5);
+  drawDiamond(104, 104, '#C24136', '#F4EFE6', 3);
+  drawDiamond(74, 74, '#2D5447', '#D4A259', 4);
+
+  // 8-point Anatolian star inside center medallion
+  ctx.fillStyle = '#F4EFE6';
+  ctx.save();
+  ctx.translate(256, 256);
+  for (let k = 0; k < 2; k++) {
+    ctx.rotate(k === 1 ? Math.PI / 4 : 0);
+    ctx.fillRect(-30, -30, 60, 60);
+  }
+  ctx.restore();
+  drawDiamond(24, 24, '#D4A259', '#14171C', 2.5);
+
+  // Flanking floral rosettes above/below medallion
+  for (const ry of [126, 386]) {
+    ctx.fillStyle = '#D4A259';
+    ctx.beginPath();
+    ctx.arc(256, ry, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1C2128';
+    ctx.beginPath();
+    ctx.arc(256, ry, 9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+function makeFairgroundCarpetTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 512, 512);
+
+  // Warm radial compass medallion painted on big-top plank floor
+  const segs = 12;
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2;
+    const a1 = ((i + 1) / segs) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(256, 256);
+    ctx.arc(256, 256, 232, a0, a1);
+    ctx.closePath();
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(127, 40, 34, 0.86)' : 'rgba(45, 84, 71, 0.84)';
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = '#D4A259';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(256, 256, 228, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#F4EFE6';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(256, 256, 172, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner antique gold ring & star
+  ctx.fillStyle = '#1C2128';
+  ctx.beginPath();
+  ctx.arc(256, 256, 86, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#D4A259';
+  ctx.lineWidth = 7;
+  ctx.stroke();
+
+  ctx.fillStyle = '#D4A259';
+  ctx.save();
+  ctx.translate(256, 256);
+  for (let i = 0; i < 8; i++) {
+    ctx.rotate(Math.PI / 4);
+    ctx.beginPath();
+    ctx.moveTo(0, -66);
+    ctx.lineTo(14, -18);
+    ctx.lineTo(-14, -18);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function makeSpeakerGrilleTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#171B21';
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.fillStyle = '#090B0E';
+  const step = 12;
+  for (let y = 0; y < 256; y += step) {
+    const offset = ((y / step) % 2) * (step / 2);
+    for (let x = -step; x < 256 + step; x += step) {
+      ctx.beginPath();
+      ctx.arc(x + offset, y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // Subtle metallic highlight border
+  ctx.strokeStyle = '#39414C';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 248, 248);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeCheckeredBannerTexture(cols = 16, rows = 2): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const cw = c.width / cols;
+  const ch = c.height / rows;
+  for (let x = 0; x < cols; x++) {
+    for (let y = 0; y < rows; y++) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? '#F4EFE6' : '#14171C';
+      ctx.fillRect(x * cw, y * ch, cw, ch);
+    }
+  }
+  ctx.strokeStyle = '#D4A259';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(0, 3, c.width, c.height - 6);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 export class VenueArchitectures {
   public readonly group = new THREE.Group();
   public readonly eqBars: THREE.Mesh[] = [];
@@ -458,6 +707,186 @@ export class VenueArchitectures {
     }
   }
 
+  private sharedIcicleMat: THREE.MeshStandardMaterial | null = null;
+  private sharedIcicleGeo: THREE.ConeGeometry | null = null;
+  private sharedPennantGeo: THREE.BufferGeometry | null = null;
+
+  private getIcicleAssets(): { geo: THREE.ConeGeometry; mat: THREE.MeshStandardMaterial } {
+    if (!this.sharedIcicleMat) {
+      this.sharedIcicleMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#DCEEF6',
+          emissive: new THREE.Color('#9AC8DB'),
+          emissiveIntensity: 0.16,
+          roughness: 0.08,
+          metalness: 0.16,
+          transparent: true,
+          opacity: 0.78,
+        })
+      );
+    }
+    if (!this.sharedIcicleGeo) {
+      this.sharedIcicleGeo = this.trackGeo(new THREE.ConeGeometry(1, 1, 6));
+    }
+    return { geo: this.sharedIcicleGeo, mat: this.sharedIcicleMat };
+  }
+
+  private getPennantGeo(): THREE.BufferGeometry {
+    if (!this.sharedPennantGeo) {
+      const shape = new THREE.Shape();
+      shape.moveTo(-0.18, 0);
+      shape.lineTo(0.18, 0);
+      shape.quadraticCurveTo(0.12, -0.22, 0, -0.34);
+      shape.quadraticCurveTo(-0.12, -0.22, -0.18, 0);
+      this.sharedPennantGeo = this.trackGeo(new THREE.ShapeGeometry(shape));
+    }
+    return this.sharedPennantGeo;
+  }
+
+  private createIcicleInstancedMesh(
+    items: { x: number; y: number; z: number; len: number; rad: number; yaw?: number }[]
+  ): THREE.InstancedMesh {
+    const { geo, mat } = this.getIcicleAssets();
+    const inst = new THREE.InstancedMesh(geo, mat, items.length);
+    const dummy = new THREE.Object3D();
+    items.forEach((it, idx) => {
+      dummy.position.set(it.x, it.y - it.len * 0.5, it.z);
+      dummy.rotation.set(Math.PI, it.yaw ?? idx * 0.6, 0);
+      dummy.scale.set(it.rad, it.len, it.rad);
+      dummy.updateMatrix();
+      inst.setMatrixAt(idx, dummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    freezeObj(inst);
+    return inst;
+  }
+
+  private pushIcicleLine(
+    out: { x: number; y: number; z: number; len: number; rad: number; yaw?: number }[],
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    count: number,
+    seed = 0
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0.5 : i / (count - 1);
+      const len = 0.18 + ((i * 29 + seed * 13) % 7) * 0.036;
+      const rad = 0.032 + ((i + seed) % 3) * 0.008;
+      out.push({
+        x: ax + (bx - ax) * t,
+        y: ay + (by - ay) * t,
+        z: az + (bz - az) * t,
+        len,
+        rad,
+        yaw: i * 0.8 + seed,
+      });
+    }
+  }
+
+  private createHangingCopperLantern(
+    copperMat: THREE.Material,
+    brassMat: THREE.Material,
+    ironMat: THREE.Material,
+    bracketDirZ = 0
+  ): THREE.Group {
+    const lg = new THREE.Group();
+    if (bracketDirZ !== 0) {
+      // Wall bracket arm extending toward bracketDirZ
+      const plate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.36, 0.05)), ironMat);
+      plate.position.set(0, 0.36, -bracketDirZ * 0.28);
+      freezeObj(plate);
+      lg.add(plate);
+      const arm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.05, 0.34)), ironMat);
+      arm.position.set(0, 0.44, -bracketDirZ * 0.12);
+      freezeObj(arm);
+      lg.add(arm);
+    }
+    const chain = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.26, 5)), ironMat);
+    chain.position.y = 0.32;
+    freezeObj(chain);
+    lg.add(chain);
+    const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.24, 0.2, 6)), copperMat);
+    roof.position.y = 0.16;
+    freezeObj(roof);
+    lg.add(roof);
+    const core = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.11, 0.32, 6)), this.warmBulbMat);
+    core.position.y = -0.06;
+    freezeObj(core);
+    lg.add(core);
+    // Openwork brass cage bars
+    const strutGeo = this.trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.34, 4));
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const strut = new THREE.Mesh(strutGeo, brassMat);
+      strut.position.set(Math.cos(a) * 0.15, -0.06, Math.sin(a) * 0.15);
+      freezeObj(strut);
+      lg.add(strut);
+    }
+    const base = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.14, 0.18, 6)), copperMat);
+    base.rotation.x = Math.PI;
+    base.position.y = -0.3;
+    freezeObj(base);
+    lg.add(base);
+    freezeObj(lg);
+    return lg;
+  }
+
+  private buildBuntingInstanced(
+    parent: THREE.Object3D,
+    spans: [THREE.Vector3, THREE.Vector3, number, number][], // [start, end, sag, count]
+    cordMat: THREE.Material
+  ): void {
+    const pennantMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#FFFFFF',
+        roughness: 0.72,
+        metalness: 0.05,
+        side: THREE.DoubleSide,
+      })
+    );
+    const palette = [
+      new THREE.Color('#C24136'),
+      new THREE.Color('#2D5447'),
+      new THREE.Color('#D4A259'),
+      new THREE.Color('#F4EFE6'),
+    ];
+    const total = spans.reduce((acc, s) => acc + s[3], 0);
+    if (total === 0) return;
+    const inst = new THREE.InstancedMesh(this.getPennantGeo(), pennantMat, total);
+    const dummy = new THREE.Object3D();
+    let idx = 0;
+    for (const [a, b, sag, count] of spans) {
+      const mid = a.clone().lerp(b, 0.5);
+      mid.y -= sag;
+      const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+      const cord = new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(curve, 12, 0.018, 4, false)), cordMat);
+      freezeObj(cord);
+      parent.add(cord);
+
+      const dir = b.clone().sub(a);
+      const yaw = Math.atan2(dir.x, dir.z) + Math.PI / 2;
+      for (let i = 0; i < count; i++) {
+        const t = (i + 0.5) / count;
+        const p = curve.getPoint(t);
+        dummy.position.copy(p);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.setScalar(0.95);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx, dummy.matrix);
+        inst.setColorAt(idx, palette[(idx + i) % palette.length]);
+        idx++;
+      }
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    freezeObj(inst);
+    parent.add(inst);
+  }
+
   // ─── 1. NİLFCON KAHVEHANESİ (-64, 0, 0) — Enterable 18m×14m interior ──────
   private buildKahvehane(collision?: SpatialCollision): void {
     const c = VENUES.kahvehane.center;
@@ -494,6 +923,35 @@ export class VenueArchitectures {
     floor.position.set(0, 0.05, 0);
     floor.receiveShadow = true;
     g.add(floor);
+
+    // Ornate warm Turkish geometric carpet plane on the interior wood floor
+    const carpetTex = this.trackTex(makeTurkishCarpetTexture());
+    const carpetMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: carpetTex,
+        roughness: 0.94,
+        metalness: 0.02,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    const carpet = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(10.6, 6.8)), carpetMat);
+    carpet.rotation.x = -Math.PI / 2;
+    carpet.position.set(0, 0.128, 0.25);
+    carpet.receiveShadow = true;
+    freezeObj(carpet);
+    g.add(carpet);
+
+    // Subtle cream fringe borders along both ends of the Turkish carpet
+    const fringeMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#E8DEC8', roughness: 0.95 }));
+    const fringeGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.012, 6.72));
+    for (const fx of [-5.39, 5.39]) {
+      const fringe = new THREE.Mesh(fringeGeo, fringeMat);
+      fringe.position.set(fx, 0.126, 0.25);
+      freezeObj(fringe);
+      g.add(fringe);
+    }
 
     // Subtle stone perimeter entry threshold facing East plaza
     const eastThreshold = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.6, 0.12, 1.4)), stoneMat);
@@ -577,6 +1035,45 @@ export class VenueArchitectures {
         );
         hMuntin.position.set(wx, wy, muntinZ);
         g.add(hMuntin);
+
+        // Traditional carved wooden window shutters with brass hinges (exterior face)
+        if (dir > 0) {
+          const shutterPanelGeo = this.trackGeo(new THREE.BoxGeometry(0.76, 1.82, 0.07));
+          const slatGeo = this.trackGeo(new THREE.BoxGeometry(0.58, 0.055, 0.04));
+          const hingeGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.06, 0.04));
+          const latchGeo = this.trackGeo(new THREE.SphereGeometry(0.032, 6, 5));
+          for (const shSide of [-1, 1]) {
+            const sx = wx + shSide * 1.69;
+            const sh = new THREE.Mesh(shutterPanelGeo, darkWoodMat);
+            sh.position.set(sx, wy, baseZ + 0.095);
+            sh.castShadow = true;
+            freezeObj(sh);
+            g.add(sh);
+
+            // Recessed horizontal louver slats
+            for (let sl = -3; sl <= 3; sl++) {
+              const slat = new THREE.Mesh(slatGeo, brassMat);
+              slat.position.set(sx, wy + sl * 0.21, baseZ + 0.13);
+              slat.rotation.x = 0.28;
+              slat.scale.set(0.95, 0.85, 0.5);
+              freezeObj(slat);
+              g.add(slat);
+            }
+
+            // Twin brass strap hinges linking shutter edge to window jamb
+            for (const hy of [wy + 0.58, wy - 0.58]) {
+              const hinge = new THREE.Mesh(hingeGeo, brassMat);
+              hinge.position.set(sx - shSide * 0.34, hy, baseZ + 0.145);
+              freezeObj(hinge);
+              g.add(hinge);
+            }
+
+            const latch = new THREE.Mesh(latchGeo, brassMat);
+            latch.position.set(sx + shSide * 0.24, wy - 0.04, baseZ + 0.15);
+            freezeObj(latch);
+            g.add(latch);
+          }
+        }
       }
     }
     // East doorway wooden header beam (high at y=3.65 so player walks straight through!)
@@ -587,6 +1084,13 @@ export class VenueArchitectures {
       const jamb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 3.65, wallT + 0.14)), darkWoodMat);
       jamb.position.set(dx, 1.825, halfD);
       g.add(jamb);
+    }
+
+    // Hanging copper entrance lanterns flanking East front doorway
+    for (const lx of [-2.88, 2.88]) {
+      const lan = this.createHangingCopperLantern(copperMat, brassMat, ironMat, 1);
+      lan.position.set(lx, 2.95, halfD + 0.52);
+      g.add(lan);
     }
 
     // South side wall (local x = -9) with WIDE 3.8m OPEN doorway (z: -1.9..1.9)
@@ -605,6 +1109,13 @@ export class VenueArchitectures {
       const jamb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(wallT + 0.14, 3.65, 0.28)), darkWoodMat);
       jamb.position.set(-halfW, 1.825, dz);
       g.add(jamb);
+    }
+    // Hanging copper lanterns flanking South side doorway
+    for (const lz of [-2.35, 2.35]) {
+      const sLan = this.createHangingCopperLantern(copperMat, brassMat, ironMat, 1);
+      sLan.rotation.y = -Math.PI / 2;
+      sLan.position.set(-halfW - 0.52, 2.95, lz);
+      g.add(sLan);
     }
 
     // Corner Ottoman dark-timber pilasters
@@ -721,6 +1232,42 @@ export class VenueArchitectures {
     cumba.position.set(0, 6.1, halfD + 0.7);
     cumba.castShadow = true;
     g.add(cumba);
+
+    // Traditional curved Ottoman timber corbel brackets (eliböğründe) under the cumba bay
+    const cumbaCorbelShape = new THREE.Shape();
+    cumbaCorbelShape.moveTo(0, 0);
+    cumbaCorbelShape.lineTo(0, 0.92);
+    cumbaCorbelShape.lineTo(1.32, 0.92);
+    cumbaCorbelShape.bezierCurveTo(1.22, 0.56, 0.65, 0.45, 0.36, 0.16);
+    cumbaCorbelShape.quadraticCurveTo(0.18, 0.02, 0.1, 0);
+    cumbaCorbelShape.closePath();
+    const cumbaCorbelGeo = this.trackGeo(
+      new THREE.ExtrudeGeometry(cumbaCorbelShape, {
+        depth: 0.16,
+        bevelEnabled: true,
+        bevelThickness: 0.025,
+        bevelSize: 0.02,
+        bevelSegments: 2,
+      })
+    );
+    cumbaCorbelGeo.translate(0, 0, -0.08);
+    cumbaCorbelGeo.rotateY(-Math.PI / 2);
+
+    const corbelPinGeo = this.trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.24, 6));
+    corbelPinGeo.rotateZ(Math.PI / 2);
+    for (const cx of [-2.75, -1.38, 0, 1.38, 2.75]) {
+      const cb = new THREE.Mesh(cumbaCorbelGeo, darkWoodMat);
+      cb.position.set(cx, 3.88, halfD + 0.04);
+      cb.castShadow = true;
+      freezeObj(cb);
+      g.add(cb);
+
+      const pin = new THREE.Mesh(corbelPinGeo, brassMat);
+      pin.position.set(cx, 4.62, halfD + 0.95);
+      freezeObj(pin);
+      g.add(pin);
+    }
+
     const cumbaFrontZ = halfD + 1.4;
     for (const wx of [-1.8, 0, 1.8]) {
       const cw = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 1.5, 0.04)), this.warmWindowMat);
@@ -749,6 +1296,21 @@ export class VenueArchitectures {
       g.add(cmH);
     }
 
+    // Flanking carved shutters on outer edges of the cumba bay
+    const cumbaShGeo = this.trackGeo(new THREE.BoxGeometry(0.46, 1.66, 0.07));
+    for (const csx of [-2.82, 2.82]) {
+      const sh = new THREE.Mesh(cumbaShGeo, darkWoodMat);
+      sh.position.set(csx, 6.1, cumbaFrontZ + 0.09);
+      freezeObj(sh);
+      g.add(sh);
+      for (const hy of [6.62, 5.58]) {
+        const hb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.05, 0.04)), brassMat);
+        hb.position.set(csx + (csx > 0 ? -0.16 : 0.16), hy, cumbaFrontZ + 0.13);
+        freezeObj(hb);
+        g.add(hb);
+      }
+    }
+
     const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.8, 4.4, 4)), slateMat);
     roof.scale.set(1.12, 1, 0.88);
     roof.position.set(0, 9.8, 0);
@@ -761,6 +1323,71 @@ export class VenueArchitectures {
     roofSnow.position.set(0, 11.1, 0);
     roofSnow.rotation.y = Math.PI / 4;
     g.add(roofSnow);
+
+    // Terracotta barrel ridge tiles down all 4 hip ridges + terracotta roof apex finial
+    const terracottaMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#A84A35',
+        roughness: 0.72,
+        metalness: 0.04,
+      })
+    );
+    const hipApex = new THREE.Vector3(0, 12.0, 0);
+    // Scaled 4-sided pyramid corners after rotation.y=PI/4 & scale(1.12,1,0.88)
+    const hipCorners: THREE.Vector3[] = [
+      new THREE.Vector3(10.93, 7.6, 8.59),
+      new THREE.Vector3(-10.93, 7.6, 8.59),
+      new THREE.Vector3(-10.93, 7.6, -8.59),
+      new THREE.Vector3(10.93, 7.6, -8.59),
+    ];
+    const ridgeTileGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.2, 0.92, 8, 1, false, 0, Math.PI));
+    const tilesPerHip = 14;
+    const ridgeTileInst = new THREE.InstancedMesh(ridgeTileGeo, terracottaMat, tilesPerHip * 4);
+    const rDummy = new THREE.Object3D();
+    let rtIdx = 0;
+    for (const corner of hipCorners) {
+      const dir = hipApex.clone().sub(corner).normalize();
+      for (let t = 0; t < tilesPerHip; t++) {
+        const p = corner.clone().lerp(hipApex, (t + 0.5) / tilesPerHip);
+        rDummy.position.copy(p);
+        rDummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        rDummy.scale.set(1, 1.08, 1);
+        rDummy.updateMatrix();
+        ridgeTileInst.setMatrixAt(rtIdx++, rDummy.matrix);
+      }
+    }
+    ridgeTileInst.instanceMatrix.needsUpdate = true;
+    freezeObj(ridgeTileInst);
+    g.add(ridgeTileInst);
+
+    // Ornate terracotta & brass crest finial at roof apex
+    const finialBase = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.32, 0.52, 0.36, 8)), terracottaMat);
+    finialBase.position.set(0, 12.08, 0);
+    freezeObj(finialBase);
+    g.add(finialBase);
+    const finialOrb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.24, 10, 8)), brassMat);
+    finialOrb.position.set(0, 12.42, 0);
+    freezeObj(finialOrb);
+    g.add(finialOrb);
+
+    // Horizontal terracotta eave drip tile edge trims along front & back eaves
+    const eaveTileGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 21.8, 8, 1, false, 0, Math.PI));
+    eaveTileGeo.rotateZ(Math.PI / 2);
+    for (const ez of [-8.55, 8.55]) {
+      const et = new THREE.Mesh(eaveTileGeo, terracottaMat);
+      et.position.set(0, 7.64, ez);
+      freezeObj(et);
+      g.add(et);
+    }
+
+    // Frosted glistening crystal icicles along awning eave, cumba ledge & roof eaves
+    const kIcicles: { x: number; y: number; z: number; len: number; rad: number; yaw?: number }[] = [];
+    this.pushIcicleLine(kIcicles, -8.4, 3.5, halfD + 3.05, 8.4, 3.5, halfD + 3.05, 22, 1);
+    this.pushIcicleLine(kIcicles, -10.2, 7.56, 8.58, 10.2, 7.56, 8.58, 20, 3);
+    this.pushIcicleLine(kIcicles, -10.2, 7.56, -8.58, 10.2, 7.56, -8.58, 16, 7);
+    this.pushIcicleLine(kIcicles, -10.9, 7.56, -8.0, -10.9, 7.56, 8.0, 14, 11);
+    this.pushIcicleLine(kIcicles, 10.9, 7.56, -8.0, 10.9, 7.56, 8.0, 14, 15);
+    g.add(this.createIcicleInstancedMesh(kIcicles));
 
     // Brick chimney matching interior stove with animated smoke puffs
     const chimney = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.05, 2.8, 1.05)), plasterMat);
@@ -807,10 +1434,13 @@ export class VenueArchitectures {
   private createParkedGoKart(bodyColor: string): THREE.Group {
     const kart = new THREE.Group();
     const bodyMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.34, metalness: 0.42 })
+      new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.28, metalness: 0.48 })
+    );
+    const accentMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#F4EFE6', roughness: 0.38, metalness: 0.15 })
     );
     const chassisMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.55, metalness: 0.68 })
+      new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.52, metalness: 0.72 })
     );
     const rubberMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: '#1C2128', roughness: 0.92, metalness: 0.05 })
@@ -818,93 +1448,222 @@ export class VenueArchitectures {
     const brassMat = this.trackMat(
       PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.88, roughness: 0.25 })
     );
+    const chromeMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#DDE3EA', roughness: 0.14, metalness: 0.96 })
+    );
     const seatMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: '#242930', roughness: 0.82 })
     );
 
-    // Lower floorpan chassis
-    const pan = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.14, 2.25)), chassisMat);
-    pan.position.y = 0.24;
+    // Lower carbon-style floorpan chassis with subtle front splitter & rear diffuser
+    const pan = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.11, 2.38)), chassisMat);
+    pan.position.set(0, 0.22, -0.02);
     pan.castShadow = true;
     kart.add(pan);
 
-    // Sculpted aerodynamic nose cone
-    const nose = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.92, 0.28, 0.88)), bodyMat);
-    nose.position.set(0, 0.4, 0.72);
-    nose.rotation.x = 0.18;
+    // Sculpted F1-style tapered nose cone
+    const nose = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.56, 0.24, 1.05)), bodyMat);
+    nose.position.set(0, 0.36, 0.74);
+    nose.rotation.x = 0.2;
     nose.castShadow = true;
     kart.add(nose);
 
-    // Front bumper bar
-    const frontBumper = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.36, 0.14, 0.16)), chassisMat);
-    frontBumper.position.set(0, 0.28, 1.24);
-    kart.add(frontBumper);
+    const noseTip = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.24, 0.42, 6)), bodyMat);
+    noseTip.rotation.x = Math.PI / 2 + 0.15;
+    noseTip.scale.set(1.25, 1, 0.56);
+    noseTip.position.set(0, 0.29, 1.24);
+    kart.add(noseTip);
 
-    // Sidepods
-    for (const sx of [-1, 1]) {
-      const pod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 0.28, 1.15)), bodyMat);
-      pod.position.set(sx * 0.66, 0.36, -0.05);
-      pod.castShadow = true;
-      kart.add(pod);
+    // Ivory center racing stripe & brass nose badge
+    const noseStripe = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 0.04, 0.92)), accentMat);
+    noseStripe.position.set(0, 0.48, 0.76);
+    noseStripe.rotation.x = 0.2;
+    kart.add(noseStripe);
+
+    // Sculpted multi-plane F1-style front wing with endplates & pylons
+    const fwMain = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.66, 0.045, 0.36)), chassisMat);
+    fwMain.position.set(0, 0.16, 1.28);
+    fwMain.castShadow = true;
+    kart.add(fwMain);
+    const fwFlap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.58, 0.04, 0.18)), bodyMat);
+    fwFlap.position.set(0, 0.23, 1.18);
+    fwFlap.rotation.x = 0.26;
+    kart.add(fwFlap);
+    const fwTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.62, 0.03, 0.06)), brassMat);
+    fwTrim.position.set(0, 0.18, 1.44);
+    kart.add(fwTrim);
+    for (const sx of [-0.82, 0.82]) {
+      const endplate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.045, 0.26, 0.42)), bodyMat);
+      endplate.position.set(sx, 0.25, 1.27);
+      endplate.castShadow = true;
+      kart.add(endplate);
+    }
+    for (const px of [-0.14, 0.14]) {
+      const pylon = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.04, 0.16, 0.16)), chassisMat);
+      pylon.position.set(px, 0.22, 1.18);
+      kart.add(pylon);
     }
 
-    // Rear engine cowling & dual brass exhausts
-    const cowl = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.68, 0.34, 0.62)), bodyMat);
-    cowl.position.set(0, 0.5, -0.78);
+    // Sculpted F1 sidepods with dark radiator intakes & undercut bargeboards
+    for (const sx of [-1, 1]) {
+      const pod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.26, 1.08)), bodyMat);
+      pod.position.set(sx * 0.56, 0.36, -0.14);
+      pod.castShadow = true;
+      kart.add(pod);
+
+      const podSlope = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 0.16, 0.46)), bodyMat);
+      podSlope.position.set(sx * 0.55, 0.42, -0.78);
+      podSlope.rotation.x = -0.22;
+      kart.add(podSlope);
+
+      const intake = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.16, 0.08)), chassisMat);
+      intake.position.set(sx * 0.56, 0.38, 0.39);
+      kart.add(intake);
+
+      const barge = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.04, 0.22, 0.38)), accentMat);
+      barge.position.set(sx * 0.72, 0.28, 0.22);
+      kart.add(barge);
+    }
+
+    // Rear engine cowling, shark-fin dorsal spine & roll hoop airbox
+    const cowl = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.54, 0.32, 0.74)), bodyMat);
+    cowl.position.set(0, 0.48, -0.78);
     cowl.castShadow = true;
     kart.add(cowl);
 
-    for (const ex of [-0.22, 0.22]) {
-      const pipe = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 0.42, 8)), brassMat);
+    const sharkFin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.04, 0.28, 0.62)), bodyMat);
+    sharkFin.position.set(0, 0.74, -0.78);
+    kart.add(sharkFin);
+
+    // Sculpted roll hoop / safety halo arc + dorsal airbox intake + T-cam
+    const rollHoop = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.22, 0.04, 8, 16, Math.PI)), chromeMat);
+    rollHoop.position.set(0, 0.76, -0.44);
+    kart.add(rollHoop);
+    const airbox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.22, 0.2, 0.28)), bodyMat);
+    airbox.position.set(0, 0.86, -0.48);
+    kart.add(airbox);
+    const tCam = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.04, 0.05)), brassMat);
+    tCam.position.set(0, 1.0, -0.48);
+    kart.add(tCam);
+
+    // Rear multi-strake diffuser + dual chrome exhaust pipes with dark bores
+    const diffuser = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.84, 0.14, 0.28)), chassisMat);
+    diffuser.position.set(0, 0.24, -1.16);
+    diffuser.rotation.x = -0.22;
+    kart.add(diffuser);
+    for (const dx of [-0.32, -0.16, 0.16, 0.32]) {
+      const strake = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.025, 0.14, 0.22)), brassMat);
+      strake.position.set(dx, 0.24, -1.22);
+      kart.add(strake);
+    }
+    const rainLight = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.1, 0.08, 0.04)), this.emberMat);
+    rainLight.position.set(0, 0.32, -1.28);
+    kart.add(rainLight);
+
+    for (const ex of [-0.21, 0.21]) {
+      const pipe = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.056, 0.064, 0.44, 12)), chromeMat);
       pipe.rotation.x = Math.PI / 2 - 0.18;
-      pipe.position.set(ex, 0.48, -1.16);
+      pipe.position.set(ex, 0.48, -1.18);
       kart.add(pipe);
+      const flange = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.056, 0.012, 6, 12)), chromeMat);
+      flange.position.set(ex, 0.518, -1.39);
+      kart.add(flange);
+      const bore = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.044, 10)), chassisMat);
+      bore.rotation.y = Math.PI;
+      bore.position.set(ex, 0.518, -1.4);
+      kart.add(bore);
     }
 
-    // Rear wing spoiler
-    const wing = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.32, 0.06, 0.32)), bodyMat);
-    wing.position.set(0, 0.86, -1.04);
-    wing.rotation.x = 0.16;
-    wing.castShadow = true;
-    kart.add(wing);
-    for (const sx of [-0.42, 0.42]) {
-      const strut = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.06, 0.38, 0.14)), chassisMat);
-      strut.position.set(sx, 0.68, -1.02);
+    // F1-style twin-plane DRS rear wing with sculpted endplates & central swan-neck pylon
+    const rwMain = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.36, 0.05, 0.28)), bodyMat);
+    rwMain.position.set(0, 0.88, -1.12);
+    rwMain.rotation.x = 0.14;
+    rwMain.castShadow = true;
+    kart.add(rwMain);
+    const rwDrs = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.36, 0.045, 0.16)), accentMat);
+    rwDrs.position.set(0, 0.99, -1.2);
+    rwDrs.rotation.x = 0.34;
+    kart.add(rwDrs);
+    for (const sx of [-0.68, 0.68]) {
+      const rEnd = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.045, 0.44, 0.38)), bodyMat);
+      rEnd.position.set(sx, 0.86, -1.14);
+      rEnd.castShadow = true;
+      kart.add(rEnd);
+      const rTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.06, 0.34)), brassMat);
+      rTrim.position.set(sx, 1.0, -1.14);
+      kart.add(rTrim);
+    }
+    for (const sx of [-0.26, 0.26]) {
+      const strut = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.42, 0.12)), chassisMat);
+      strut.position.set(sx, 0.68, -1.08);
       kart.add(strut);
     }
 
-    // Bucket seat & steering wheel
-    const seatBack = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.54, 0.52, 0.14)), seatMat);
-    seatBack.position.set(0, 0.56, -0.34);
-    seatBack.rotation.x = -0.24;
+    // Contoured racing bucket seat with side bolsters, headrest & harness straps
+    const seatCushion = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 0.1, 0.42)), seatMat);
+    seatCushion.position.set(0, 0.31, -0.08);
+    kart.add(seatCushion);
+    const seatBack = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.48, 0.54, 0.12)), seatMat);
+    seatBack.position.set(0, 0.55, -0.32);
+    seatBack.rotation.x = -0.26;
     kart.add(seatBack);
-    const steerCol = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.032, 0.038, 0.52, 8)), chassisMat);
-    steerCol.rotation.x = 0.65;
-    steerCol.position.set(0, 0.58, 0.32);
-    kart.add(steerCol);
-    const steerWheel = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.14, 0.025, 6, 12)), rubberMat);
-    steerWheel.rotation.x = -0.9;
-    steerWheel.position.set(0, 0.72, 0.16);
-    kart.add(steerWheel);
+    for (const bs of [-1, 1]) {
+      const bolster = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 0.38, 0.24)), seatMat);
+      bolster.position.set(bs * 0.25, 0.48, -0.22);
+      bolster.rotation.x = -0.22;
+      kart.add(bolster);
+      const strap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.06, 0.36, 0.03)), brassMat);
+      strap.position.set(bs * 0.11, 0.58, -0.25);
+      strap.rotation.x = -0.26;
+      kart.add(strap);
+    }
+    const headrest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 0.16, 0.1)), bodyMat);
+    headrest.position.set(0, 0.78, -0.38);
+    kart.add(headrest);
 
-    // 4 wide slick racing wheels with brass rims
+    // F1-style steering wheel & quick-release column
+    const steerCol = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.028, 0.036, 0.5, 8)), chromeMat);
+    steerCol.rotation.x = 0.65;
+    steerCol.position.set(0, 0.56, 0.32);
+    kart.add(steerCol);
+    const steerPlate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.14, 0.035)), chassisMat);
+    steerPlate.rotation.x = -0.9;
+    steerPlate.position.set(0, 0.71, 0.15);
+    kart.add(steerPlate);
+    for (const gx of [-0.12, 0.12]) {
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.14, 8)), rubberMat);
+      grip.rotation.x = -0.9;
+      grip.position.set(gx, 0.71, 0.15);
+      kart.add(grip);
+    }
+    const dashLed = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.1, 0.04, 0.04)), brassMat);
+    dashLed.rotation.x = -0.9;
+    dashLed.position.set(0, 0.74, 0.13);
+    kart.add(dashLed);
+
+    // 4 wide slick racing wheels with brass rims & center-lock wheel nuts
     const wheelPositions: [number, number, number, number][] = [
-      [-0.7, 0.24, 0.78, 0.23],
-      [0.7, 0.24, 0.78, 0.23],
-      [-0.76, 0.28, -0.78, 0.28],
-      [0.76, 0.28, -0.78, 0.28],
+      [-0.72, 0.24, 0.78, 0.23],
+      [0.72, 0.24, 0.78, 0.23],
+      [-0.78, 0.28, -0.78, 0.28],
+      [0.78, 0.28, -0.78, 0.28],
     ];
     for (const [wx, wy, wz, wr] of wheelPositions) {
-      const tire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(wr, wr, 0.26, 14)), rubberMat);
+      const tire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(wr, wr, 0.27, 16)), rubberMat);
       tire.rotation.z = Math.PI / 2;
       tire.position.set(wx, wy, wz);
       tire.castShadow = true;
       kart.add(tire);
 
-      const rim = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(wr * 0.55, wr * 0.55, 0.28, 10)), brassMat);
+      const rim = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(wr * 0.56, wr * 0.56, 0.29, 12)), brassMat);
       rim.rotation.z = Math.PI / 2;
       rim.position.set(wx, wy, wz);
       kart.add(rim);
+
+      const nut = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.32, 6)), chromeMat);
+      nut.rotation.z = Math.PI / 2;
+      nut.position.set(wx, wy, wz);
+      kart.add(nut);
     }
 
     return kart;
@@ -1083,11 +1842,85 @@ export class VenueArchitectures {
       leg.position.set(sx * (halfWidth + 1.15), 3.2, 0);
       leg.castShadow = true;
       startGroup.add(leg);
+
+      // Stone pedestal plinth & brass base collar anchoring gantry legs
+      const legPlinth = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.12, 0.72, 1.12)), stoneMat);
+      legPlinth.position.set(sx * (halfWidth + 1.15), 0.36, 0);
+      legPlinth.castShadow = true;
+      freezeObj(legPlinth);
+      startGroup.add(legPlinth);
+
+      // Diagonal gusset brace tying leg to overhead bridge
+      const gusset = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 1.4, 0.38)), steelMat);
+      gusset.position.set(sx * (halfWidth + 0.52), 5.6, 0);
+      gusset.rotation.z = sx * 0.72;
+      freezeObj(gusset);
+      startGroup.add(gusset);
     }
     const bridge = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfWidth * 2 + 3.1, 0.88, 0.8)), steelMat);
     bridge.position.set(0, 6.25, 0);
     bridge.castShadow = true;
     startGroup.add(bridge);
+
+    // Checkered Start/Finish Banner Arch spanning overhead
+    const checkerArchTex = this.trackTex(makeCheckeredBannerTexture(18, 2));
+    const checkerArchMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: checkerArchTex,
+        roughness: 0.55,
+        metalness: 0.08,
+        side: THREE.DoubleSide,
+      })
+    );
+    const archSpanR = halfWidth + 1.15;
+    const archBand = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(archSpanR, 0.24, 8, 36, Math.PI)),
+      steelMat
+    );
+    archBand.scale.set(1, 0.42, 1);
+    archBand.position.set(0, 6.45, 0);
+    freezeObj(archBand);
+    startGroup.add(archBand);
+
+    // Vertical checkered banner wraps on both gantry faces
+    const chkWrapFront = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(halfWidth * 2 + 2.6, 0.72)),
+      checkerArchMat
+    );
+    chkWrapFront.position.set(0, 6.25, 0.42);
+    freezeObj(chkWrapFront);
+    startGroup.add(chkWrapFront);
+    const chkWrapBack = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(halfWidth * 2 + 2.6, 0.72)),
+      checkerArchMat
+    );
+    chkWrapBack.position.set(0, 6.25, -0.42);
+    chkWrapBack.rotation.y = Math.PI;
+    freezeObj(chkWrapBack);
+    startGroup.add(chkWrapBack);
+
+    // Checkered vertical pillar sleeves + festive corner flagpoles
+    const pillarWrapMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ map: checkerArchTex, roughness: 0.6 })
+    );
+    for (const sx of [-1, 1]) {
+      const sleeve = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.68, 2.2, 0.68)), pillarWrapMat);
+      sleeve.position.set(sx * (halfWidth + 1.15), 2.8, 0);
+      freezeObj(sleeve);
+      startGroup.add(sleeve);
+
+      const fPole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 2.1, 6)), steelMat);
+      fPole.position.set(sx * (halfWidth + 1.15), 7.65, 0);
+      freezeObj(fPole);
+      startGroup.add(fPole);
+      const pennant = new THREE.Mesh(
+        this.trackGeo(new THREE.PlaneGeometry(1.15, 0.56, 3, 1)),
+        sx < 0 ? curbRedMat : this.trackMat(new THREE.MeshStandardMaterial({ color: '#D4A259', side: THREE.DoubleSide, roughness: 0.5 }))
+      );
+      pennant.position.set(sx * (halfWidth + 1.15) + sx * 0.58, 8.35, 0);
+      startGroup.add(pennant);
+      this.banners.push({ mesh: pennant, baseRotY: 0, phase: sx * 1.1 });
+    }
 
     for (let l = 0; l < 5; l++) {
       const pod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.64, 0.94, 0.42)), steelMat);
@@ -1219,9 +2052,155 @@ export class VenueArchitectures {
 
     this.addWarmLight(pit, '#FFBE6B', 3.2, 26, 0, 3.4, 5.8);
     g.add(pit);
+
+    // ─── Covered Spectator Grandstand Overlooking Main Straight ─────────────
+    // Positioned cleanly North of the main straight, East of the start gantry
+    // so the plaza-to-start-line pedestrian approach remains 100% open!
+    const gsX = pitCenterX + 19; // x = -69
+    const gsZ = 24.6; // North of tire barrier (z ≈ 31.5) & South of Kahvehane (z ≈ 10)
+    const gsW = 18.0;
+    const gsD = 5.4;
+    const grandstand = new THREE.Group();
+    grandstand.name = 'GoKart_Grandstand';
+    grandstand.position.set(gsX, 0, gsZ);
+
+    const brassMat = this.trackMat(
+      PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.86, roughness: 0.28 })
+    );
+    const slateMat = this.trackMat(PBRTextureFactory.createMaterial('roof_slate', 4, 2));
+    const pineBenchMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#2D5447', roughness: 0.72 }));
+
+    // Stone stepped foundation plinth
+    const gsPlinth = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW + 0.6, 0.45, gsD + 0.4)), stoneMat);
+    gsPlinth.position.y = 0.225;
+    gsPlinth.castShadow = true;
+    gsPlinth.receiveShadow = true;
+    freezeObj(gsPlinth);
+    grandstand.add(gsPlinth);
+
+    // 4 tiered wooden spectator benches with alternating festival cushions
+    const benchColors = [curbRedMat, pineBenchMat, curbRedMat, pineBenchMat];
+    for (let row = 0; row < 4; row++) {
+      const ry = 0.72 + row * 0.62;
+      const rz = 1.45 - row * 1.15;
+      const riser = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW - 0.6, 0.56 + row * 0.62, 1.05)), stoneMat);
+      riser.position.set(0, (0.56 + row * 0.62) * 0.5 + 0.2, rz);
+      riser.castShadow = true;
+      riser.receiveShadow = true;
+      freezeObj(riser);
+      grandstand.add(riser);
+
+      const plank = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW - 0.5, 0.11, 0.52)), darkWoodMat);
+      plank.position.set(0, ry + 0.12, rz);
+      plank.castShadow = true;
+      freezeObj(plank);
+      grandstand.add(plank);
+
+      const cushion = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW - 0.9, 0.06, 0.44)), benchColors[row]);
+      cushion.position.set(0, ry + 0.2, rz);
+      freezeObj(cushion);
+      grandstand.add(cushion);
+
+      const backrest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW - 0.6, 0.28, 0.08)), darkWoodMat);
+      backrest.position.set(0, ry + 0.46, rz - 0.28);
+      freezeObj(backrest);
+      grandstand.add(backrest);
+    }
+
+    // Back wall windshield & steel framing
+    const gsBackWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW, 5.2, 0.28)), stoneMat);
+    gsBackWall.position.set(0, 2.85, -gsD * 0.5 + 0.14);
+    gsBackWall.castShadow = true;
+    freezeObj(gsBackWall);
+    grandstand.add(gsBackWall);
+
+    // Side & rear structural steel canopy columns + wrought-iron front safety rail
+    const colGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 5.4, 0.28));
+    for (const cx of [-8.8, -4.4, 0, 4.4, 8.8]) {
+      const rearCol = new THREE.Mesh(colGeo, steelMat);
+      rearCol.position.set(cx, 2.95, -gsD * 0.5 + 0.18);
+      freezeObj(rearCol);
+      grandstand.add(rearCol);
+
+      if (cx === -8.8 || cx === 8.8 || cx === 0) {
+        const frontCol = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 5.75, 0.24)), steelMat);
+        frontCol.position.set(cx, 3.05, gsD * 0.5 - 0.2);
+        frontCol.castShadow = true;
+        freezeObj(frontCol);
+        grandstand.add(frontCol);
+      }
+    }
+
+    // Front wrought-iron balustrade overlooking main straight
+    const frontRailTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW - 0.4, 0.08, 0.08)), steelMat);
+    frontRailTop.position.set(0, 1.48, gsD * 0.5 - 0.22);
+    freezeObj(frontRailTop);
+    grandstand.add(frontRailTop);
+    const frontRailPostGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 1.05, 0.06));
+    for (let px = -8; px <= 8; px += 2) {
+      const fp = new THREE.Mesh(frontRailPostGeo, steelMat);
+      fp.position.set(px, 0.96, gsD * 0.5 - 0.22);
+      freezeObj(fp);
+      grandstand.add(fp);
+    }
+
+    // Side end balustrades & small access steps
+    for (const sx of [-1, 1]) {
+      for (let st = 0; st < 2; st++) {
+        const step = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.6, 0.22, 1.4)), stoneMat);
+        step.position.set(sx * (gsW * 0.5 + 0.45 + st * 0.55), 0.34 - st * 0.16, 1.6);
+        freezeObj(step);
+        grandstand.add(step);
+      }
+    }
+
+    // Cantilevered pitched slate canopy roof with thick snow cap & brass fascia trim
+    const gsRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW + 1.4, 0.28, gsD + 1.9)), slateMat);
+    gsRoof.position.set(0, 5.75, 0.35);
+    gsRoof.rotation.x = 0.16;
+    gsRoof.castShadow = true;
+    gsRoof.receiveShadow = true;
+    freezeObj(gsRoof);
+    grandstand.add(gsRoof);
+
+    const gsSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW + 1.2, 0.16, gsD + 1.6)), snowMat);
+    gsSnow.position.set(0, 5.95, 0.35);
+    gsSnow.rotation.x = 0.16;
+    freezeObj(gsSnow);
+    grandstand.add(gsSnow);
+
+    const gsTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(gsW + 1.45, 0.14, 0.12)), brassMat);
+    gsTrim.position.set(0, 5.22, gsD * 0.5 + 1.22);
+    freezeObj(gsTrim);
+    grandstand.add(gsTrim);
+
+    // Grandstand header sign facing South toward track & viewers
+    const gsSign = this.createSignBoard('TRİBÜN A · NİLFCON GP', 'Ana Düzlük Seyirci Tribünü', 6.4, 1.15, {
+      bg: '#1C2128',
+      bgBottom: '#14171C',
+      border: '#D4A259',
+      titleColor: '#F4EFE6',
+    });
+    gsSign.position.set(0, 6.28, gsD * 0.5 + 0.9);
+    grandstand.add(gsSign);
+
+    // Warm brass canopy pendant lamps + frosted icicles along front canopy lip
+    for (const lx of [-6.2, -2.0, 2.0, 6.2]) {
+      const bulb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.16, 8, 6)), this.warmBulbMat);
+      bulb.position.set(lx, 5.18, 1.6);
+      freezeObj(bulb);
+      grandstand.add(bulb);
+    }
+    const gsIcicles: { x: number; y: number; z: number; len: number; rad: number; yaw?: number }[] = [];
+    this.pushIcicleLine(gsIcicles, -gsW * 0.5, 5.16, gsD * 0.5 + 1.22, gsW * 0.5, 5.16, gsD * 0.5 + 1.22, 20, 9);
+    grandstand.add(this.createIcicleInstancedMesh(gsIcicles));
+
+    this.addWarmLight(grandstand, '#FFBE6B', 2.4, 22, 0, 4.6, 2.4);
+    g.add(grandstand);
+
     this.group.add(g);
 
-    // Collision only on infield pit garage & timing tower so drivers race freely!
+    // Collision on infield pit garage & covered grandstand (track lane remains 100% open!)
     collision?.addBox({
       id: 'gokart_pit_garage',
       minX: pitCenterX - 10.5,
@@ -1229,6 +2208,14 @@ export class VenueArchitectures {
       minZ: pitGarageZ - 4.0,
       maxZ: pitGarageZ + 4.0,
       maxY: 10.5,
+    });
+    collision?.addBox({
+      id: 'gokart_grandstand',
+      minX: gsX - gsW * 0.5 - 0.4,
+      maxX: gsX + gsW * 0.5 + 0.4,
+      minZ: gsZ - gsD * 0.5 - 0.3,
+      maxZ: gsZ + gsD * 0.5 + 0.3,
+      maxY: 6.8,
     });
   }
 
@@ -1350,18 +2337,64 @@ export class VenueArchitectures {
       g.add(seg);
     }
 
-    // 8 perimeter light poles + warm crisscrossing overhead festoon bulbs
+    // 8 perimeter light poles grounded on carved snow-capped stone pedestals + festoon bulbs
+    const stoneMat = this.trackMat(PBRTextureFactory.createMaterial('stone_wall', 2, 1));
+    const brassMat = this.trackMat(
+      PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.88, roughness: 0.25 })
+    );
     const poleTops: THREE.Vector3[] = [];
     const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.09, 0.14, 7.2, 8));
+    const pedGeo = this.trackGeo(new THREE.BoxGeometry(0.76, 0.68, 0.76));
+    const pedSnowGeo = this.trackGeo(new THREE.BoxGeometry(0.84, 0.12, 0.84));
     for (let i = 0; i < 8; i++) {
       const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
       const px = Math.cos(ang) * (rx + 0.85);
       const pz = Math.sin(ang) * (rz + 0.85);
+      const ped = new THREE.Mesh(pedGeo, stoneMat);
+      ped.position.set(px, 0.34, pz);
+      ped.castShadow = true;
+      freezeObj(ped);
+      g.add(ped);
+      const pSnow = new THREE.Mesh(pedSnowGeo, snowMat);
+      pSnow.position.set(px, 0.72, pz);
+      freezeObj(pSnow);
+      g.add(pSnow);
       const pole = new THREE.Mesh(poleGeo, ironMat);
       pole.position.set(px, 3.6, pz);
       pole.castShadow = true;
+      freezeObj(pole);
       g.add(pole);
       poleTops.push(new THREE.Vector3(px, 7.0, pz));
+    }
+
+    // Decorative snow-capped stone pedestals & brass lantern posts flanking wide West entrance gate
+    for (const gz of [-4.6, 4.6]) {
+      const gx = -rx - 0.32;
+      const gPed = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 1.48, 1.15)), stoneMat);
+      gPed.position.set(gx, 0.74, gz);
+      gPed.castShadow = true;
+      freezeObj(gPed);
+      g.add(gPed);
+      const gCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.32, 0.18, 1.32)), darkWoodMat);
+      gCap.position.set(gx, 1.54, gz);
+      freezeObj(gCap);
+      g.add(gCap);
+      const gSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.36, 0.12, 1.36)), snowMat);
+      gSnow.position.set(gx, 1.66, gz);
+      freezeObj(gSnow);
+      g.add(gSnow);
+      const gPost = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 1.15, 8)), ironMat);
+      gPost.position.set(gx, 2.24, gz);
+      freezeObj(gPost);
+      g.add(gPost);
+      const gOrb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.24, 10, 8)), this.warmBulbMat);
+      gOrb.position.set(gx, 2.95, gz);
+      freezeObj(gOrb);
+      g.add(gOrb);
+      const gFin = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.26, 0.24, 6)), brassMat);
+      gFin.position.set(gx, 3.24, gz);
+      freezeObj(gFin);
+      g.add(gFin);
     }
 
     const cableMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.85 }));
@@ -1441,6 +2474,26 @@ export class VenueArchitectures {
     cSnow.position.y = 4.9;
     cSnow.rotation.y = Math.PI / 4;
     chalet.add(cSnow);
+
+    // Decorative chalet corner timber posts
+    const chCornerGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 3.28, 0.28));
+    for (const sx of [-3.0, 3.0]) {
+      for (const sz of [-2.0, 2.0]) {
+        const cp = new THREE.Mesh(chCornerGeo, darkWoodMat);
+        cp.position.set(sx, 1.64, sz);
+        freezeObj(cp);
+        chalet.add(cp);
+      }
+    }
+
+    // Frosted icicles hanging along chalet awning lip and all 4 chalet roof eaves
+    const chIcicles: { x: number; y: number; z: number; len: number; rad: number; yaw?: number }[] = [];
+    this.pushIcicleLine(chIcicles, -2.3, 2.48, 3.36, 2.3, 2.48, 3.36, 9, 2);
+    this.pushIcicleLine(chIcicles, -3.7, 3.16, 2.96, 3.7, 3.16, 2.96, 11, 5);
+    this.pushIcicleLine(chIcicles, -3.7, 3.16, -2.96, 3.7, 3.16, -2.96, 10, 8);
+    this.pushIcicleLine(chIcicles, -3.9, 3.16, -2.7, -3.9, 3.16, 2.7, 8, 12);
+    this.pushIcicleLine(chIcicles, 3.9, 3.16, -2.7, 3.9, 3.16, 2.7, 8, 14);
+    chalet.add(this.createIcicleInstancedMesh(chIcicles));
 
     const sign = this.createSignBoard('NİLFCON BUZ PİSTİ', 'Paten Kiralama & Serbest Kayış', 5.8, 1.45, {
       bg: '#1C2128',
@@ -1572,12 +2625,50 @@ export class VenueArchitectures {
     }
 
     const legGeo = this.trackGeo(new THREE.BoxGeometry(0.26, 6.8, 0.26));
+    const stoneMat = this.trackMat(PBRTextureFactory.createMaterial('stone_wall', 2, 1));
+    const snowMat = this.trackMat(PBRTextureFactory.createMaterial('snow', 2, 2));
+    const pedGeo = this.trackGeo(new THREE.BoxGeometry(0.95, 0.72, 0.95));
+    const pedSnowGeo = this.trackGeo(new THREE.BoxGeometry(1.06, 0.14, 1.06));
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const leg = new THREE.Mesh(legGeo, steelMat);
         leg.position.set(sx * 4.75, 3.4, sz * 4.75);
         leg.castShadow = true;
+        freezeObj(leg);
         g.add(leg);
+
+        // Snow-capped carved stone pedestal footing for each overhead truss corner
+        const ped = new THREE.Mesh(pedGeo, stoneMat);
+        ped.position.set(sx * 4.75, 0.36, sz * 4.75);
+        ped.castShadow = true;
+        freezeObj(ped);
+        g.add(ped);
+        const pSnow = new THREE.Mesh(pedSnowGeo, snowMat);
+        pSnow.position.set(sx * 4.75, 0.78, sz * 4.75);
+        freezeObj(pSnow);
+        g.add(pSnow);
+      }
+    }
+
+    // Brass corner turnbuckle hardware & platform apron trim plates
+    const apronTrimGeo = this.trackGeo(new THREE.BoxGeometry(9.32, 0.12, 0.08));
+    for (let side = 0; side < 4; side++) {
+      const a = (side * Math.PI) / 2;
+      const trim = new THREE.Mesh(apronTrimGeo, brassMat);
+      trim.position.set(Math.sin(a) * 4.62, 0.88, Math.cos(a) * 4.62);
+      trim.rotation.y = a;
+      freezeObj(trim);
+      g.add(trim);
+    }
+    const tbGeo = this.trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.42, 6));
+    tbGeo.rotateZ(Math.PI / 2);
+    for (const cp of cornerDefs) {
+      for (const ry of ropeHeights) {
+        const tb = new THREE.Mesh(tbGeo, brassMat);
+        tb.position.set(cp.x * 0.94, ry, cp.z * 0.94);
+        tb.rotation.y = Math.atan2(cp.x, cp.z) + Math.PI / 2;
+        freezeObj(tb);
+        g.add(tb);
       }
     }
     const trussH = this.trackGeo(new THREE.BoxGeometry(9.9, 0.38, 0.38));
@@ -1735,6 +2826,13 @@ export class VenueArchitectures {
       { id: 'snowball_tw_left', x: -13.5, z: -10.5, bannerMat: redBannerMat },
       { id: 'snowball_tw_right', x: 13.5, z: -10.5, bannerMat: pineBannerMat },
     ];
+    const stoneMat = this.trackMat(PBRTextureFactory.createMaterial('stone_wall', 2, 1));
+    const brassMat = this.trackMat(
+      PBRTextureFactory.createMaterial('brass', 1, 1, { metalness: 0.86, roughness: 0.28 })
+    );
+    const twPedGeo = this.trackGeo(new THREE.BoxGeometry(0.68, 0.56, 0.68));
+    const twPedSnowGeo = this.trackGeo(new THREE.BoxGeometry(0.76, 0.12, 0.76));
+    const xBraceGeo = this.trackGeo(new THREE.BoxGeometry(0.11, 3.6, 0.11));
     for (const ts of towerSpecs) {
       const tw = new THREE.Group();
       tw.position.set(ts.x, 0, ts.z);
@@ -1744,7 +2842,29 @@ export class VenueArchitectures {
           const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.26, 4.8, 0.26)), darkWoodMat);
           leg.position.set(lx, 2.4, lz);
           leg.castShadow = true;
+          freezeObj(leg);
           tw.add(leg);
+
+          // Snow-capped stone footings grounding each watchtower corner leg
+          const footing = new THREE.Mesh(twPedGeo, stoneMat);
+          footing.position.set(lx, 0.28, lz);
+          footing.castShadow = true;
+          freezeObj(footing);
+          tw.add(footing);
+          const fSnow = new THREE.Mesh(twPedSnowGeo, snowMat);
+          fSnow.position.set(lx, 0.6, lz);
+          freezeObj(fSnow);
+          tw.add(fSnow);
+        }
+      }
+      // Timber cross-bracing on front & back watchtower bays
+      for (const sz of [-1.25, 1.25]) {
+        for (const dir of [-1, 1]) {
+          const brace = new THREE.Mesh(xBraceGeo, darkWoodMat);
+          brace.position.set(0, 2.25, sz);
+          brace.rotation.z = dir * 0.62;
+          freezeObj(brace);
+          tw.add(brace);
         }
       }
       const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.4, 0.28, 3.4)), plankMat);
@@ -1834,12 +2954,51 @@ export class VenueArchitectures {
       g.add(m);
     }
 
-    // Wide open timber entrance arch aligned cleanly with the snow wall gap toward {x:0, z:12}
+    // Wide open timber entrance arch anchored on snow-capped stone pedestals
     for (const ax of [-5.2, 5.2]) {
+      const gPed = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.22, 1.38, 1.22)), stoneMat);
+      gPed.position.set(ax, 0.69, arenaR - 0.6);
+      gPed.castShadow = true;
+      freezeObj(gPed);
+      g.add(gPed);
+      const gSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.36, 0.16, 1.36)), snowMat);
+      gSnow.position.set(ax, 1.44, arenaR - 0.6);
+      freezeObj(gSnow);
+      g.add(gSnow);
+
       const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 4.8, 0.46)), darkWoodMat);
       post.position.set(ax, 2.4, arenaR - 0.6);
       post.castShadow = true;
+      freezeObj(post);
       g.add(post);
+
+      const postCollar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.58, 0.16, 0.58)), brassMat);
+      postCollar.position.set(ax, 4.58, arenaR - 0.6);
+      freezeObj(postCollar);
+      g.add(postCollar);
+
+      const finialOrb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.22, 10, 8)), this.warmBulbMat);
+      finialOrb.position.set(ax, 5.02, arenaR - 0.6);
+      freezeObj(finialOrb);
+      g.add(finialOrb);
+    }
+    // Decorative snow-capped stone corner posts anchoring the front snow barricade walls
+    for (const [bx, bz] of [
+      [-11.8, 3.3],
+      [11.8, 3.3],
+      [-4.2, -2.0],
+      [4.2, -2.0],
+    ]) {
+      const bollard = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.32, 0.4, 1.42, 8)), stoneMat);
+      bollard.position.set(bx, 0.71, bz);
+      bollard.castShadow = true;
+      freezeObj(bollard);
+      g.add(bollard);
+      const bCap = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.36, 10, 8)), snowMat);
+      bCap.scale.set(1, 0.48, 1);
+      bCap.position.set(bx, 1.48, bz);
+      freezeObj(bCap);
+      g.add(bCap);
     }
     const sign = this.createSignBoard('NİLFCON KARTOPU ARENASI', 'Kırmızı Takım vs Çam Takımı', 8.6, 1.58, {
       bg: '#1C2128',
@@ -1875,12 +3034,50 @@ export class VenueArchitectures {
     const rx = 9.0; // 18m wide
     const rz = 8.0; // 16m deep
 
-    // Interior warm plank floor disc
+    // Interior warm plank floor disc + ornate glowing radial festival medallion inlay
     const floor = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1, 1, 0.14, 24)), plankMat);
     floor.scale.set(rx + 0.3, 1, rz + 0.3);
     floor.position.set(0, 0.05, 0);
     floor.receiveShadow = true;
     g.add(floor);
+
+    const fairCarpetTex = this.trackTex(makeFairgroundCarpetTexture());
+    const fairCarpetMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: fairCarpetTex,
+        emissiveMap: fairCarpetTex,
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.18,
+        transparent: true,
+        roughness: 0.84,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    const fairMedallion = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(6.2, 32)), fairCarpetMat);
+    fairMedallion.rotation.x = -Math.PI / 2;
+    fairMedallion.position.set(0, 0.128, 0);
+    fairMedallion.receiveShadow = true;
+    freezeObj(fairMedallion);
+    g.add(fairMedallion);
+
+    // Warm brass floor accent ring inset around the medallion
+    const floorRingMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#D4A259',
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.45,
+        roughness: 0.32,
+        metalness: 0.78,
+      })
+    );
+    this.nightLightMaterials.push(floorRingMat);
+    const floorRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(6.25, 0.06, 6, 40)), floorRingMat);
+    floorRing.rotation.x = Math.PI / 2;
+    floorRing.position.set(0, 0.13, 0);
+    freezeObj(floorRing);
+    g.add(floorRing);
 
     // Individual draped tent wall panels around perimeter, leaving WIDE open front arch (local +Z)!
     const wallPanels = 20;
@@ -1956,6 +3153,39 @@ export class VenueArchitectures {
     sign.position.set(0, 6.85, rz + 0.6);
     g.add(sign);
 
+    // Ornate brass plaque corner rosettes & crown surround on main fairground sign
+    const rosetteGeo = this.trackGeo(new THREE.SphereGeometry(0.14, 8, 6));
+    for (const rxOff of [-3.52, 3.52]) {
+      for (const ryOff of [-0.84, 0.84]) {
+        const ros = new THREE.Mesh(rosetteGeo, brassMat);
+        ros.position.set(rxOff, 6.85 + ryOff, rz + 0.68);
+        freezeObj(ros);
+        g.add(ros);
+      }
+      const sidePil = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 1.88, 0.22)), darkWoodMat);
+      sidePil.position.set(rxOff, 6.85, rz + 0.58);
+      freezeObj(sidePil);
+      g.add(sidePil);
+    }
+
+    // Festive scalloped pennant bunting flags strung around big-top eave scallops
+    const cordMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.85 }));
+    const eaveSpans: [THREE.Vector3, THREE.Vector3, number, number][] = [];
+    const eavePoles = 12;
+    const eavePts: THREE.Vector3[] = [];
+    for (let i = 0; i < eavePoles; i++) {
+      const a = (i / eavePoles) * Math.PI * 2;
+      eavePts.push(new THREE.Vector3(Math.sin(a) * (rx + 0.55), 4.22, Math.cos(a) * (rz + 0.55)));
+    }
+    for (let i = 0; i < eavePoles; i++) {
+      const p0 = eavePts[i];
+      const p1 = eavePts[(i + 1) % eavePoles];
+      // Leave dramatic arch opening unobstructed at front center
+      if (p0.z > 5.0 && p1.z > 5.0 && Math.abs(p0.x + p1.x) < 4.5) continue;
+      eaveSpans.push([p0, p1, 0.52, 7]);
+    }
+    this.buildBuntingInstanced(g, eaveSpans, cordMat);
+
     // Side Shooting Gallery Counter & Ring Toss Booth flanking outside entrance
     const shooter = new THREE.Group();
     shooter.position.set(-7.6, 0, rz + 0.9);
@@ -1971,6 +3201,21 @@ export class VenueArchitectures {
     scAwning.position.set(0, 2.65, 0.15);
     scAwning.rotation.x = 0.22;
     shooter.add(scAwning);
+    // Carved timber gable trim & miniature brass plaque above shooting gallery
+    const scTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.12, 0.16, 0.12)), darkWoodMat);
+    scTrim.position.set(0, 2.46, 1.06);
+    freezeObj(scTrim);
+    shooter.add(scTrim);
+    const scPlaque = this.createSignBoard('ATIŞ POLİGONU', '', 2.2, 0.48, {
+      bg: '#1C2128',
+      bgBottom: '#14171C',
+      border: '#D4A259',
+      titleColor: '#F4EFE6',
+      width: 320,
+      height: 80,
+    });
+    scPlaque.position.set(0, 2.94, 0.85);
+    shooter.add(scPlaque);
     for (let t = -1; t <= 1; t++) {
       const target = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14)), redMat);
       target.rotation.x = Math.PI / 2;
@@ -1992,6 +3237,16 @@ export class VenueArchitectures {
     const tBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.8, 1.0, 1.4)), plankMat);
     tBase.position.y = 0.5;
     toss.add(tBase);
+    const tossPlaque = this.createSignBoard('HALKA ATMA', '', 2.0, 0.44, {
+      bg: '#2D5447',
+      bgBottom: '#14171C',
+      border: '#D4A259',
+      titleColor: '#F4EFE6',
+      width: 320,
+      height: 80,
+    });
+    tossPlaque.position.set(0, 0.52, 0.78);
+    toss.add(tossPlaque);
     const bottleColors = ['#2D5447', '#E07A5F', '#D4A259', '#C24136'];
     for (let bx = 0; bx < 4; bx++) {
       const bMat = this.trackMat(
@@ -2050,6 +3305,45 @@ export class VenueArchitectures {
     floor.position.set(0, 0.05, 0);
     floor.receiveShadow = true;
     g.add(floor);
+
+    // Warm glowing inlaid brass-and-amber interior floor accents leading to prize desk
+    const inlayMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#D4A259',
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.42,
+        roughness: 0.34,
+        metalness: 0.72,
+      })
+    );
+    this.nightLightMaterials.push(inlayMat);
+    const runnerMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#234237',
+        roughness: 0.88,
+        metalness: 0.05,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    const runner = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(3.4, 11.4)), runnerMat);
+    runner.rotation.x = -Math.PI / 2;
+    runner.position.set(0, 0.126, 0.9);
+    runner.receiveShadow = true;
+    freezeObj(runner);
+    g.add(runner);
+    for (const sx of [-1.74, 1.74]) {
+      const strip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.1, 0.015, 11.4)), inlayMat);
+      strip.position.set(sx, 0.128, 0.9);
+      freezeObj(strip);
+      g.add(strip);
+    }
+    const centerDiamond = new THREE.Mesh(this.trackGeo(new THREE.RingGeometry(1.15, 1.32, 4)), inlayMat);
+    centerDiamond.rotation.x = -Math.PI / 2;
+    centerDiamond.position.set(0, 0.13, 0.4);
+    freezeObj(centerDiamond);
+    g.add(centerDiamond);
 
     const northThreshold = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.0, 0.12, 1.5)), stoneMat);
     northThreshold.position.set(0, 0.04, halfD + 0.55);
@@ -2128,7 +3422,7 @@ export class VenueArchitectures {
       }
     }
 
-    // Front brass-framed chalet awning
+    // Front brass-framed chalet awning with carved timber support corbels
     const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(11.6, 0.18, 2.6)), brassMat);
     awning.position.set(0, 3.95, halfD + 1.25);
     awning.rotation.x = 0.24;
@@ -2137,6 +3431,51 @@ export class VenueArchitectures {
     awningSnow.position.set(0, 4.1, halfD + 1.18);
     awningSnow.rotation.x = 0.24;
     g.add(awningSnow);
+
+    // Carved timber awning brackets & decorative gable trim framing the roof eaves
+    const aBracketGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.92, 0.18));
+    for (const bx of [-5.2, -2.95, 2.95, 5.2]) {
+      const br = new THREE.Mesh(aBracketGeo, darkWoodMat);
+      br.position.set(bx, 3.45, halfD + 0.72);
+      br.rotation.x = 0.65;
+      freezeObj(br);
+      g.add(br);
+    }
+
+    // Carved timber eave fascia boards framing front & back gable edges
+    const fasciaGeo = this.trackGeo(new THREE.BoxGeometry(19.8, 0.26, 0.22));
+    for (const fz of [-8.42, 8.42]) {
+      const fascia = new THREE.Mesh(fasciaGeo, darkWoodMat);
+      fascia.position.set(0, 4.68, fz);
+      freezeObj(fascia);
+      g.add(fascia);
+    }
+    const sideFasciaGeo = this.trackGeo(new THREE.BoxGeometry(0.22, 0.26, 17.0));
+    for (const fx of [-9.82, 9.82]) {
+      const sf = new THREE.Mesh(sideFasciaGeo, darkWoodMat);
+      sf.position.set(fx, 4.68, 0);
+      freezeObj(sf);
+      g.add(sf);
+    }
+
+    // Festive scalloped pennant bunting flags strung across chalet front eaves & awning wings
+    const arcadeCordMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.85 }));
+    this.buildBuntingInstanced(
+      g,
+      [
+        [new THREE.Vector3(-9.4, 4.55, 8.2), new THREE.Vector3(-5.8, 3.72, halfD + 2.38), 0.34, 7],
+        [new THREE.Vector3(5.8, 3.72, halfD + 2.38), new THREE.Vector3(9.4, 4.55, 8.2), 0.34, 7],
+        [new THREE.Vector3(-5.6, 3.68, halfD + 2.42), new THREE.Vector3(0, 3.88, halfD + 2.42), 0.28, 9],
+        [new THREE.Vector3(0, 3.88, halfD + 2.42), new THREE.Vector3(5.6, 3.68, halfD + 2.42), 0.28, 9],
+      ],
+      arcadeCordMat
+    );
+
+    // Brass kickplate on prize desk
+    const kick = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.86, 0.16, 0.08)), brassMat);
+    kick.position.set(0, 0.14, -5.2);
+    freezeObj(kick);
+    g.add(kick);
 
     // Steeply pitched overhanging chalet slate roof with thick snow cap
     const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.8, 4.5, 4)), slateMat);
@@ -2151,7 +3490,7 @@ export class VenueArchitectures {
     roofSnow.rotation.y = Math.PI / 4;
     g.add(roofSnow);
 
-    // Marquee sign above awning (Editorial Craft emerald + brass!)
+    // Marquee sign above awning (Editorial Craft emerald + brass!) with ornate brass plaque framing
     const sign = this.createSignBoard('NİLFCON ARCADE SALONU', 'Langırt & Hava Hokeyi', 7.4, 1.65, {
       bg: '#2D5447',
       bgBottom: '#14171C',
@@ -2161,6 +3500,21 @@ export class VenueArchitectures {
     });
     sign.position.set(0, 5.25, halfD + 1.35);
     g.add(sign);
+
+    // Ornate brass corner rosettes & dark timber framing pilasters around Arcade marquee
+    const aRosGeo = this.trackGeo(new THREE.SphereGeometry(0.14, 8, 6));
+    for (const sx of [-3.84, 3.84]) {
+      for (const sy of [-0.92, 0.92]) {
+        const ros = new THREE.Mesh(aRosGeo, brassMat);
+        ros.position.set(sx, 5.25 + sy, halfD + 1.44);
+        freezeObj(ros);
+        g.add(ros);
+      }
+      const pil = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.2, 2.02, 0.24)), darkWoodMat);
+      pil.position.set(sx, 5.25, halfD + 1.32);
+      freezeObj(pil);
+      g.add(pil);
+    }
 
     for (const lx of [-2.95, 2.95]) {
       const porchLamp = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.48, 0.32)), this.warmWindowMat);
@@ -2288,15 +3642,107 @@ export class VenueArchitectures {
       this.eqBars.push(bar);
     }
 
-    // Left & right speaker stacks
+    // Left & right speaker stacks with recessed woofer cones, flared horn tweeters & metallic grilles
+    const spkGrilleTex = this.trackTex(makeSpeakerGrilleTexture());
+    const spkGrilleFaceMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: spkGrilleTex,
+        roughness: 0.42,
+        metalness: 0.72,
+      })
+    );
+    const coneRubberMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#101318', roughness: 0.88 }));
+    const coneDishMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1C2128', roughness: 0.58, metalness: 0.25 }));
+    const surroundGeo = this.trackGeo(new THREE.TorusGeometry(0.46, 0.055, 8, 20));
+    const dishGeo = this.trackGeo(new THREE.CylinderGeometry(0.44, 0.14, 0.12, 18));
+    dishGeo.rotateX(Math.PI / 2);
+    const dustCapGeo = this.trackGeo(new THREE.SphereGeometry(0.15, 12, 8));
+    const cornerBumpGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.16, 0.16));
+
     for (const sx of [-7.0, 7.0]) {
       const sub = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.9, 2.35, 1.45)), grilleMat);
       sub.position.set(sx, 2.28, 1.6);
       sub.castShadow = true;
+
+      // Perforated metallic front grille recess plate
+      const subFace = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.72, 2.16)), spkGrilleFaceMat);
+      subFace.position.z = 0.732;
+      freezeObj(subFace);
+      sub.add(subFace);
+
+      // Dual recessed large woofer cones (upper & lower)
+      for (const wy of [-0.54, 0.54]) {
+        const sur = new THREE.Mesh(surroundGeo, coneRubberMat);
+        sur.position.set(0, wy, 0.75);
+        freezeObj(sur);
+        sub.add(sur);
+        const dish = new THREE.Mesh(dishGeo, coneDishMat);
+        dish.position.set(0, wy, 0.72);
+        freezeObj(dish);
+        sub.add(dish);
+        const cap = new THREE.Mesh(dustCapGeo, brassMat);
+        cap.scale.set(1, 1, 0.52);
+        cap.position.set(0, wy, 0.745);
+        freezeObj(cap);
+        sub.add(cap);
+      }
+
+      // Bolted brass corner bumpers
+      for (const cx of [-0.9, 0.9]) {
+        for (const cy of [-1.12, 1.12]) {
+          const bump = new THREE.Mesh(cornerBumpGeo, brassMat);
+          bump.position.set(cx, cy, 0.68);
+          freezeObj(bump);
+          sub.add(bump);
+        }
+      }
       g.add(sub);
+
       const mid = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.65, 2.8, 1.25)), grilleMat);
       mid.position.set(sx, 4.88, 1.6);
       mid.castShadow = true;
+
+      const midFace = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.48, 2.6)), spkGrilleFaceMat);
+      midFace.position.z = 0.632;
+      freezeObj(midFace);
+      mid.add(midFace);
+
+      // Dual mid-range cones + upper flared compression horn tweeter
+      for (const my of [-0.62, 0.14]) {
+        const sur = new THREE.Mesh(surroundGeo, coneRubberMat);
+        sur.scale.setScalar(0.76);
+        sur.position.set(0, my, 0.648);
+        freezeObj(sur);
+        mid.add(sur);
+        const dish = new THREE.Mesh(dishGeo, coneDishMat);
+        dish.scale.setScalar(0.76);
+        dish.position.set(0, my, 0.625);
+        freezeObj(dish);
+        mid.add(dish);
+        const cap = new THREE.Mesh(dustCapGeo, brassMat);
+        cap.scale.set(0.72, 0.72, 0.42);
+        cap.position.set(0, my, 0.648);
+        freezeObj(cap);
+        mid.add(cap);
+      }
+      const horn = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.02, 0.44, 0.14)), deckMat);
+      horn.position.set(0, 0.92, 0.62);
+      freezeObj(horn);
+      mid.add(horn);
+      const hornInner = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.84, 0.28, 0.16)), brassMat);
+      hornInner.position.set(0, 0.92, 0.628);
+      freezeObj(hornInner);
+      mid.add(hornInner);
+
+      for (const cx of [-0.78, 0.78]) {
+        for (const cy of [-1.34, 1.34]) {
+          const bump = new THREE.Mesh(cornerBumpGeo, brassMat);
+          bump.scale.setScalar(0.88);
+          bump.position.set(cx, cy, 0.58);
+          freezeObj(bump);
+          mid.add(bump);
+        }
+      }
       g.add(mid);
       this.speakerMeshes.push(sub, mid);
     }
@@ -2665,5 +4111,8 @@ export class VenueArchitectures {
     this.parkedKartPositions.length = 0;
     this.djSignCanvas = null;
     this.djSignTexture = null;
+    this.sharedIcicleMat = null;
+    this.sharedIcicleGeo = null;
+    this.sharedPennantGeo = null;
   }
 }

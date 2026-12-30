@@ -133,13 +133,19 @@ interface SpeciesPalette {
 }
 
 const SPECIES_PALETTES: Record<Exclude<PetType, 'none'>, SpeciesPalette> = {
-  tekir: { body: 0x7c7872, belly: 0xd9d2c5, accent: 0x3b3834, nose: 0xd48b84, earInner: 0xe3aba5, scarf: 0xc24136, scale: 0.92 },
-  sarman: { body: 0xd98e3d, belly: 0xf4e3c1, accent: 0xa65f21, nose: 0xd88880, earInner: 0xebb09f, scarf: 0x2d5447, scale: 0.94 },
-  golden: { body: 0xd9a75a, belly: 0xf0d6a2, accent: 0xb88136, nose: 0x26201c, earInner: 0xa87638, scarf: 0xc24136, scale: 1.08 },
-  husky: { body: 0x5c6875, belly: 0xf2f4f7, accent: 0x2c343d, nose: 0x1e2124, earInner: 0xcfa9a5, scarf: 0x2d5447, scale: 1.12 },
-  fox: { body: 0xc85828, belly: 0xf4ede4, accent: 0x2b2421, nose: 0x1c1816, earInner: 0x332924, scarf: 0xd4a259, scale: 0.98 },
-  penguin: { body: 0x26313d, belly: 0xf2f5f8, accent: 0x181f28, nose: 0xe89b32, earInner: 0xf5cf6b, scarf: 0xc24136, scale: 0.96 },
+  tekir: { body: 0x7c7872, belly: 0xe6dfd2, accent: 0x34312d, nose: 0xd48b84, earInner: 0xe8aba5, scarf: 0xc24136, scale: 0.92 },
+  sarman: { body: 0xd98e3d, belly: 0xf4efe6, accent: 0x9c571d, nose: 0xd88880, earInner: 0xebb0a4, scarf: 0x2d5447, scale: 0.94 },
+  golden: { body: 0xd9a75a, belly: 0xf4e7cc, accent: 0xb07932, nose: 0x26201c, earInner: 0xd49d88, scarf: 0xc24136, scale: 1.08 },
+  husky: { body: 0x56626f, belly: 0xf4f5f7, accent: 0x252c35, nose: 0x1c1f22, earInner: 0xdba6a4, scarf: 0x2d5447, scale: 1.12 },
+  fox: { body: 0xc85828, belly: 0xf4efe6, accent: 0x28211e, nose: 0x1a1614, earInner: 0xd99b92, scarf: 0xd4a259, scale: 0.98 },
+  penguin: { body: 0x222c38, belly: 0xf4efe6, accent: 0x14171c, nose: 0xe89b32, earInner: 0xf5cf6b, scarf: 0xc24136, scale: 0.96 },
 };
+
+function freezeRigStatic(mesh: THREE.Mesh): THREE.Mesh {
+  mesh.updateMatrix();
+  mesh.matrixAutoUpdate = false;
+  return mesh;
+}
 
 function makeEarTwitchState(): EarTwitchState {
   return {
@@ -150,22 +156,36 @@ function makeEarTwitchState(): EarTwitchState {
   };
 }
 
-function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
+function createPetRig(petType: Exclude<PetType, 'none'>, isCompanion = false): PetRig {
   const pal = SPECIES_PALETTES[petType];
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
 
   const bodyMat = new THREE.MeshStandardMaterial({ color: pal.body, roughness: 0.78 });
-  const bellyMat = new THREE.MeshStandardMaterial({ color: pal.belly, roughness: 0.82 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: pal.accent, roughness: 0.75 });
-  const noseMat = new THREE.MeshStandardMaterial({ color: pal.nose, roughness: 0.42 });
+  const bellyMat = new THREE.MeshStandardMaterial({ color: pal.belly, roughness: 0.85 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: pal.accent, roughness: 0.74 });
+  const noseMat = new THREE.MeshStandardMaterial({
+    color: pal.nose,
+    roughness: petType === 'penguin' ? 0.16 : 0.34,
+    metalness: petType === 'penguin' ? 0.12 : 0.04,
+  });
+  const earInnerMat = new THREE.MeshStandardMaterial({ color: pal.earInner, roughness: 0.84 });
   const eyeMat = new THREE.MeshStandardMaterial({
     color: petType === 'husky' ? 0x6ea8e5 : 0x161414,
-    roughness: 0.16,
-    metalness: 0.25,
+    roughness: 0.12,
+    metalness: 0.28,
+  });
+  const glintMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.08,
+    metalness: 0.0,
+    emissive: 0xfff8e8,
+    emissiveIntensity: 0.35,
   });
   const scarfMat = new THREE.MeshStandardMaterial({ color: pal.scarf, roughness: 0.86 });
-  materials.push(bodyMat, bellyMat, accentMat, noseMat, eyeMat, scarfMat);
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a259, roughness: 0.24, metalness: 0.88 });
+  const collarMat = new THREE.MeshStandardMaterial({ color: petType === 'husky' || petType === 'sarman' ? 0xc24136 : 0x2d5447, roughness: 0.62, metalness: 0.08 });
+  materials.push(bodyMat, bellyMat, accentMat, noseMat, earInnerMat, eyeMat, glintMat, scarfMat, brassMat, collarMat);
 
   const root = new THREE.Group();
   root.scale.setScalar(pal.scale);
@@ -184,60 +204,152 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
   const baseHeadPos = new THREE.Vector3();
 
   const isPenguin = petType === 'penguin';
+  const glintGeo = new THREE.SphereGeometry(0.0085, 6, 6);
+  geometries.push(glintGeo);
+
+  const addCompanionBellCollar = (yPos: number, zPos: number, radius: number, rotX: number): void => {
+    if (!isCompanion) return;
+    const strapGeo = new THREE.TorusGeometry(radius, 0.015, 8, 18);
+    const bellGeo = new THREE.SphereGeometry(0.032, 10, 8);
+    const bellLoopGeo = new THREE.TorusGeometry(0.014, 0.005, 6, 10);
+    const bellSeamGeo = new THREE.BoxGeometry(0.044, 0.008, 0.012);
+    geometries.push(strapGeo, bellGeo, bellLoopGeo, bellSeamGeo);
+
+    const strap = new THREE.Mesh(strapGeo, collarMat);
+    strap.rotation.x = rotX;
+    strap.position.set(0, yPos, zPos);
+    bodyGroup.add(freezeRigStatic(strap));
+
+    const bellY = yPos - (isPenguin ? 0.038 : 0.055);
+    const bellZ = zPos + radius + (isPenguin ? 0.014 : 0.004);
+    const loop = new THREE.Mesh(bellLoopGeo, brassMat);
+    loop.position.set(0, bellY + 0.03, bellZ);
+    const bell = new THREE.Mesh(bellGeo, brassMat);
+    bell.position.set(0, bellY, bellZ);
+    const seam = new THREE.Mesh(bellSeamGeo, accentMat);
+    seam.position.set(0, bellY - 0.012, bellZ + 0.025);
+    bodyGroup.add(freezeRigStatic(loop), freezeRigStatic(bell), freezeRigStatic(seam));
+  };
 
   if (isPenguin) {
-    // Adorable waddling winter penguin chick
-    const torsoGeo = new THREE.CapsuleGeometry(0.20, 0.24, 8, 14);
-    const bellyGeo = new THREE.SphereGeometry(0.175, 12, 10);
-    const headGeo = new THREE.SphereGeometry(0.155, 12, 10);
-    const beakGeo = new THREE.ConeGeometry(0.045, 0.12, 6);
-    beakGeo.rotateX(Math.PI * 0.5);
-    const flipperGeo = new THREE.BoxGeometry(0.06, 0.26, 0.12);
-    const footGeo = new THREE.BoxGeometry(0.11, 0.045, 0.16);
-    const eyeGeo = new THREE.SphereGeometry(0.025, 8, 8);
+    // Adorable handcrafted tuxedo winter penguin chick with glossy beak
+    const beakTipMat = new THREE.MeshStandardMaterial({ color: 0xc24136, roughness: 0.16, metalness: 0.12 });
+    const blushMat = new THREE.MeshStandardMaterial({ color: 0xe89c94, roughness: 0.85 });
+    materials.push(beakTipMat, blushMat);
+
+    const torsoGeo = new THREE.CapsuleGeometry(0.20, 0.24, 8, 16);
+    const bellyGeo = new THREE.SphereGeometry(0.175, 14, 12);
+    const chestBibGeo = new THREE.SphereGeometry(0.125, 12, 10);
+    const headGeo = new THREE.SphereGeometry(0.155, 14, 12);
+    const facePatchGeo = new THREE.SphereGeometry(0.088, 10, 8);
+    const beakUpperGeo = new THREE.ConeGeometry(0.044, 0.135, 8);
+    beakUpperGeo.rotateX(Math.PI * 0.5);
+    const beakLowerGeo = new THREE.ConeGeometry(0.032, 0.095, 6);
+    beakLowerGeo.rotateX(Math.PI * 0.5);
+    const flipperGeo = new THREE.BoxGeometry(0.056, 0.26, 0.115);
+    const flipperInnerGeo = new THREE.BoxGeometry(0.02, 0.20, 0.082);
+    const footGeo = new THREE.BoxGeometry(0.11, 0.044, 0.165);
+    const eyeGeo = new THREE.SphereGeometry(0.026, 8, 8);
+    const blushGeo = new THREE.SphereGeometry(0.024, 8, 6);
     const scarfGeo = new THREE.TorusGeometry(0.145, 0.036, 8, 16);
-    geometries.push(torsoGeo, bellyGeo, headGeo, beakGeo, flipperGeo, footGeo, eyeGeo, scarfGeo);
+    const tailGeo = new THREE.ConeGeometry(0.068, 0.12, 6);
+    tailGeo.rotateX(-Math.PI * 0.42);
+    geometries.push(
+      torsoGeo,
+      bellyGeo,
+      chestBibGeo,
+      headGeo,
+      facePatchGeo,
+      beakUpperGeo,
+      beakLowerGeo,
+      flipperGeo,
+      flipperInnerGeo,
+      footGeo,
+      eyeGeo,
+      blushGeo,
+      scarfGeo,
+      tailGeo
+    );
 
     baseBodyY = 0.28;
     bodyGroup.position.y = baseBodyY;
     const torso = new THREE.Mesh(torsoGeo, bodyMat);
     torso.castShadow = true;
-    bodyGroup.add(torso);
+    bodyGroup.add(freezeRigStatic(torso));
 
+    // Tuxedo belly with sculpted upper cream transition
     const belly = new THREE.Mesh(bellyGeo, bellyMat);
-    belly.scale.set(0.86, 1.15, 0.72);
-    belly.position.set(0, -0.02, 0.11);
+    belly.scale.set(0.88, 1.18, 0.72);
+    belly.position.set(0, -0.02, 0.112);
     bodyGroup.add(belly);
     chestMesh = belly;
+
+    const chestBib = new THREE.Mesh(chestBibGeo, bellyMat);
+    chestBib.scale.set(0.95, 0.85, 0.52);
+    chestBib.position.set(0, 0.135, 0.115);
+    bodyGroup.add(freezeRigStatic(chestBib));
+
+    // Crisp tuxedo tail stub
+    const tailStub = new THREE.Mesh(tailGeo, accentMat);
+    tailStub.position.set(0, 0.01, -0.04);
+    tailGroup.add(freezeRigStatic(tailStub));
 
     const scarf = new THREE.Mesh(scarfGeo, scarfMat);
     scarf.rotation.x = Math.PI * 0.5;
     scarf.position.y = 0.19;
-    bodyGroup.add(scarf);
+    bodyGroup.add(freezeRigStatic(scarf));
+
+    addCompanionBellCollar(0.155, 0.008, 0.156, Math.PI * 0.5);
 
     baseHeadPos.set(0, 0.29, 0.01);
     headGroup.position.copy(baseHeadPos);
     const head = new THREE.Mesh(headGeo, bodyMat);
     head.castShadow = true;
-    headGroup.add(head);
+    headGroup.add(freezeRigStatic(head));
 
-    const beak = new THREE.Mesh(beakGeo, noseMat);
-    beak.position.set(0, -0.015, 0.18);
-    headGroup.add(beak);
+    // Crisp tuxedo cheek patches framing eyes
+    for (const side of [-1, 1]) {
+      const fp = new THREE.Mesh(facePatchGeo, bellyMat);
+      fp.scale.set(0.85, 0.9, 0.52);
+      fp.position.set(side * 0.062, -0.002, 0.105);
+      headGroup.add(freezeRigStatic(fp));
 
-    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeL.position.set(0.068, 0.03, 0.13);
-    const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeR.position.set(-0.068, 0.03, 0.13);
-    headGroup.add(eyeL, eyeR);
+      const blush = new THREE.Mesh(blushGeo, blushMat);
+      blush.scale.set(1.15, 0.65, 0.4);
+      blush.position.set(side * 0.095, -0.018, 0.12);
+      headGroup.add(freezeRigStatic(blush));
+
+      const eye = new THREE.Mesh(eyeGeo, eyeMat);
+      eye.position.set(side * 0.068, 0.032, 0.134);
+      const glint = new THREE.Mesh(glintGeo, glintMat);
+      glint.position.set(side * 0.062, 0.044, 0.156);
+      headGroup.add(freezeRigStatic(eye), freezeRigStatic(glint));
+    }
+
+    // Glossy dual-tone sculpted penguin beak
+    const beakUpper = new THREE.Mesh(beakUpperGeo, noseMat);
+    beakUpper.scale.set(1.0, 0.72, 1.0);
+    beakUpper.position.set(0, -0.008, 0.185);
+    beakUpper.rotation.x = 0.06;
+    const beakLower = new THREE.Mesh(beakLowerGeo, beakTipMat);
+    beakLower.scale.set(0.92, 0.65, 1.0);
+    beakLower.position.set(0, -0.025, 0.168);
+    headGroup.add(freezeRigStatic(beakUpper), freezeRigStatic(beakLower));
     bodyGroup.add(headGroup);
 
     const flipL = new THREE.Mesh(flipperGeo, accentMat);
     flipL.position.set(0.22, 0.04, 0);
     flipL.rotation.z = -0.22;
+    const flipLIn = new THREE.Mesh(flipperInnerGeo, bellyMat);
+    flipLIn.position.set(-0.024, -0.01, 0.012);
+    flipL.add(freezeRigStatic(flipLIn));
+
     const flipR = new THREE.Mesh(flipperGeo, accentMat);
     flipR.position.set(-0.22, 0.04, 0);
     flipR.rotation.z = 0.22;
+    const flipRIn = new THREE.Mesh(flipperInnerGeo, bellyMat);
+    flipRIn.position.set(0.024, -0.01, 0.012);
+    flipR.add(freezeRigStatic(flipRIn));
     bodyGroup.add(flipL, flipR);
 
     const footL = new THREE.Mesh(footGeo, noseMat);
@@ -252,99 +364,241 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
   } else {
     // Stylized quadruped (cats, golden pup, husky, winter fox)
     const isCat = petType === 'tekir' || petType === 'sarman';
+    const isTekir = petType === 'tekir';
+    const isSarman = petType === 'sarman';
+    const isHusky = petType === 'husky';
     const isFox = petType === 'fox';
     const isGolden = petType === 'golden';
 
-    const torsoGeo = new THREE.CapsuleGeometry(isCat ? 0.13 : 0.155, isCat ? 0.26 : 0.30, 8, 12);
+    const torsoGeo = new THREE.CapsuleGeometry(isCat ? 0.13 : 0.155, isCat ? 0.26 : 0.30, 8, 14);
     torsoGeo.rotateX(Math.PI * 0.5);
-    const chestGeo = new THREE.SphereGeometry(isCat ? 0.12 : 0.145, 10, 8);
-    const headGeo = new THREE.SphereGeometry(isCat ? 0.135 : 0.15, 12, 10);
-    const snoutGeo = new THREE.BoxGeometry(isCat ? 0.09 : 0.11, isCat ? 0.065 : 0.08, isFox ? 0.16 : 0.11);
-    const noseGeo = new THREE.SphereGeometry(0.024, 6, 6);
-    const eyeGeo = new THREE.SphereGeometry(0.024, 8, 8);
+    const chestGeo = new THREE.SphereGeometry(isCat ? 0.125 : 0.15, 12, 10);
+    const underbellyGeo = new THREE.CapsuleGeometry(isCat ? 0.088 : 0.105, isCat ? 0.22 : 0.26, 6, 10);
+    underbellyGeo.rotateX(Math.PI * 0.5);
+    const headGeo = new THREE.SphereGeometry(isCat ? 0.135 : 0.15, 14, 12);
+    const snoutGeo = new THREE.BoxGeometry(isCat ? 0.092 : 0.112, isCat ? 0.065 : 0.08, isFox ? 0.165 : 0.112);
+    const noseGeo = new THREE.SphereGeometry(0.024, 8, 6);
+    const eyeGeo = new THREE.SphereGeometry(0.025, 8, 8);
     const legGeo = new THREE.CylinderGeometry(0.04, 0.036, isCat ? 0.18 : 0.22, 8);
+    const pawGeo = new THREE.SphereGeometry(0.04, 8, 6);
     const scarfGeo = new THREE.TorusGeometry(isCat ? 0.11 : 0.13, 0.03, 8, 16);
-    const tailGeo = new THREE.CapsuleGeometry(isFox ? 0.068 : 0.036, isCat ? 0.26 : isFox ? 0.28 : 0.20, 6, 8);
+    const tailGeo = new THREE.CapsuleGeometry(isFox ? 0.068 : isHusky ? 0.052 : 0.036, isCat ? 0.26 : isFox ? 0.28 : 0.22, 6, 10);
     tailGeo.rotateX(Math.PI * 0.35);
 
-    geometries.push(torsoGeo, chestGeo, headGeo, snoutGeo, noseGeo, eyeGeo, legGeo, scarfGeo, tailGeo);
+    geometries.push(torsoGeo, chestGeo, underbellyGeo, headGeo, snoutGeo, noseGeo, eyeGeo, legGeo, pawGeo, scarfGeo, tailGeo);
 
     baseBodyY = isCat ? 0.26 : 0.31;
     bodyGroup.position.y = baseBodyY;
 
     const torso = new THREE.Mesh(torsoGeo, bodyMat);
     torso.castShadow = true;
-    bodyGroup.add(torso);
+    bodyGroup.add(freezeRigStatic(torso));
 
+    // Soft cream belly/chest ruff (plush across Sarman/Golden/Fox/Husky/Tekir)
     const chest = new THREE.Mesh(chestGeo, bellyMat);
-    chest.position.set(0, -0.02, isCat ? 0.14 : 0.16);
+    chest.position.set(0, -0.02, isCat ? 0.14 : 0.162);
     bodyGroup.add(chest);
     chestMesh = chest;
 
-    // Tabby stripes for tekir & sarman
-    if (isCat) {
-      const stripeGeo = new THREE.BoxGeometry(0.24, 0.03, 0.055);
-      geometries.push(stripeGeo);
-      for (let s = 0; s < 3; s++) {
-        const stripe = new THREE.Mesh(stripeGeo, accentMat);
-        stripe.position.set(0, 0.115, -0.1 + s * 0.1);
-        bodyGroup.add(stripe);
+    if (isSarman || isGolden || isFox || isHusky || isTekir) {
+      const underbelly = new THREE.Mesh(underbellyGeo, bellyMat);
+      underbelly.scale.set(1.0, 0.72, 1.0);
+      underbelly.position.set(0, isCat ? -0.065 : -0.082, 0.01);
+      bodyGroup.add(freezeRigStatic(underbelly));
+    }
+
+    // Plush layered chest ruff tufts for Sarman, Golden, Fox & Husky
+    if (isSarman || isGolden || isFox || isHusky) {
+      const ruffGeo = new THREE.SphereGeometry(isHusky ? 0.095 : isGolden ? 0.085 : 0.072, 10, 8);
+      geometries.push(ruffGeo);
+      const ruffCenter = new THREE.Mesh(ruffGeo, bellyMat);
+      ruffCenter.scale.set(1.15, 0.92, 0.72);
+      ruffCenter.position.set(0, isCat ? -0.01 : 0.005, isCat ? 0.225 : 0.268);
+      bodyGroup.add(freezeRigStatic(ruffCenter));
+      for (const side of [-1, 1]) {
+        const ruffSide = new THREE.Mesh(ruffGeo, bellyMat);
+        ruffSide.scale.set(0.82, 0.78, 0.65);
+        ruffSide.position.set(side * (isCat ? 0.072 : 0.088), isCat ? 0.018 : 0.032, isCat ? 0.205 : 0.242);
+        bodyGroup.add(freezeRigStatic(ruffSide));
       }
     }
 
-    // Festive knitted winter scarf collar
+    // Tabby dorsal & flank stripes for Tekir & Sarman
+    if (isCat) {
+      const stripeGeo = new THREE.BoxGeometry(0.245, 0.032, 0.05);
+      const spineStripeGeo = new THREE.BoxGeometry(0.052, 0.025, 0.30);
+      geometries.push(stripeGeo, spineStripeGeo);
+      const spine = new THREE.Mesh(spineStripeGeo, accentMat);
+      spine.position.set(0, 0.122, -0.01);
+      bodyGroup.add(freezeRigStatic(spine));
+      const stripeCount = isTekir ? 4 : 3;
+      for (let s = 0; s < stripeCount; s++) {
+        const stripe = new THREE.Mesh(stripeGeo, accentMat);
+        const sz = isTekir ? -0.14 + s * 0.092 : -0.10 + s * 0.10;
+        stripe.position.set(0, 0.112, sz);
+        bodyGroup.add(freezeRigStatic(stripe));
+      }
+    }
+
+    // Festive knitted winter scarf collar + tiny brass bell collar on companion pets
     const scarf = new THREE.Mesh(scarfGeo, scarfMat);
     scarf.rotation.x = Math.PI * 0.32;
     scarf.position.set(0, 0.06, isCat ? 0.19 : 0.21);
-    bodyGroup.add(scarf);
+    bodyGroup.add(freezeRigStatic(scarf));
+
+    addCompanionBellCollar(0.038, isCat ? 0.205 : 0.228, isCat ? 0.114 : 0.135, Math.PI * 0.32);
 
     // Head
     baseHeadPos.set(0, 0.14, isCat ? 0.23 : 0.26);
     headGroup.position.copy(baseHeadPos);
     const head = new THREE.Mesh(headGeo, bodyMat);
     head.castShadow = true;
-    headGroup.add(head);
+    headGroup.add(freezeRigStatic(head));
 
     const snout = new THREE.Mesh(snoutGeo, bellyMat);
     snout.position.set(0, -0.038, isFox ? 0.16 : 0.125);
-    headGroup.add(snout);
+    headGroup.add(freezeRigStatic(snout));
 
     const nose = new THREE.Mesh(noseGeo, noseMat);
     nose.position.set(0, -0.025, isFox ? 0.235 : 0.175);
-    headGroup.add(nose);
+    headGroup.add(freezeRigStatic(nose));
 
-    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeL.position.set(0.062, 0.022, 0.12);
-    const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeR.position.set(-0.062, 0.022, 0.12);
-    headGroup.add(eyeL, eyeR);
+    // Breed-specific facial markings!
+    if (isTekir || isSarman) {
+      // Classic tabby cheek stripes + forehead 'M' dorsal mark
+      const cheekStripeGeo = new THREE.BoxGeometry(0.056, 0.015, 0.018);
+      const browStripeGeo = new THREE.BoxGeometry(0.018, 0.056, 0.018);
+      geometries.push(cheekStripeGeo, browStripeGeo);
+      for (const side of [-1, 1]) {
+        for (let ci = 0; ci < 2; ci++) {
+          const cs = new THREE.Mesh(cheekStripeGeo, accentMat);
+          cs.position.set(side * 0.105, -0.012 - ci * 0.024, 0.088);
+          cs.rotation.y = side * -0.68;
+          cs.rotation.z = side * (ci === 0 ? 0.14 : -0.06);
+          headGroup.add(freezeRigStatic(cs));
+        }
+        const mSide = new THREE.Mesh(browStripeGeo, accentMat);
+        mSide.position.set(side * 0.03, 0.095, 0.102);
+        mSide.rotation.z = side * 0.26;
+        mSide.rotation.x = -0.35;
+        headGroup.add(freezeRigStatic(mSide));
+      }
+      const mMid = new THREE.Mesh(browStripeGeo, accentMat);
+      mMid.position.set(0, 0.098, 0.108);
+      mMid.rotation.x = -0.35;
+      headGroup.add(freezeRigStatic(mMid));
+    }
 
-    // Ears
+    if (isHusky) {
+      // Classic Husky dark forehead cap & symmetrical eye mask + white brow pips
+      const maskGeo = new THREE.SphereGeometry(0.096, 12, 10);
+      const pipGeo = new THREE.SphereGeometry(0.02, 8, 6);
+      geometries.push(maskGeo, pipGeo);
+      const crownCap = new THREE.Mesh(maskGeo, accentMat);
+      crownCap.scale.set(1.32, 0.92, 0.95);
+      crownCap.position.set(0, 0.072, 0.018);
+      headGroup.add(freezeRigStatic(crownCap));
+
+      const blaze = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.11, 0.05), bellyMat);
+      geometries.push(blaze.geometry);
+      blaze.position.set(0, 0.035, 0.125);
+      blaze.rotation.x = -0.22;
+      headGroup.add(freezeRigStatic(blaze));
+
+      for (const side of [-1, 1]) {
+        const maskPatch = new THREE.Mesh(maskGeo, accentMat);
+        maskPatch.scale.set(0.62, 0.48, 0.42);
+        maskPatch.position.set(side * 0.068, 0.026, 0.115);
+        const browPip = new THREE.Mesh(pipGeo, bellyMat);
+        browPip.scale.set(1.15, 0.65, 0.55);
+        browPip.position.set(side * 0.056, 0.072, 0.125);
+        const cheekFluff = new THREE.Mesh(maskGeo, bellyMat);
+        cheekFluff.scale.set(0.68, 0.56, 0.58);
+        cheekFluff.position.set(side * 0.096, -0.04, 0.075);
+        headGroup.add(freezeRigStatic(maskPatch), freezeRigStatic(browPip), freezeRigStatic(cheekFluff));
+      }
+    }
+
+    if (isFox) {
+      // Soft cream cheek ruffs framing the fox face
+      const cheekGeo = new THREE.SphereGeometry(0.072, 10, 8);
+      geometries.push(cheekGeo);
+      for (const side of [-1, 1]) {
+        const cheek = new THREE.Mesh(cheekGeo, bellyMat);
+        cheek.scale.set(1.12, 0.72, 0.78);
+        cheek.position.set(side * 0.098, -0.035, 0.078);
+        headGroup.add(freezeRigStatic(cheek));
+      }
+    }
+
     if (isGolden) {
-      // Floppy golden retriever ears
+      // Soft cream brow dots & fluffy cheek puffs for golden pup
+      const dotGeo = new THREE.SphereGeometry(0.018, 8, 6);
+      geometries.push(dotGeo);
+      for (const side of [-1, 1]) {
+        const brow = new THREE.Mesh(dotGeo, bellyMat);
+        brow.scale.set(1.2, 0.7, 0.55);
+        brow.position.set(side * 0.055, 0.068, 0.124);
+        headGroup.add(freezeRigStatic(brow));
+      }
+    }
+
+    // Glossy eyes with crisp catchlight glints
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(eyeGeo, eyeMat);
+      eye.position.set(side * 0.062, 0.022, isHusky ? 0.132 : 0.122);
+      const glint = new THREE.Mesh(glintGeo, glintMat);
+      glint.position.set(side * 0.056, 0.034, isHusky ? 0.155 : 0.144);
+      headGroup.add(freezeRigStatic(eye), freezeRigStatic(glint));
+    }
+
+    // Ears with soft pink inner-ear accents!
+    if (isGolden) {
+      // Floppy golden retriever ears with soft warm inner lining
       earBaseZ = 0.25;
-      const floppyGeo = new THREE.BoxGeometry(0.06, 0.14, 0.09);
-      geometries.push(floppyGeo);
+      const floppyGeo = new THREE.BoxGeometry(0.06, 0.145, 0.092);
+      const innerFlapGeo = new THREE.BoxGeometry(0.018, 0.11, 0.066);
+      geometries.push(floppyGeo, innerFlapGeo);
       const l = new THREE.Mesh(floppyGeo, accentMat);
-      l.position.set(0.14, -0.01, 0.01);
+      l.position.set(0.142, -0.012, 0.01);
       l.rotation.z = -earBaseZ;
+      const lIn = new THREE.Mesh(innerFlapGeo, earInnerMat);
+      lIn.position.set(-0.026, -0.008, 0.0);
+      l.add(freezeRigStatic(lIn));
+
       const r = new THREE.Mesh(floppyGeo, accentMat);
-      r.position.set(-0.14, -0.01, 0.01);
+      r.position.set(-0.142, -0.012, 0.01);
       r.rotation.z = earBaseZ;
+      const rIn = new THREE.Mesh(innerFlapGeo, earInnerMat);
+      rIn.position.set(0.026, -0.008, 0.0);
+      r.add(freezeRigStatic(rIn));
+
       headGroup.add(l, r);
       earL = l;
       earR = r;
     } else {
-      // Pointed alert ears (cats, husky, fox)
+      // Pointed alert ears (cats, husky, fox) with soft pink inner-ear cones
       earBaseZ = 0.22;
-      const earGeo = new THREE.ConeGeometry(isFox ? 0.062 : 0.052, isFox ? 0.14 : 0.11, 4);
-      geometries.push(earGeo);
-      const l = new THREE.Mesh(earGeo, isFox ? accentMat : bodyMat);
+      const earRadius = isFox ? 0.064 : 0.052;
+      const earHeight = isFox ? 0.145 : 0.115;
+      const earGeo = new THREE.ConeGeometry(earRadius, earHeight, 4);
+      const innerEarGeo = new THREE.ConeGeometry(earRadius * 0.62, earHeight * 0.72, 4);
+      geometries.push(earGeo, innerEarGeo);
+
+      const l = new THREE.Mesh(earGeo, isFox ? accentMat : isHusky ? accentMat : bodyMat);
       l.position.set(0.088, 0.135, 0.01);
       l.rotation.z = -earBaseZ;
-      const r = new THREE.Mesh(earGeo, isFox ? accentMat : bodyMat);
+      const lIn = new THREE.Mesh(innerEarGeo, earInnerMat);
+      lIn.position.set(0, -0.008, 0.018);
+      l.add(freezeRigStatic(lIn));
+
+      const r = new THREE.Mesh(earGeo, isFox ? accentMat : isHusky ? accentMat : bodyMat);
       r.position.set(-0.088, 0.135, 0.01);
       r.rotation.z = earBaseZ;
+      const rIn = new THREE.Mesh(innerEarGeo, earInnerMat);
+      rIn.position.set(0, -0.008, 0.018);
+      r.add(freezeRigStatic(rIn));
+
       headGroup.add(l, r);
       earL = l;
       earR = r;
@@ -352,7 +606,7 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
 
     bodyGroup.add(headGroup);
 
-    // 4 animated legs
+    // 4 animated legs with cute rounded paws (cream socks for cats/husky/fox)
     const legOffsets: [number, number][] = [
       [0.085, 0.14],
       [-0.085, 0.14],
@@ -365,22 +619,42 @@ function createPetRig(petType: Exclude<PetType, 'none'>): PetRig {
       const legMesh = new THREE.Mesh(legGeo, isFox ? accentMat : bodyMat);
       legMesh.position.y = -(isCat ? 0.08 : 0.10);
       legMesh.castShadow = true;
-      pivot.add(legMesh);
+      pivot.add(freezeRigStatic(legMesh));
+
+      const pawMat = isFox ? accentMat : bellyMat;
+      const paw = new THREE.Mesh(pawGeo, pawMat);
+      paw.scale.set(1.0, 0.65, 1.18);
+      paw.position.set(0, -(isCat ? 0.165 : 0.205), 0.016);
+      pivot.add(freezeRigStatic(paw));
+
       bodyGroup.add(pivot);
       legs.push(pivot);
     }
 
-    // Articulated wagging tail
+    // Articulated wagging tail with species markings
     tailGroup.position.set(0, 0.05, isCat ? -0.22 : -0.25);
-    const tailMesh = new THREE.Mesh(tailGeo, isFox ? bodyMat : petType === 'husky' ? accentMat : bodyMat);
+    const tailMesh = new THREE.Mesh(tailGeo, isFox ? bodyMat : isHusky ? accentMat : bodyMat);
     tailMesh.position.set(0, 0.09, -0.10);
-    tailGroup.add(tailMesh);
-    if (isFox || petType === 'husky') {
-      const tipGeo = new THREE.SphereGeometry(isFox ? 0.06 : 0.04, 8, 8);
+    tailGroup.add(freezeRigStatic(tailMesh));
+
+    if (isCat) {
+      // Tabby tail rings + dark/cream tip
+      const ringGeo = new THREE.TorusGeometry(0.036, 0.008, 6, 12);
+      geometries.push(ringGeo);
+      for (let ri = 0; ri < 2; ri++) {
+        const ring = new THREE.Mesh(ringGeo, ri === 1 && isSarman ? bellyMat : accentMat);
+        ring.position.set(0, 0.075 + ri * 0.068, -0.09 - ri * 0.065);
+        ring.rotation.x = Math.PI * 0.35;
+        tailGroup.add(freezeRigStatic(ring));
+      }
+    }
+
+    if (isFox || isHusky || isSarman) {
+      const tipGeo = new THREE.SphereGeometry(isFox ? 0.062 : isHusky ? 0.048 : 0.036, 8, 8);
       geometries.push(tipGeo);
       const tip = new THREE.Mesh(tipGeo, bellyMat);
-      tip.position.set(0, 0.18, -0.22);
-      tailGroup.add(tip);
+      tip.position.set(0, isCat ? 0.19 : 0.18, isCat ? -0.21 : -0.22);
+      tailGroup.add(freezeRigStatic(tip));
     }
     bodyGroup.add(tailGroup);
   }
@@ -567,7 +841,7 @@ export class PetsAndCats {
       this.removeOwnerPet(ownerId);
     }
 
-    const rig = createPetRig(pet);
+    const rig = createPetRig(pet, true);
     rig.root.position.set(desiredX, ownerPos.y, desiredZ);
     rig.root.rotation.y = ownerRotY;
 
@@ -725,7 +999,7 @@ export class PetsAndCats {
       1 + chestBreathY * 0.35 - sleepBlend * 0.10
     );
     if (rig.isPenguin) {
-      rig.chestMesh.scale.set(0.86 * (1 + chestBreathY * 1.1), 1.15 * (1 + chestBreathY * 0.8), 0.72 * (1 + chestBreathY * 1.4));
+      rig.chestMesh.scale.set(0.88 * (1 + chestBreathY * 1.1), 1.18 * (1 + chestBreathY * 0.8), 0.72 * (1 + chestBreathY * 1.4));
     } else {
       rig.chestMesh.scale.set(1 + chestBreathY * 1.2, 1 + chestBreathY * 1.4, 1 + chestBreathY * 1.4);
     }
