@@ -14,6 +14,7 @@ import { AvatarCustomizerModal } from '@/ui/AvatarCustomizerModal';
 import { DirectorStudioOverlay } from '@/ui/DirectorStudioOverlay';
 import { SettingsModal } from '@/ui/SettingsModal';
 import { MobileControls } from '@/ui/MobileControls';
+import { EmoteWheel, type EmoteSlice } from '@/ui/EmoteWheel';
 import { GoKartHUD, type GoKartServerStateView } from '@/games/gokart/GoKartHUD';
 import type { GoKartHudSnapshot } from '@/games/gokart/GoKartController';
 import { IceSkatingHUD, type IceSkatingServerView } from '@/games/iceskating/IceSkatingHUD';
@@ -77,6 +78,7 @@ export const App: React.FC = () => {
   const [wishInput, setWishInput] = useState('');
   const [passportOpen, setPassportOpen] = useState(false);
   const [eventModalOpen, setEventModalOpen] = useState(false);
+  const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
 
   // 3D Minigame HUD States
   const [goKartState, setGoKartState] = useState<GoKartServerStateView | null>(null);
@@ -111,8 +113,10 @@ export const App: React.FC = () => {
 
     const onOpenPassport = () => setPassportOpen(true);
     const onOpenMiniEvent = () => setEventModalOpen(true);
+    const onOpenEmotes = () => setEmoteWheelOpen(true);
     window.addEventListener('nilfcon:open-passport', onOpenPassport);
     window.addEventListener('nilfcon:open-mini-event', onOpenMiniEvent);
+    window.addEventListener('nilfcon:open-emotes', onOpenEmotes);
 
     registerGameActions({
       onJoinPlaza: ({ password, nickname: n, avatar }) => orch.joinPlaza(password, n, avatar),
@@ -144,6 +148,7 @@ export const App: React.FC = () => {
     return () => {
       window.removeEventListener('nilfcon:open-passport', onOpenPassport);
       window.removeEventListener('nilfcon:open-mini-event', onOpenMiniEvent);
+      window.removeEventListener('nilfcon:open-emotes', onOpenEmotes);
       unsubHud();
       orch.dispose();
       orchestratorRef.current = null;
@@ -188,6 +193,21 @@ export const App: React.FC = () => {
 
       {/* Post-login Avatar Studio modal */}
       {isAuthenticated && <AvatarCustomizerModal />}
+
+      {/* Fortnite-style Radial Animation & Dance Wheel (Hold B or click Emote button) */}
+      {isAuthenticated && (
+        <EmoteWheel
+          open={emoteWheelOpen}
+          onSelect={(slice: EmoteSlice) => {
+            if (slice.dance) {
+              orchestratorRef.current?.startDance(slice.dance);
+            } else if (slice.animState) {
+              orchestratorRef.current?.playEmoteAnim(slice.animState);
+            }
+          }}
+          onClose={() => setEmoteWheelOpen(false)}
+        />
+      )}
 
       {/* Minimal 1-line bar when playing directly at a 3D table, 3D booth, or 3D DJ Deck */}
       {isAuthenticated && tableBar && (

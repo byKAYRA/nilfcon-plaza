@@ -319,11 +319,14 @@ export class PlazaInteractiveProps {
       bench.add(backSnow);
 
       this.root.add(bench);
+      // Low jumpable bench surface (no invisible tall border!)
       this.collision.addCircle({
         id: `prop_bench_${idx}`,
         x,
         z,
-        radius: 0.92,
+        radius: 0.72,
+        maxY: 0.52,
+        walkable: true,
       });
 
       // Exact wooden seat plank centerline (y = 0.48, ZERO forward offset into the air!)
@@ -460,11 +463,14 @@ export class PlazaInteractiveProps {
       pit.add(warmRing);
 
       this.root.add(pit);
+      // Low climbable stone firepit rim
       this.collision.addCircle({
         id: `prop_firepit_${idx}`,
         x: loc.x,
         z: loc.z,
-        radius: 1.38,
+        radius: 1.22,
+        maxY: 0.55,
+        walkable: true,
       });
 
       this.firePits.push({

@@ -266,6 +266,15 @@ export const HUD: React.FC = () => {
             <button
               type="button"
               className="nc-btn nc-btn-ghost nc-btn-icon"
+              aria-label="Animasyon Çarkı (B)"
+              title="Animasyon Çarkı (B)"
+              onClick={() => window.dispatchEvent(new CustomEvent('nilfcon:open-emotes'))}
+            >
+              <span style={{ fontSize: 15, lineHeight: 1 }}>🕺</span>
+            </button>
+            <button
+              type="button"
+              className="nc-btn nc-btn-ghost nc-btn-icon"
               aria-label="Avatar Stüdyosu"
               title="Avatar Stüdyosu"
               onClick={() => setAvatarModalOpen(true)}

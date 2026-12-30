@@ -18,7 +18,9 @@ export interface ColliderBox {
   maxX: number;
   minZ: number;
   maxZ: number;
+  minY?: number;
   maxY?: number;
+  walkable?: boolean;
 }
 
 export interface ColliderCircle {
@@ -26,6 +28,9 @@ export interface ColliderCircle {
   x: number;
   z: number;
   radius: number;
+  minY?: number;
+  maxY?: number;
+  walkable?: boolean;
 }
 
 export class SpatialCollision {
@@ -50,51 +55,92 @@ export class SpatialCollision {
     this.circles = this.circles.filter((c) => !c.id.startsWith(prefix));
   }
 
-  resolve(x: number, z: number, playerRadius = 0.52, maxBound = PLAZA_HALF - 8): { x: number; z: number } {
+  /**
+   * True 3D height-aware collision & climbable/walkable top-surface resolver.
+   * Any collider whose top (`maxY`) is within step/jump reach lets the player
+   * land and walk ON TOP of it instead of hitting an invisible wall!
+   */
+  resolve3D(
+    x: number,
+    y: number,
+    z: number,
+    playerRadius = 0.48,
+    maxBound = PLAZA_HALF - 8,
+    stepHeight = 0.42
+  ): { x: number; z: number; supportY: number } {
     let rx = Math.max(-maxBound, Math.min(maxBound, x));
     let rz = Math.max(-maxBound, Math.min(maxBound, z));
+    let supportY = -Infinity;
 
     for (let pass = 0; pass < 2; pass++) {
       for (const c of this.circles) {
+        const minY = c.minY ?? 0;
+        const maxY = c.maxY ?? 99;
+        const walkable = c.walkable !== false;
         const dx = rx - c.x;
         const dz = rz - c.z;
         const minDist = c.radius + playerRadius;
         const d2 = dx * dx + dz * dz;
         if (d2 < minDist * minDist) {
-          const d = Math.sqrt(d2) || 0.001;
-          rx = c.x + (dx / d) * minDist;
-          rz = c.z + (dz / d) * minDist;
+          if (walkable && y >= maxY - stepHeight) {
+            if (d2 <= (c.radius + 0.25) * (c.radius + 0.25)) {
+              supportY = Math.max(supportY, maxY);
+            }
+          } else if (y + 1.5 > minY) {
+            const d = Math.sqrt(d2) || 0.001;
+            rx = c.x + (dx / d) * minDist;
+            rz = c.z + (dz / d) * minDist;
+          }
         }
       }
 
       for (const b of this.boxes) {
+        const minY = b.minY ?? 0;
+        const maxY = b.maxY ?? 99;
+        const walkable = b.walkable !== false;
         const closestX = Math.max(b.minX, Math.min(rx, b.maxX));
         const closestZ = Math.max(b.minZ, Math.min(rz, b.maxZ));
         const dx = rx - closestX;
         const dz = rz - closestZ;
         const d2 = dx * dx + dz * dz;
         if (d2 < playerRadius * playerRadius) {
-          if (d2 > 0.00001) {
-            const d = Math.sqrt(d2);
-            const push = playerRadius - d;
-            rx += (dx / d) * push;
-            rz += (dz / d) * push;
-          } else {
-            const left = Math.abs(rx - b.minX);
-            const right = Math.abs(b.maxX - rx);
-            const top = Math.abs(rz - b.minZ);
-            const bottom = Math.abs(b.maxZ - rz);
-            const m = Math.min(left, right, top, bottom);
-            if (m === left) rx = b.minX - playerRadius;
-            else if (m === right) rx = b.maxX + playerRadius;
-            else if (m === top) rz = b.minZ - playerRadius;
-            else rz = b.maxZ + playerRadius;
+          if (walkable && y >= maxY - stepHeight) {
+            if (
+              rx >= b.minX - 0.22 &&
+              rx <= b.maxX + 0.22 &&
+              rz >= b.minZ - 0.22 &&
+              rz <= b.maxZ + 0.22
+            ) {
+              supportY = Math.max(supportY, maxY);
+            }
+          } else if (y + 1.5 > minY) {
+            if (d2 > 0.00001) {
+              const d = Math.sqrt(d2);
+              const push = playerRadius - d;
+              rx += (dx / d) * push;
+              rz += (dz / d) * push;
+            } else {
+              const left = Math.abs(rx - b.minX);
+              const right = Math.abs(b.maxX - rx);
+              const top = Math.abs(rz - b.minZ);
+              const bottom = Math.abs(b.maxZ - rz);
+              const m = Math.min(left, right, top, bottom);
+              if (m === left) rx = b.minX - playerRadius;
+              else if (m === right) rx = b.maxX + playerRadius;
+              else if (m === top) rz = b.minZ - playerRadius;
+              else rz = b.maxZ + playerRadius;
+            }
           }
         }
       }
     }
 
-    return { x: rx, z: rz };
+    return { x: rx, z: rz, supportY };
+  }
+
+  resolve(x: number, z: number, playerRadius = 0.52, maxBound = PLAZA_HALF - 8): { x: number; z: number } {
+    const r = this.resolve3D(x, 0, z, playerRadius, maxBound, 0);
+    return { x: r.x, z: r.z };
   }
 }
 

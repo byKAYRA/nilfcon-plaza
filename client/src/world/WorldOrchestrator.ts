@@ -20,6 +20,7 @@ import { EngineCore, detectIsMobile } from '@/engine/EngineCore';
 import { PlazaTerrain, getTerrainHeight } from '@/world/PlazaTerrain';
 import { CountdownTower } from '@/world/CountdownTower';
 import { VenueArchitectures } from '@/world/VenueArchitectures';
+import { ParkourCourse } from '@/world/ParkourCourse';
 import { WorldLabelSystem, type WorldLabelAnchor } from '@/world/WorldLabelSystem';
 import { DynamicSkySystem } from '@/atmosphere/DynamicSkySystem';
 import { WeatherAndFireworks } from '@/atmosphere/WeatherAndFireworks';
@@ -132,6 +133,7 @@ export class WorldOrchestrator {
   private readonly terrain: PlazaTerrain;
   private readonly tower: CountdownTower;
   private readonly venues: VenueArchitectures;
+  private readonly parkour: ParkourCourse;
   private readonly labels: WorldLabelSystem;
   private readonly sky: DynamicSkySystem;
   private readonly pond: OrnamentalPond;
@@ -231,6 +233,8 @@ export class WorldOrchestrator {
 
     this.venues = new VenueArchitectures(this.engine.collision);
     this.engine.scene.add(this.venues.group);
+
+    this.parkour = new ParkourCourse(this.engine.scene);
 
     this.fireworks = new WeatherAndFireworks(this.engine.scene);
     this.pond = new OrnamentalPond(this.engine.scene, this.engine.collision);
@@ -829,6 +833,14 @@ export class WorldOrchestrator {
     this.network.send({ type: 'avatar_update', avatar, name: nickname });
   }
 
+  public playEmoteAnim(anim: AnimationState): void {
+    this.sound.unlock();
+    this.activeDance = null;
+    this.localAvatar.setDanceStyle(null);
+    this.triggerTimedAnim(anim, 2.4);
+    this.network.send({ type: 'emote', animState: anim });
+  }
+
   public startDance(dance: DanceType | null): void {
     this.sound.unlock();
     this.activeDance = dance;
@@ -1204,7 +1216,7 @@ export class WorldOrchestrator {
       return;
     }
     if (this.grounded) {
-      this.playerVel.y = 7.4;
+      this.playerVel.y = 8.4;
       this.grounded = false;
     }
   }
@@ -1721,6 +1733,9 @@ export class WorldOrchestrator {
       store.setDirectorOpen(!store.directorOpen);
     } else if (code === 'KeyP') {
       this.triggerGroupPhoto();
+    } else if (code === 'KeyB' && !e.repeat) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      window.dispatchEvent(new CustomEvent('nilfcon:open-emotes'));
     }
   }
 
@@ -2112,15 +2127,49 @@ export class WorldOrchestrator {
     this.playerPos.y += this.playerVel.y * dt;
     this.playerPos.z += this.playerVel.z * dt;
 
-    const resolved = this.engine.collision.resolve(this.playerPos.x, this.playerPos.z, 0.52, 152);
+    // True 3D climbable/walkable surface collision (no invisible tall borders!)
+    const inParkourCorridor = this.playerPos.z < -78 && this.playerPos.x > 4 && this.playerPos.x < 60;
+    const maxBound = inParkourCorridor ? 228 : 152;
+    const resolved = this.engine.collision.resolve3D(
+      this.playerPos.x,
+      this.playerPos.y,
+      this.playerPos.z,
+      0.48,
+      maxBound
+    );
     this.playerPos.x = resolved.x;
     this.playerPos.z = resolved.z;
 
-    const groundY = getTerrainHeight(this.playerPos.x, this.playerPos.z);
+    // 3D Sky Parkour platforms (pure jump-and-run, auto-respawn on fall!)
+    const parkourStep = this.parkour.update(this.elapsedTime, this.playerPos, this.playerVel.y);
+    if (parkourStep.respawnToStart) {
+      this.playerPos.copy(this.parkour.startPosition);
+      this.playerVel.set(0, 0, 0);
+      this.grounded = true;
+    } else {
+      if (parkourStep.carryDx !== 0 || parkourStep.carryDy !== 0 || parkourStep.carryDz !== 0) {
+        this.playerPos.x += parkourStep.carryDx;
+        this.playerPos.y += parkourStep.carryDy;
+        this.playerPos.z += parkourStep.carryDz;
+      }
+      if (parkourStep.reachedFinish) {
+        this.fireworks.launchFirework({ x: this.playerPos.x, y: this.playerPos.y + 1, z: this.playerPos.z }, 'gold');
+        this.sound.playPartyHorn();
+        useGameStore.getState().showToast('🏆 Parkur Zirvesine Ulaştın! Tebrikler!', 4500);
+      }
+    }
+
+    const groundY = Math.max(
+      getTerrainHeight(this.playerPos.x, this.playerPos.z),
+      resolved.supportY,
+      parkourStep.supportY
+    );
     if (this.playerPos.y <= groundY) {
       this.playerPos.y = groundY;
       this.playerVel.y = 0;
       this.grounded = true;
+    } else if (this.playerPos.y > groundY + 0.08) {
+      this.grounded = false;
     }
 
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
@@ -2243,6 +2292,7 @@ export class WorldOrchestrator {
     this.birds.dispose();
     this.pond.dispose();
     this.fireworks.dispose();
+    this.parkour.dispose();
     this.venues.dispose();
     this.tower.dispose();
     this.terrain.dispose();

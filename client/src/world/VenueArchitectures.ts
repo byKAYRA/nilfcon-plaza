@@ -2263,7 +2263,8 @@ export class VenueArchitectures {
       maxX: c.x + 9.1,
       minZ: c.z - 4.6,
       maxZ: c.z + 4.6,
-      maxY: 10.5,
+      maxY: 1.08,
+      walkable: true,
     });
   }
 
