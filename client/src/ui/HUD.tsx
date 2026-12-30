@@ -2,12 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Backpack,
   BookOpen,
+  Box,
   Crown,
+  Disc3,
   Download,
+  Moon,
   MoreHorizontal,
   MousePointer2,
+  Music,
   Settings,
   Sparkles,
+  Sun,
   User,
   Users,
   Volume2,
@@ -47,10 +52,12 @@ export const HUD: React.FC = () => {
   const playerId = useGameStore((s) => s.playerId);
   const activeVenue = useGameStore((s) => s.activeVenue);
   const djState = useGameStore((s) => s.djState);
+  const nearDjDeck = useGameStore((s) => s.nearDjDeck);
   const inventory = useGameStore((s) => s.inventory);
   const hotbar = useGameStore((s) => s.hotbar);
   const activeHotbarSlot = useGameStore((s) => s.activeHotbarSlot);
   const soundMuted = useGameStore((s) => s.soundMuted);
+  const musicMuted = useGameStore((s) => s.musicMuted);
   const directorOpen = useGameStore((s) => s.directorOpen);
   const lensFilter = useGameStore((s) => s.lensFilter);
   const isRecording = useGameStore((s) => s.isRecording);
@@ -73,7 +80,9 @@ export const HUD: React.FC = () => {
   const setAvatarModalOpen = useGameStore((s) => s.setAvatarModalOpen);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
   const setDirectorOpen = useGameStore((s) => s.setDirectorOpen);
+  const setIsDjPanelOpen = useGameStore((s) => s.setIsDjPanelOpen);
   const toggleSoundMuted = useGameStore((s) => s.toggleSoundMuted);
+  const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
   const setLastGroupPhotoUrl = useGameStore((s) => s.setLastGroupPhotoUrl);
   const showToast = useGameStore((s) => s.showToast);
 
@@ -148,6 +157,9 @@ export const HUD: React.FC = () => {
     djState.activeDjId !== playerId &&
     myPrestige > djState.activeDjPrestige;
 
+  const isDjLockedByOther = djState.activeDjId !== null && djState.activeDjId !== playerId;
+  const canOpenDjControls = nearDjDeck && !isDjLockedByOther;
+
   const anyModalOpen =
     inventoryOpen ||
     avatarModalOpen ||
@@ -171,6 +183,12 @@ export const HUD: React.FC = () => {
 
   const handleOpenPassport = () => {
     window.dispatchEvent(new CustomEvent('nilfcon:open-passport', { cancelable: true }));
+  };
+
+  const handleToggleDayNight = () => {
+    const nextHour = solarState.isDaylight ? 22.5 : 13.0;
+    getGameActions().onSetHourOverride?.(nextHour);
+    showToast(nextHour === 13.0 ? '☀️ Gündüz moduna geçildi' : '🌙 Gece moduna geçildi', 1800);
   };
 
   const handleOpenMiniEvent = () => {
@@ -289,6 +307,32 @@ export const HUD: React.FC = () => {
               <button
                 type="button"
                 className="nc-hud-icon-btn"
+                aria-label={solarState.isDaylight ? 'Gece moduna geç' : 'Gündüz moduna geç'}
+                title={solarState.isDaylight ? 'Gece Moduna Geç' : 'Gündüz Moduna Geç'}
+                onClick={handleToggleDayNight}
+              >
+                {solarState.isDaylight ? <Sun size={15} color="#FFD266" /> : <Moon size={15} color="#A7C3E8" />}
+              </button>
+
+              {canOpenDjControls && (
+                <button
+                  type="button"
+                  className={`nc-hud-icon-btn ${isDjPanelOpen ? 'is-active' : ''}`}
+                  aria-label="DJ Kontrol Paneli"
+                  title="DJ Kontrol Paneli (UI / 3D Masa)"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    if (isDjPanelOpen) setIsDjPanelOpen(false);
+                    else getGameActions().onOpenDjPanel?.();
+                  }}
+                >
+                  <Disc3 size={15} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="nc-hud-icon-btn"
                 aria-label="Animasyon Çarkı (B)"
                 title="Emote Çarkı (B)"
                 onClick={() => {
@@ -383,7 +427,47 @@ export const HUD: React.FC = () => {
                   <span>Mini-Etkinlik</span>
                 </button>
 
+                {canOpenDjControls && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="nc-hud-more-item"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        getGameActions().onOpen3DDjDeck?.();
+                      }}
+                    >
+                      <Box size={14} className="nc-hud-more-icon" />
+                      <span>3D DJ Masası</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="nc-hud-more-item"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        getGameActions().onOpenDjPanel?.();
+                      }}
+                    >
+                      <Disc3 size={14} className="nc-hud-more-icon" />
+                      <span>DJ Paneli (UI)</span>
+                    </button>
+                  </>
+                )}
+
                 <div className="nc-hud-more-divider" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`nc-hud-more-item ${musicMuted ? 'is-muted' : ''}`}
+                  onClick={toggleMusicMuted}
+                >
+                  <Music size={14} className="nc-hud-more-icon" />
+                  <span>{musicMuted ? 'Müzik: Kapalı' : 'Müzik: Açık'}</span>
+                </button>
 
                 <button
                   type="button"
@@ -436,6 +520,27 @@ export const HUD: React.FC = () => {
                   </span>
                 )}
               </div>
+
+              {canOpenDjControls && (
+                <>
+                  <button
+                    type="button"
+                    className="nc-dj-dance-btn"
+                    title="3D DJ Masasını tam önüne aç"
+                    onClick={() => getGameActions().onOpen3DDjDeck?.()}
+                  >
+                    3D Masa
+                  </button>
+                  <button
+                    type="button"
+                    className="nc-dj-dance-btn"
+                    title="2D DJ Kontrol Panelini aç"
+                    onClick={() => getGameActions().onOpenDjPanel?.()}
+                  >
+                    DJ UI
+                  </button>
+                </>
+              )}
 
               {canForceTakeover && (
                 <button

@@ -113,6 +113,9 @@ export class YouTubeAudioSync {
   private muted = false;
   private listenerDistance = 28;
   private spatialGain = 0.6;
+  private duckGain = 1.0;
+  private duckTimer: number | null = null;
+  private scratchTimers: number[] = [];
 
   private lastAppliedVolume = -1;
   private lastAppliedMuted: boolean | null = null;
@@ -249,6 +252,87 @@ export class YouTubeAudioSync {
   }
 
   /**
+   * Temporarily lowers YouTube music volume so DJ FX pads & scratch punch clearly above the song.
+   */
+  public duckTemporarily(durationMs = 520, floor = 0.28): void {
+    if (this.disposed) return;
+    if (this.duckTimer !== null) {
+      window.clearTimeout(this.duckTimer);
+      this.duckTimer = null;
+    }
+    this.duckGain = clamp(floor, 0.05, 1);
+    this.applyVolumeNow();
+    this.duckTimer = window.setTimeout(() => {
+      this.duckTimer = null;
+      this.duckGain = 1.0;
+      this.applyVolumeNow();
+    }, Math.max(120, durationMs));
+  }
+
+  /**
+   * Manipulates the actual playing YouTube track during a DJ scratch:
+   * rapid volume chop + short rewind jump + brief tempo whip back to live groove.
+   */
+  public triggerScratch(style: 'forward' | 'back' | 'wikki' = 'wikki'): void {
+    if (this.disposed || !this.player || !this.playerReady) return;
+    if (this.currentMode !== 'youtube' || !this.currentVideoId || !this.isPlaying) return;
+
+    for (const id of this.scratchTimers) window.clearTimeout(id);
+    this.scratchTimers.length = 0;
+
+    try {
+      const cur = this.safeGetCurrentTime();
+      const baseRate = normalizeRate(this.playbackRate);
+
+      // Step 1: Immediate turntable grab (duck + quick rewind slice + speed whip)
+      this.duckGain = 0.22;
+      this.applyVolumeNow();
+      if (cur !== null && cur > 0.3) {
+        const backOffset = style === 'forward' ? 0.16 : 0.42;
+        this.lastSeekAtMs = performance.now();
+        this.player.seekTo(Math.max(0, cur - backOffset), true);
+      }
+      this.applyPlaybackRate(Math.min(1.5, Math.max(1.25, baseRate * 1.35)));
+
+      // Step 2: Mid-scratch chop rhythm (actual song vocal/beat stutters through)
+      this.scratchTimers.push(
+        window.setTimeout(() => {
+          if (this.disposed) return;
+          this.duckGain = 0.88;
+          this.applyVolumeNow();
+        }, 90)
+      );
+
+      if (style === 'wikki') {
+        this.scratchTimers.push(
+          window.setTimeout(() => {
+            if (this.disposed) return;
+            this.duckGain = 0.24;
+            this.applyVolumeNow();
+            const t2 = this.safeGetCurrentTime();
+            if (t2 !== null && t2 > 0.25) {
+              this.lastSeekAtMs = performance.now();
+              this.player?.seekTo(Math.max(0, t2 - 0.26), true);
+            }
+          }, 180)
+        );
+      }
+
+      // Step 3: Release turntable back to normal speed & full volume
+      this.scratchTimers.push(
+        window.setTimeout(() => {
+          if (this.disposed) return;
+          this.applyPlaybackRate(baseRate);
+          this.duckGain = 1.0;
+          this.applyVolumeNow();
+        }, style === 'wikki' ? 350 : 210)
+      );
+    } catch {
+      // Ignore transient YouTube IFrame errors
+    }
+  }
+
+  /**
    * Returns a smooth animated beat pulse estimate (0..1) for driving 3D equalizer bars
    * when YouTube audio is playing (cross-origin IFrame audio cannot be read by Web Audio AnalyserNode).
    */
@@ -283,6 +367,12 @@ export class YouTubeAudioSync {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.duckTimer !== null) {
+      window.clearTimeout(this.duckTimer);
+      this.duckTimer = null;
+    }
+    for (const id of this.scratchTimers) window.clearTimeout(id);
+    this.scratchTimers.length = 0;
     this.playerReady = false;
     this.playerCreating = false;
     this.pendingDj = null;
@@ -310,7 +400,7 @@ export class YouTubeAudioSync {
   }
 
   private computeTargetVolume(): number {
-    return Math.round(clamp(this.djVolume * this.masterVolume * this.spatialGain, 0, 1) * 100);
+    return Math.round(clamp(this.djVolume * this.masterVolume * this.spatialGain * this.duckGain, 0, 1) * 100);
   }
 
   private computeTargetSeconds(dj: DJState, serverNowMs: number): number {

@@ -11,6 +11,7 @@ import {
   type LensFilter,
   type MiniGameType,
   type PlacedCamera,
+  type PlayerState,
   type PlazaMiniEventState,
   type QualityPreset,
   type RaffleState,
@@ -212,8 +213,35 @@ export class WorldOrchestrator {
   private netSendTimer = 0;
   private uiSyncTimer = 0;
   private stepSoundTimer = 0;
+  private lightCullTimer = 0;
+  private lastPlayersUiSyncMs = 0;
+  private lastPlayersUiKey = '';
+  private latestPlayersList: PlayerState[] = [];
+  private viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  private viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
+  private lobbyBackdropRendered = false;
+  private lastUiFps = -1;
+  private lastUiPhase = '';
+  private lastUiClock = '';
+  private lastUiVenue = '';
+  private remoteConfigCheckTimer = 0;
   private groupPhotoTimer: number | null = null;
   private disposed = false;
+
+  // Performance: fixed-size 8-light PointLight pool (ZERO GLSL shader recompilation!) & reusable scratch buffers
+  private readonly staticLightSources: {
+    worldPos: THREE.Vector3;
+    color: THREE.Color;
+    intensity: number;
+    distance: number;
+    decay: number;
+    maxRangeSq: number;
+  }[] = [];
+  private readonly pooledPointLights: THREE.PointLight[] = [];
+  private readonly tmpCamPos = new THREE.Vector3();
+  private readonly tmpLookAt = new THREE.Vector3();
+  private readonly djStagePos = new THREE.Vector3(VENUES.dj_stage.center.x, 0, VENUES.dj_stage.center.z);
+  private readonly eqBandsBuf = new Array<number>(16).fill(0);
 
   private hudListeners = new Set<MinigameHudListener>();
 
@@ -231,6 +259,7 @@ export class WorldOrchestrator {
   private readonly onTakeoverEventBound: () => void;
   private readonly onPeeEventBound: (e: Event) => void;
   private readonly onBlurBound: () => void;
+  private readonly onVisibilityChangeBound: () => void;
   private raffleJoinedLocal = false;
 
   constructor(container: HTMLElement) {
@@ -240,8 +269,9 @@ export class WorldOrchestrator {
     this.sound = new SoundEngine();
     this.sound.setMasterVolume(store.masterVolume);
     this.sound.setMuted(store.soundMuted);
+    this.sound.setMusicMuted(store.musicMuted);
     this.ytSync = new YouTubeAudioSync();
-    this.ytSync.setMasterVolume(store.masterVolume, store.soundMuted);
+    this.ytSync.setMasterVolume(store.masterVolume, store.soundMuted || store.musicMuted);
 
     // Build expanded 320m 3D world
     this.sky = new DynamicSkySystem(this.engine.scene);
@@ -282,9 +312,10 @@ export class WorldOrchestrator {
             this.network.send({ type: 'dj_update', patch: { isPlaying: !dj.isPlaying } });
           });
         },
-        onScratch: () => {
-          this.sound.triggerDjPad(11);
-          this.network.send({ type: 'dj_pad', padIndex: 11 });
+        onScratch: (deck) => {
+          this.ytSync.triggerScratch(deck === 'left' ? 'wikki' : 'back');
+          this.djStage.triggerPadPulse(15);
+          this.network.send({ type: 'dj_pad', padIndex: 15 });
         },
         onCrossfaderChange: (value) => {
           this.ensureDjOrWarn(() => {
@@ -300,7 +331,8 @@ export class WorldOrchestrator {
           });
         },
         onPadPress: (padIndex) => {
-          this.sound.triggerDjPad(padIndex);
+          // SoundEngine already fired inside DJ3DDeckManager; duck YouTube & broadcast to peers
+          this.ytSync.duckTemporarily(padIndex === 14 ? 900 : padIndex === 6 || padIndex === 12 ? 680 : 320, 0.28);
           this.djStage.triggerPadPulse(padIndex);
           this.network.send({ type: 'dj_pad', padIndex });
         },
@@ -349,9 +381,12 @@ export class WorldOrchestrator {
       },
       this.sound,
       {
-        canControl: () => {
-          const s = useGameStore.getState();
-          return !s.djState.activeDjId || s.djState.activeDjId === s.playerId;
+        canControl: () => this.canUseDjBooth().ok,
+        onUnauthorizedClick: () => {
+          const check = this.canUseDjBooth();
+          if (!check.ok && check.reason) {
+            useGameStore.getState().showToast(check.reason, 3600);
+          }
         },
       }
     );
@@ -471,6 +506,11 @@ export class WorldOrchestrator {
     this.onContextMenuBound = (e: MouseEvent) => e.preventDefault();
     this.onPointerLockChangeBound = () => {
       this.pointerLocked = document.pointerLockElement === this.engine.getCanvas();
+      if (!this.pointerLocked) {
+        this.keys.clear();
+        this.isPeeing = false;
+        this.isPointerDragging = false;
+      }
     };
     this.onDanceEventBound = (e: Event) => {
       const detail = (e as CustomEvent<{ dance?: DanceType | null }>).detail;
@@ -486,6 +526,13 @@ export class WorldOrchestrator {
       this.isPeeing = false;
       this.isPointerDragging = false;
     };
+    this.onVisibilityChangeBound = () => {
+      if (document.hidden) {
+        this.keys.clear();
+        this.isPeeing = false;
+        this.isPointerDragging = false;
+      }
+    };
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
@@ -493,6 +540,8 @@ export class WorldOrchestrator {
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
     window.addEventListener('blur', this.onBlurBound);
+    window.addEventListener('focus', this.onBlurBound);
+    document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     window.addEventListener('nilfcon:dance', this.onDanceEventBound);
     window.addEventListener('nilfcon:dj-takeover', this.onTakeoverEventBound);
@@ -502,6 +551,66 @@ export class WorldOrchestrator {
     canvas.addEventListener('pointerdown', this.onPointerDownBound);
     canvas.addEventListener('wheel', this.onWheelBound, { passive: true });
     canvas.addEventListener('contextmenu', this.onContextMenuBound);
+
+    // Harvest static world PointLights into a fixed-size 8-light pool so NUM_POINT_LIGHTS never changes
+    // (eliminates WebGL GLSL shader recompilation stutters while walking around the 320m map!)
+    this.engine.scene.updateMatrixWorld(true);
+    const isDescendantOf = (obj: THREE.Object3D, ancestor: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (cur === ancestor) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    const toRemove: THREE.PointLight[] = [];
+    this.engine.scene.traverse((obj) => {
+      if (
+        obj instanceof THREE.PointLight &&
+        obj.distance > 0 &&
+        obj.distance <= 50 &&
+        !isDescendantOf(obj, this.localAvatar.group)
+      ) {
+        const wp = new THREE.Vector3();
+        obj.getWorldPosition(wp);
+        const effRange = Math.max(28, (obj.distance || 20) + 18);
+        this.staticLightSources.push({
+          worldPos: wp,
+          color: obj.color.clone(),
+          intensity: obj.intensity,
+          distance: obj.distance,
+          decay: obj.decay,
+          maxRangeSq: effRange * effRange,
+        });
+        toRemove.push(obj);
+      }
+    });
+    for (const light of toRemove) {
+      light.parent?.remove(light);
+    }
+    const POOL_SIZE = 8;
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const pl = new THREE.PointLight('#FFE4B0', 0, 24, 1.8);
+      pl.visible = true;
+      this.engine.scene.add(pl);
+      this.pooledPointLights.push(pl);
+    }
+
+    // Disable dynamic shadow casting on tiny decorative meshes (< 0.55m radius) so per-frame shadow pass is ultra-fast & hitch-free
+    this.engine.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.castShadow && !isDescendantOf(obj, this.localAvatar.group)) {
+        if (!obj.geometry.boundingSphere) obj.geometry.computeBoundingSphere();
+        const r = obj.geometry.boundingSphere?.radius ?? 1;
+        const maxScale = Math.max(obj.scale.x, obj.scale.y, obj.scale.z);
+        if (r * maxScale < 0.55) {
+          obj.castShadow = false;
+        }
+      }
+    });
+
+    const initRect = canvas.getBoundingClientRect();
+    this.viewportW = initRect.width || window.innerWidth;
+    this.viewportH = initRect.height || window.innerHeight;
 
     this.lastFrameMs = performance.now();
     this.tick(this.lastFrameMs);
@@ -514,6 +623,7 @@ export class WorldOrchestrator {
       store.avatarModalOpen ||
       store.settingsOpen ||
       store.directorOpen ||
+      store.isDjPanelOpen ||
       store.activeGameModal !== null
     ) {
       return 'ui';
@@ -525,16 +635,38 @@ export class WorldOrchestrator {
     return 'world';
   }
 
+  private isVeryNearDjDeck(maxDist = 6.5): boolean {
+    const anchor = this.djDeck.getDeckAnchor();
+    return Math.hypot(this.playerPos.x - anchor.x, this.playerPos.z - anchor.z) <= maxDist;
+  }
+
+  private canUseDjBooth(maxDist = 6.5): { ok: boolean; reason?: string } {
+    const store = useGameStore.getState();
+    const dj = store.djState;
+    if (dj.activeDjId && dj.activeDjId !== store.playerId) {
+      return {
+        ok: false,
+        reason: `DJ masası şu an ${dj.activeDjName ?? 'başka bir oyuncu'} tarafından kullanılıyor! Başkası varken açılamaz.`,
+      };
+    }
+    if (!this.isVeryNearDjDeck(maxDist)) {
+      return {
+        ok: false,
+        reason: 'DJ masası ve kontrol paneli yalnızca masanın hemen yanındayken açılabilir!',
+      };
+    }
+    return { ok: true };
+  }
+
   private ensureDjOrWarn(fn: () => void): void {
+    const check = this.canUseDjBooth(7.2);
+    if (!check.ok) {
+      if (check.reason) useGameStore.getState().showToast(check.reason, 3600);
+      return;
+    }
     const store = useGameStore.getState();
     if (!store.djState.activeDjId) {
       this.network.send({ type: 'dj_claim' });
-      fn();
-      return;
-    }
-    if (store.djState.activeDjId !== store.playerId) {
-      store.showToast(`DJ masası ${store.djState.activeDjName}'de. Dans ederek prestij kazan ve zorla devral!`);
-      return;
     }
     fn();
   }
@@ -693,7 +825,20 @@ export class WorldOrchestrator {
     });
 
     this.network.on('players_snapshot', (msg) => {
-      useGameStore.getState().setPlayers(msg.players);
+      this.latestPlayersList = msg.players;
+      // Throttle Zustand/React UI updates from 20Hz down to ~3Hz unless roster/dance/prestige changed
+      // (remote 3D avatars still interpolate smoothly at full 120Hz via NetworkClient!)
+      const now = performance.now();
+      let metaKey = String(msg.players.length);
+      for (let i = 0; i < msg.players.length; i++) {
+        const p = msg.players[i];
+        metaKey += `|${p.id}:${p.connected ? 1 : 0}:${p.prestige}:${p.activeDance ?? ''}`;
+      }
+      if (metaKey !== this.lastPlayersUiKey || now - this.lastPlayersUiSyncMs >= 320) {
+        this.lastPlayersUiKey = metaKey;
+        this.lastPlayersUiSyncMs = now;
+        useGameStore.getState().setPlayers(msg.players);
+      }
     });
 
     this.network.on('player_joined', (msg) => {
@@ -760,10 +905,22 @@ export class WorldOrchestrator {
         this.isDjActiveLocal = amDj;
         this.localAvatar.setDjMode(amDj);
       }
+      // If another player now owns the booth, immediately lock out & close DJ UI / 3D desk mode
+      if (msg.dj.activeDjId && msg.dj.activeDjId !== store.playerId) {
+        if (store.isDjPanelOpen) store.setIsDjPanelOpen(false);
+        if (this.activeTableKind === 'dj_deck') this.leaveActiveMode();
+      }
     });
 
     this.network.on('dj_pad', (msg) => {
       if (msg.playerId !== useGameStore.getState().playerId) {
+        if (msg.padIndex === 15) {
+          this.ytSync.triggerScratch('wikki');
+          this.djDeck.triggerScratchVisual('left');
+          this.djDeck.triggerScratchVisual('right');
+        } else {
+          this.ytSync.duckTemporarily(msg.padIndex === 14 ? 900 : 350, 0.28);
+        }
         this.sound.triggerDjPad(msg.padIndex);
         this.djStage.triggerPadPulse(msg.padIndex);
         this.djDeck.triggerPadVisual(msg.padIndex);
@@ -1232,6 +1389,8 @@ export class WorldOrchestrator {
         const photoPlayers: GroupPhotoPlayerInfo[] = Object.values(store.players)
           .filter((p) => p.connected)
           .map((p) => ({ id: p.id, name: p.name, position: p.position }));
+        // Render freshly right before toDataURL since preserveDrawingBuffer is false for smooth frame pacing
+        this.engine.render(0);
         const dataUrl = this.cameraStudio.captureGroupPhoto(photoPlayers, snap.turkeyClockText);
         if (dataUrl) {
           store.setLastGroupPhotoUrl(dataUrl);
@@ -1282,15 +1441,108 @@ export class WorldOrchestrator {
   }
 
   public setMasterVolume(vol: number): void {
+    const s = useGameStore.getState();
     this.sound.setMasterVolume(vol);
-    this.ytSync.setMasterVolume(vol, useGameStore.getState().soundMuted);
-    useGameStore.getState().setMasterVolume(vol);
+    this.ytSync.setMasterVolume(vol, s.soundMuted || s.musicMuted);
+    s.setMasterVolume(vol);
   }
 
   public setSoundMuted(muted: boolean): void {
+    const s = useGameStore.getState();
     this.sound.setMuted(muted);
-    this.ytSync.setMasterVolume(useGameStore.getState().masterVolume, muted);
-    useGameStore.getState().setSoundMuted(muted);
+    this.ytSync.setMasterVolume(s.masterVolume, muted || s.musicMuted);
+    s.setSoundMuted(muted);
+  }
+
+  public setMusicMuted(muted: boolean): void {
+    const s = useGameStore.getState();
+    this.sound.setMusicMuted(muted);
+    this.ytSync.setMasterVolume(s.masterVolume, s.soundMuted || muted);
+    s.setMusicMuted(muted);
+  }
+
+  public open3DDjDeck(): void {
+    this.sound.unlock();
+    const check = this.canUseDjBooth(6.5);
+    if (!check.ok) {
+      if (check.reason) useGameStore.getState().showToast(check.reason, 3600);
+      return;
+    }
+    const store = useGameStore.getState();
+    store.setIsDjPanelOpen(false);
+    this.leaveActiveMode();
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.activeTableKind = 'dj_deck';
+    this.network.send({ type: 'dj_claim' });
+    for (const l of this.hudListeners) {
+      l.onTableBarChange?.({
+        kind: 'dj_deck',
+        title: '3D DJ Masası — Plakları sürükle (Scratch), pad ve sliderlara tıkla!',
+      });
+    }
+  }
+
+  public openDjPanelUI(): void {
+    this.sound.unlock();
+    const check = this.canUseDjBooth(6.5);
+    if (!check.ok) {
+      if (check.reason) useGameStore.getState().showToast(check.reason, 3600);
+      return;
+    }
+    if (document.pointerLockElement) document.exitPointerLock();
+    if (this.activeTableKind === 'dj_deck') {
+      this.activeTableKind = null;
+      for (const l of this.hudListeners) l.onTableBarChange?.(null);
+    }
+    const store = useGameStore.getState();
+    if (!store.djState.activeDjId) {
+      this.network.send({ type: 'dj_claim' });
+    }
+    store.setIsDjPanelOpen(true);
+  }
+
+  public djClaim(): void {
+    this.sound.unlock();
+    const check = this.canUseDjBooth(6.5);
+    if (!check.ok) {
+      if (check.reason) useGameStore.getState().showToast(check.reason, 3600);
+      return;
+    }
+    this.network.send({ type: 'dj_claim' });
+  }
+
+  public djRelease(): void {
+    this.network.send({ type: 'dj_release' });
+  }
+
+  public djUpdate(patch: Partial<import('@nilfcon/shared').DJState>): void {
+    this.sound.unlock();
+    this.ensureDjOrWarn(() => {
+      this.network.send({ type: 'dj_update', patch });
+    });
+  }
+
+  public djTriggerPad(padIndex: number): void {
+    this.sound.unlock();
+    this.ensureDjOrWarn(() => {
+      this.ytSync.duckTemporarily(padIndex === 14 ? 900 : padIndex === 6 || padIndex === 12 ? 680 : 320, 0.28);
+      this.sound.triggerDjPad(padIndex);
+      this.djStage.triggerPadPulse(padIndex);
+      this.djDeck.triggerPadVisual(padIndex);
+      this.network.send({ type: 'dj_pad', padIndex });
+    });
+  }
+
+  public djTriggerScratch(): void {
+    this.sound.unlock();
+    this.ensureDjOrWarn(() => {
+      this.ytSync.triggerScratch('wikki');
+      this.sound.playVinylScratch('wikki', 1.25);
+      this.djDeck.triggerScratchVisual('left');
+      this.djDeck.triggerScratchVisual('right');
+      this.djStage.triggerPadPulse(15);
+      this.network.send({ type: 'dj_pad', padIndex: 15 });
+    });
   }
 
   public setMobileMove(input: MobileMoveInput): void {
@@ -1300,7 +1552,7 @@ export class WorldOrchestrator {
   public applyMobileLook(dx: number, dy: number): void {
     if (this.getInputOwner() !== 'world') return;
     this.lookYaw -= dx * 0.0055;
-    this.lookPitch = Math.max(-0.25, Math.min(1.08, this.lookPitch + dy * 0.0045));
+    this.lookPitch = Math.max(-1.32, Math.min(1.12, this.lookPitch + dy * 0.0045));
   }
 
   public triggerJump(): void {
@@ -1324,12 +1576,13 @@ export class WorldOrchestrator {
   }
 
   private findBest3DAnchor(): string | null {
-    const camDir = new THREE.Vector3();
-    this.engine.camera.getWorldDirection(camDir);
+    this.engine.camera.getWorldDirection(this.tmpLookAt);
+    const camDir = this.tmpLookAt;
     let bestId: string | null = null;
     let bestScore = Infinity;
 
     for (const a of this.currentAnchors) {
+      if (this.sittingBenchId && a.id === this.sittingBenchId) continue;
       const dx = a.position.x - this.playerPos.x;
       const dz = a.position.z - this.playerPos.z;
       const dist = Math.hypot(dx, dz);
@@ -1412,14 +1665,7 @@ export class WorldOrchestrator {
       return;
     }
     if (id === 'dj_deck') {
-      this.activeTableKind = 'dj_deck';
-      this.network.send({ type: 'dj_claim' });
-      for (const l of this.hudListeners) {
-        l.onTableBarChange?.({
-          kind: 'dj_deck',
-          title: '3D DJ Masası — Kontrol etmek için plak, pad ve butonlara tıkla!',
-        });
-      }
+      this.open3DDjDeck();
       return;
     }
     if (id === 'venue_iceskating') {
@@ -1882,6 +2128,7 @@ export class WorldOrchestrator {
         store.avatarModalOpen ||
         store.settingsOpen ||
         store.directorOpen ||
+        store.isDjPanelOpen ||
         store.activeGameModal !== null
       ) {
         store.closeAllOverlays();
@@ -2027,7 +2274,7 @@ export class WorldOrchestrator {
 
     if (this.pointerLocked) {
       this.lookYaw -= e.movementX * 0.0028;
-      this.lookPitch = Math.max(-0.25, Math.min(1.08, this.lookPitch + e.movementY * 0.0024));
+      this.lookPitch = Math.max(-1.32, Math.min(1.12, this.lookPitch + e.movementY * 0.0024));
       return;
     }
     if (!this.isPointerDragging) return;
@@ -2036,7 +2283,7 @@ export class WorldOrchestrator {
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.lookYaw -= dx * 0.0052;
-    this.lookPitch = Math.max(-0.25, Math.min(1.08, this.lookPitch + dy * 0.0044));
+    this.lookPitch = Math.max(-1.32, Math.min(1.12, this.lookPitch + dy * 0.0044));
   }
 
   private handlePointerUp(e?: PointerEvent): void {
@@ -2061,6 +2308,10 @@ export class WorldOrchestrator {
 
   private handleResize(): void {
     this.engine.resize();
+    const rect = this.engine.getCanvas().getBoundingClientRect();
+    this.viewportW = rect.width || window.innerWidth;
+    this.viewportH = rect.height || window.innerHeight;
+    this.lobbyBackdropRendered = false;
     useGameStore.getState().setIsMobile(detectIsMobile());
   }
 
@@ -2077,29 +2328,86 @@ export class WorldOrchestrator {
     const store = useGameStore.getState();
     const serverNowMs = this.network.getServerNowMs();
 
-    // Update sky with player-following 2048px shadows!
+    // While on the login lobby screen, render a single crisp static backdrop frame and stay idle
+    // so the LandingLobby 3D Avatar Studio has 100% of GPU/CPU with zero dual-WebGL lag!
+    if (!store.isAuthenticated) {
+      this.labels.setVisible(false);
+      if (!this.lobbyBackdropRendered) {
+        this.lobbyBackdropRendered = true;
+        const solar = this.sky.update(serverNowMs, dt, store.solarState.hourOverride, {
+          x: this.playerPos.x,
+          z: this.playerPos.z,
+        });
+        this.terrain.update(this.elapsedTime, solar.nightFactor);
+        this.tower.update(dt, serverNowMs, solar.nightFactor, false);
+        this.engine.camera.position.set(18, 15.5, 42);
+        this.engine.camera.lookAt(0, 5.2, -16);
+        this.engine.renderer.shadowMap.needsUpdate = true;
+        this.engine.render(dt);
+      }
+      return;
+    }
+    this.lobbyBackdropRendered = false;
+
+    // Update sky with player-following shadows (every-frame smooth shadow pass, zero periodic 120ms spike!)
     const solar = this.sky.update(serverNowMs, dt, store.solarState.hourOverride, {
       x: this.playerPos.x,
       z: this.playerPos.z,
     });
+
+    // Update fixed 8-light PointLight pool (~6 Hz) without ever changing NUM_POINT_LIGHTS (zero shader stutter!)
+    this.lightCullTimer += dt;
+    if (this.lightCullTimer >= 0.16 && this.pooledPointLights.length > 0) {
+      this.lightCullTimer = 0;
+      const px = this.playerPos.x;
+      const pz = this.playerPos.z;
+      const ranked: { idx: number; d2: number }[] = [];
+      for (let i = 0; i < this.staticLightSources.length; i++) {
+        const src = this.staticLightSources[i];
+        const dx = src.worldPos.x - px;
+        const dz = src.worldPos.z - pz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 <= src.maxRangeSq) {
+          ranked.push({ idx: i, d2 });
+        }
+      }
+      if (ranked.length > this.pooledPointLights.length) {
+        ranked.sort((a, b) => a.d2 - b.d2);
+      }
+      for (let i = 0; i < this.pooledPointLights.length; i++) {
+        const pl = this.pooledPointLights[i];
+        if (i < ranked.length) {
+          const src = this.staticLightSources[ranked[i].idx];
+          pl.position.copy(src.worldPos);
+          pl.color.copy(src.color);
+          pl.intensity = src.intensity;
+          pl.distance = src.distance;
+          pl.decay = src.decay;
+        } else {
+          pl.intensity = 0;
+        }
+      }
+    }
 
     if (this.isCelebrating && nowPerf > this.celebrationEndsAtMs) this.isCelebrating = false;
 
     this.terrain.update(this.elapsedTime, solar.nightFactor);
     this.tower.update(dt, serverNowMs, solar.nightFactor, this.isCelebrating || store.isNewYear);
 
-    const djDist = this.playerPos.distanceTo(
-      new THREE.Vector3(VENUES.dj_stage.center.x, 0, VENUES.dj_stage.center.z)
-    );
+    const djDist = this.playerPos.distanceTo(this.djStagePos);
     this.sound.setDjListenerDistance(djDist);
     this.ytSync.setListenerDistance(djDist);
 
-    const eqBands =
-      store.djState.mode === 'youtube' && store.djState.isPlaying
-        ? Array.from({ length: 16 }, (_, i) =>
-            Math.min(1, Math.max(0.1, this.ytSync.getEnergyEstimate() * (0.6 + 0.4 * Math.sin(this.elapsedTime * 6 + i))))
-          )
-        : this.sound.getFrequencyBands(16);
+    let eqBands: number[];
+    if (store.djState.mode === 'youtube' && store.djState.isPlaying) {
+      const energy = this.ytSync.getEnergyEstimate();
+      for (let i = 0; i < 16; i++) {
+        this.eqBandsBuf[i] = Math.min(1, Math.max(0.1, energy * (0.6 + 0.4 * Math.sin(this.elapsedTime * 6 + i))));
+      }
+      eqBands = this.eqBandsBuf;
+    } else {
+      eqBands = this.sound.getFrequencyBands(16);
+    }
 
     this.venues.update(dt, this.elapsedTime, solar.nightFactor, eqBands, store.djState.strobeActive);
     this.djStage.update(dt, this.elapsedTime, store.djState);
@@ -2110,8 +2418,8 @@ export class WorldOrchestrator {
     this.itemEffects.update(dt);
     this.fireworks.update(dt, this.elapsedTime, this.engine.camera.position);
 
-    // Festive social world systems
-    const allPlayers = Object.values(store.players);
+    // Festive social world systems (use cached latestPlayersList — zero per-frame Object.values allocation!)
+    const allPlayers = this.latestPlayersList;
     this.wishLanterns.update(dt, this.elapsedTime);
     this.chainHalay.update(dt, this.elapsedTime, store.djState.bpm, allPlayers);
     this.raffle.update(dt, this.elapsedTime);
@@ -2120,7 +2428,9 @@ export class WorldOrchestrator {
     this.scoreboards.update(dt, this.elapsedTime);
     this.newYearBell.update(dt, this.elapsedTime);
     this.peeStream.update(dt, getTerrainHeight);
-    this.fireJam.update(dt, serverNowMs, 1, this.sound);
+    // Theme acoustic jam automatically pauses when Music is muted OR whenever DJ plays a song!
+    const playThemeMusic = !store.musicMuted && !store.soundMuted && !store.djState.isPlaying;
+    this.fireJam.update(dt, serverNowMs, playThemeMusic ? 1 : 0, this.sound);
 
     // Hold-to-pee stream emission + network broadcast
     if (this.isPeeing && store.isAuthenticated && this.getInputOwner() === 'world') {
@@ -2157,16 +2467,6 @@ export class WorldOrchestrator {
       }
     }
 
-    if (!store.isAuthenticated) {
-      this.labels.setVisible(false);
-      const a = this.elapsedTime * 0.08;
-      const r = 46;
-      this.engine.camera.position.set(Math.sin(a) * r, 15.5, Math.cos(a) * r - 4);
-      this.engine.camera.lookAt(0, 5.2, -16);
-      this.engine.render(dt);
-      return;
-    }
-
     // Active 3D table game cameras vs free movement
     if (this.activeTableKind === 'kahvehane') {
       this.kahvehane3D.update(dt, this.engine.camera);
@@ -2176,6 +2476,15 @@ export class WorldOrchestrator {
       this.labels.setVisible(false);
     } else if (this.activeTableKind === 'fairground') {
       this.fairground3D.update(dt, this.engine.camera);
+      this.labels.setVisible(false);
+    } else if (this.activeTableKind === 'dj_deck') {
+      // Frame the entire 3D DJ Desk right in front of the player's camera!
+      const anchor = this.djDeck.getDeckAnchor();
+      this.tmpCamPos.set(anchor.x, anchor.y + 1.55, anchor.z + 2.85);
+      this.tmpLookAt.set(anchor.x, anchor.y - 0.15, anchor.z - 0.05);
+      const camAlpha = 1 - Math.exp(-10 * dt);
+      this.engine.camera.position.lerp(this.tmpCamPos, camAlpha);
+      this.engine.camera.lookAt(this.tmpLookAt);
       this.labels.setVisible(false);
     } else {
       // Regular world / 3D minigames
@@ -2227,7 +2536,7 @@ export class WorldOrchestrator {
             serverNowMs,
             { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
             this.lookYaw,
-            Math.max(-0.25, 0.28 - this.lookPitch * 0.65),
+            Math.max(-0.85, Math.min(1.05, 0.12 - this.lookPitch * 0.85)),
             this.engine.camera
           );
           if (emitHud) {
@@ -2256,15 +2565,41 @@ export class WorldOrchestrator {
         const targetX = this.playerPos.x + (shake ? shake.x : 0);
         const targetY = this.playerPos.y + 1.45 + (shake ? shake.y : 0);
         const targetZ = this.playerPos.z + (shake ? shake.z : 0);
+        const sinY = Math.sin(this.lookYaw);
+        const cosY = Math.cos(this.lookYaw);
         const cosP = Math.cos(this.lookPitch);
         const sinP = Math.sin(this.lookPitch);
-        const cx = targetX - Math.sin(this.lookYaw) * cosP * this.orbitDistance;
-        const cy = Math.max(0.8, targetY + sinP * this.orbitDistance);
-        const cz = targetZ - Math.cos(this.lookYaw) * cosP * this.orbitDistance;
-        this.engine.camera.position.lerp(new THREE.Vector3(cx, cy, cz), Math.min(1, dt * 10));
-        this.engine.camera.lookAt(targetX, targetY, targetZ);
-        this.engine.camera.fov = THREE.MathUtils.lerp(this.engine.camera.fov, store.zoomFov, dt * 8);
-        this.engine.camera.updateProjectionMatrix();
+
+        const camAlpha = 1 - Math.exp(-14 * dt);
+        if (this.lookPitch < 0) {
+          // Looking UP into the sky/aurora/tower: keep camera above ground and tilt view upward smoothly
+          const upT = Math.min(1, -this.lookPitch / 1.25);
+          const effDist = Math.max(2.6, this.orbitDistance * (1 - upT * 0.42));
+          const cx = targetX - sinY * cosP * effDist;
+          const cy = Math.max(this.playerPos.y + 0.55, targetY + sinP * effDist);
+          const cz = targetZ - cosY * cosP * effDist;
+          this.tmpCamPos.set(cx, cy, cz);
+          this.engine.camera.position.lerp(this.tmpCamPos, camAlpha);
+          const lookDist = 18;
+          this.tmpLookAt.set(
+            targetX + sinY * cosP * lookDist,
+            targetY - sinP * lookDist,
+            targetZ + cosY * cosP * lookDist
+          );
+          this.engine.camera.lookAt(this.tmpLookAt);
+        } else {
+          const cx = targetX - sinY * cosP * this.orbitDistance;
+          const cy = Math.max(0.8, targetY + sinP * this.orbitDistance);
+          const cz = targetZ - cosY * cosP * this.orbitDistance;
+          this.tmpCamPos.set(cx, cy, cz);
+          this.engine.camera.position.lerp(this.tmpCamPos, camAlpha);
+          this.engine.camera.lookAt(targetX, targetY, targetZ);
+        }
+        const fovAlpha = 1 - Math.exp(-10 * dt);
+        if (Math.abs(this.engine.camera.fov - store.zoomFov) > 0.05) {
+          this.engine.camera.fov = THREE.MathUtils.lerp(this.engine.camera.fov, store.zoomFov, fovAlpha);
+          this.engine.camera.updateProjectionMatrix();
+        }
       } else {
         this.cameraStudio.update(
           dt,
@@ -2276,12 +2611,11 @@ export class WorldOrchestrator {
         );
       }
 
-      // Diegetic floating 3D world labels (shown cleanly on both desktop and mobile!)
+      // Diegetic floating 3D world labels (use cached viewport size — zero per-frame getBoundingClientRect reflow!)
       const showLabels = this.getInputOwner() === 'world';
       this.labels.setVisible(showLabels);
       if (showLabels) {
-        const rect = this.engine.getCanvas().getBoundingClientRect();
-        this.labels.update(this.engine.camera, this.playerPos, rect.width, rect.height);
+        this.labels.update(this.engine.camera, this.playerPos, this.viewportW, this.viewportH, this.sittingBenchId);
         this.closestAnchorId = this.findBest3DAnchor() ?? this.labels.getClosestId();
       }
     }
@@ -2328,25 +2662,50 @@ export class WorldOrchestrator {
     }
 
     this.uiSyncTimer += dt;
-    if (this.uiSyncTimer >= 0.25) {
+    if (this.uiSyncTimer >= 0.45) {
       this.uiSyncTimer = 0;
       const snap = getCountdownSnapshot(serverNowMs);
-      store.setSolarState({
-        phaseLabel: solar.phaseLabel,
-        isDaylight: solar.isDaylight,
-        turkeyClockText: snap.turkeyClockText,
-      });
-      store.setFps(this.engine.getFps());
+      if (solar.phaseLabel !== this.lastUiPhase || snap.turkeyClockText !== this.lastUiClock) {
+        this.lastUiPhase = solar.phaseLabel;
+        this.lastUiClock = snap.turkeyClockText;
+        store.setSolarState({
+          phaseLabel: solar.phaseLabel,
+          isDaylight: solar.isDaylight,
+          turkeyClockText: snap.turkeyClockText,
+        });
+      }
+      const nextFps = this.engine.getFps();
+      if (nextFps !== this.lastUiFps) {
+        this.lastUiFps = nextFps;
+        store.setFps(nextFps);
+      }
       if (this.cameraStudio.isRecording()) {
         store.setRecordingSec(this.cameraStudio.getRecordingDurationSec());
       }
-      store.setActiveVenue(djDist < 20 ? 'dj_stage' : 'plaza');
+      const nextVenue = djDist < 20 ? 'dj_stage' : 'plaza';
+      if (nextVenue !== this.lastUiVenue) {
+        this.lastUiVenue = nextVenue;
+        store.setActiveVenue(nextVenue);
+      }
+      const nearDeck = this.isVeryNearDjDeck(6.5);
+      if (nearDeck !== store.nearDjDeck) {
+        store.setNearDjDeck(nearDeck);
+      }
+      if (store.isDjPanelOpen && (!this.isVeryNearDjDeck(7.8) || (store.djState.activeDjId && store.djState.activeDjId !== store.playerId))) {
+        store.setIsDjPanelOpen(false);
+      }
     }
 
     this.engine.render(dt);
   };
 
   private updateLocalPlayer(dt: number, nowPerf: number, serverNowMs: number): void {
+    // Prevent stuck movement keys if browser lost focus while W/A/S/D was held down
+    if (typeof document !== 'undefined' && !document.hasFocus()) {
+      if (this.keys.size > 0) this.keys.clear();
+      this.isPeeing = false;
+    }
+
     const owner = this.getInputOwner();
     const isFrozen = serverNowMs < this.frozenUntilMs;
     if (!isFrozen) this.localAvatar.setFrozen(false);
@@ -2359,6 +2718,10 @@ export class WorldOrchestrator {
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ -= 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
+
+    if (this.sittingBenchId && owner === 'world' && !isFrozen && Math.hypot(moveX, moveZ) > 0.15) {
+      this.sittingBenchId = null;
+    }
 
     if ((owner !== 'world' && owner !== 'snowball') || isFrozen || this.sittingBenchId) {
       moveX = 0;
@@ -2481,24 +2844,30 @@ export class WorldOrchestrator {
     const store = useGameStore.getState();
     const remotes = this.network.getInterpolatedPlayers(dt);
     const activeIds = new Set<string>();
+    this.remoteConfigCheckTimer += dt;
+    const checkAvatarDiff = this.remoteConfigCheckTimer >= 0.5;
+    if (checkAvatarDiff) this.remoteConfigCheckTimer = 0;
 
     for (const p of remotes) {
       if (p.id === store.playerId) continue;
       activeIds.add(p.id);
 
       let entry = this.remoteAvatars.get(p.id);
-      const cfgKey = JSON.stringify(p.avatar) + '|' + p.name;
       if (!entry) {
+        const cfgKey = JSON.stringify(p.avatar) + '|' + p.name;
         const mesh = new ChibiAvatarMesh(p.avatar);
         const nametag = new NametagSystem();
         nametag.attach(mesh.group, p.name, p.avatar.nametagColor, p.avatar.title);
         this.engine.scene.add(mesh.group);
         entry = { mesh, nametag, lastConfigKey: cfgKey };
         this.remoteAvatars.set(p.id, entry);
-      } else if (entry.lastConfigKey !== cfgKey) {
-        entry.mesh.updateConfig(p.avatar);
-        entry.nametag.updateTag(p.name, p.avatar.nametagColor, p.avatar.title);
-        entry.lastConfigKey = cfgKey;
+      } else if (checkAvatarDiff) {
+        const cfgKey = JSON.stringify(p.avatar) + '|' + p.name;
+        if (entry.lastConfigKey !== cfgKey) {
+          entry.mesh.updateConfig(p.avatar);
+          entry.nametag.updateTag(p.name, p.avatar.nametagColor, p.avatar.title);
+          entry.lastConfigKey = cfgKey;
+        }
       }
 
       entry.mesh.group.position.set(p.position.x, p.position.y, p.position.z);
@@ -2547,6 +2916,8 @@ export class WorldOrchestrator {
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
     window.removeEventListener('blur', this.onBlurBound);
+    window.removeEventListener('focus', this.onBlurBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     window.removeEventListener('nilfcon:dance', this.onDanceEventBound);
     window.removeEventListener('nilfcon:dj-takeover', this.onTakeoverEventBound);

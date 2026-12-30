@@ -152,10 +152,7 @@ export function detectIsMobile(): boolean {
 }
 
 export function detectDefaultQuality(): QualityPreset {
-  if (typeof window === 'undefined') return 'balanced';
-  if (detectIsMobile()) return 'balanced';
-  const cores = navigator.hardwareConcurrency ?? 4;
-  return cores >= 8 ? 'high' : 'balanced';
+  return 'balanced';
 }
 
 export class EngineCore {
@@ -193,13 +190,13 @@ export class EngineCore {
     this.renderer = new THREE.WebGLRenderer({
       antialias: !detectIsMobile(),
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true, // Needed for instant group photo / snapshot PNG
+      preserveDrawingBuffer: false, // Prevents per-frame ANGLE framebuffer copy judder (snapshot renders on demand)
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = true;
     this.renderer.info.autoReset = true;
 
@@ -234,10 +231,10 @@ export class EngineCore {
       if (useBloom) {
         this.bloomEffect = new BloomEffect({
           mipmapBlur: true,
-          resolutionScale: 0.5,
-          luminanceThreshold: 1.05,
-          luminanceSmoothing: 0.12,
-          intensity: 0.42,
+          resolutionScale: 0.35,
+          luminanceThreshold: 1.08,
+          luminanceSmoothing: 0.14,
+          intensity: 0.38,
         });
         effects.push(this.bloomEffect);
       }
@@ -260,29 +257,30 @@ export class EngineCore {
     const isMobile = detectIsMobile();
 
     if (preset === 'ultra') {
-      this.maxDprCap = Math.min(window.devicePixelRatio || 1, 2);
+      this.maxDprCap = Math.min(window.devicePixelRatio || 1, 1.75);
       this.minDprCap = Math.min(this.maxDprCap, 1.0);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.setupPostProcessing(true, true);
     } else if (preset === 'high') {
-      this.maxDprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 1.75);
-      this.minDprCap = Math.min(this.maxDprCap, 0.9);
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      this.setupPostProcessing(true, !isMobile);
-    } else if (preset === 'balanced') {
       this.maxDprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5);
       this.minDprCap = Math.min(this.maxDprCap, 0.85);
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      this.setupPostProcessing(!isMobile, false);
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.setupPostProcessing(true, false);
+    } else if (preset === 'balanced') {
+      this.maxDprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.0 : 1.25);
+      this.minDprCap = Math.min(this.maxDprCap, 0.75);
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.setupPostProcessing(false, false);
     } else {
-      this.maxDprCap = 1.0;
-      this.minDprCap = 0.75;
+      this.maxDprCap = 0.9;
+      this.minDprCap = 0.7;
       this.renderer.shadowMap.enabled = false;
       this.setupPostProcessing(false, false);
     }
+    this.renderer.shadowMap.needsUpdate = true;
 
     this.dprCap = this.maxDprCap;
     this.scaleDownHold = 0;
@@ -326,28 +324,27 @@ export class EngineCore {
       this.fpsWarmupFrames++;
       this.currentFps = Math.round(this.smoothedFps);
 
-      // Hysteresis-based dynamic resolution scaling targeting smooth 60 FPS
-      // Deadband [48..57] FPS prevents oscillation between resolution steps.
+      // Hysteresis-based dynamic resolution scaling (only triggers on sustained low FPS < 36 so high-FPS GPUs never stall from canvas resize)
       if (this.scaleCooldown > 0) {
         this.scaleCooldown = Math.max(0, this.scaleCooldown - dt);
-      } else if (this.fpsWarmupFrames >= 20) {
+      } else if (this.fpsWarmupFrames >= 45) {
         let nextDpr = this.dprCap;
-        if (this.smoothedFps < 48 && this.dprCap > this.minDprCap + 0.005) {
+        if (this.smoothedFps < 36 && this.dprCap > this.minDprCap + 0.005) {
           this.scaleDownHold += dt;
           this.scaleUpHold = 0;
-          if (this.scaleDownHold >= 2.0) {
-            const step = this.smoothedFps < 34 ? 0.15 : 0.08;
+          if (this.scaleDownHold >= 3.0) {
+            const step = this.smoothedFps < 26 ? 0.15 : 0.08;
             nextDpr = Math.max(this.minDprCap, Math.round((this.dprCap - step) * 100) / 100);
             this.scaleDownHold = 0;
-            this.scaleCooldown = 2.5;
+            this.scaleCooldown = 4.0;
           }
-        } else if (this.smoothedFps >= 57 && this.dprCap < this.maxDprCap - 0.005) {
+        } else if (this.smoothedFps >= 58 && this.dprCap < this.maxDprCap - 0.005) {
           this.scaleUpHold += dt;
           this.scaleDownHold = 0;
-          if (this.scaleUpHold >= 4.0) {
+          if (this.scaleUpHold >= 5.0) {
             nextDpr = Math.min(this.maxDprCap, Math.round((this.dprCap + 0.05) * 100) / 100);
             this.scaleUpHold = 0;
-            this.scaleCooldown = 3.5;
+            this.scaleCooldown = 5.0;
           }
         } else {
           this.scaleDownHold = Math.max(0, this.scaleDownHold - dt * 0.5);

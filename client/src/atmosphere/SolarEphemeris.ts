@@ -231,11 +231,11 @@ export function computeSolarState(
     sunColor = lerpHex(sunColor, '#A7C3E8', (nightFactor - 0.85) / 0.15);
   }
 
-  let ambientColor = lerpHex('#334766', '#8DAAC8', smoothstep(-10, 14, altitudeDeg));
-  ambientColor = lerpHex(ambientColor, '#9E7466', sunsetFactor * 0.45);
+  let ambientColor = lerpHex('#5D79A0', '#A3C0DE', smoothstep(-10, 14, altitudeDeg));
+  ambientColor = lerpHex(ambientColor, '#B08575', sunsetFactor * 0.45);
 
-  let fogColor = lerpHex('#121E32', '#9DBAD4', smoothstep(-10, 16, altitudeDeg));
-  fogColor = lerpHex(fogColor, '#966865', sunsetFactor * 0.5);
+  let fogColor = lerpHex('#1C2D46', '#A7C3DD', smoothstep(-10, 16, altitudeDeg));
+  fogColor = lerpHex(fogColor, '#9E716E', sunsetFactor * 0.5);
 
   let phaseLabel: string;
   if (altitudeDeg < -12) {

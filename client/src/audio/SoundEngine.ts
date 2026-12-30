@@ -107,12 +107,19 @@ export class SoundEngine {
   private djHighPass: BiquadFilterNode | null = null;
   private djSpatialGain: GainNode | null = null;
   private djAnalyser: AnalyserNode | null = null;
+  private djMusicDuckGain: GainNode | null = null;
+  private djCaptureNode: ScriptProcessorNode | null = null;
+  private djSilentSink: GainNode | null = null;
+  private djRingBuffer: Float32Array | null = null;
+  private djRingWritePos = 0;
+  private djRingFilled = 0;
   private recordDest: MediaStreamAudioDestinationNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private freqData: Uint8Array<ArrayBuffer> | null = null;
 
   private masterVolume = 0.8;
   private muted = false;
+  private musicMuted = false;
   private djDistance = 24;
   private djState: DJState = { ...DEFAULT_DJ_STATE };
 
@@ -139,7 +146,7 @@ export class SoundEngine {
   }
 
   private shouldRunDjSynth(): boolean {
-    return this.djState.isPlaying && this.djState.mode !== 'youtube';
+    return this.djState.isPlaying && this.djState.mode !== 'youtube' && !this.musicMuted && !this.muted;
   }
 
   private startScheduler(): void {
@@ -153,6 +160,15 @@ export class SoundEngine {
       window.clearInterval(this.schedulerTimer);
       this.schedulerTimer = null;
     }
+    if (this.djCaptureNode) {
+      try {
+        this.djCaptureNode.disconnect();
+      } catch {}
+      this.djCaptureNode = null;
+    }
+    this.djSilentSink = null;
+    this.djRingBuffer = null;
+    this.djMusicDuckGain = null;
     if (this.ctx) {
       this.nextStepTime = this.ctx.currentTime + 0.05;
     }
@@ -195,13 +211,15 @@ export class SoundEngine {
     sfxGain.gain.value = 0.9;
     sfxGain.connect(masterGain);
 
-    // DJ chain: DeckA + DeckB -> Volume -> LP -> HP -> Spatial -> Analyser -> Master
-    // One-shot FX pads bypass synth volume gate via djPadGain so pads work in YouTube mode & when paused.
+    // DJ chain: DeckA + DeckB -> Volume -> LP -> HP -> MusicDuck -> Spatial -> Analyser -> Master
+    // One-shot FX pads & real turntable scratch route via boosted djPadGain (> music level!)
     const djDeckAGain = ctx.createGain();
     const djDeckBGain = ctx.createGain();
     const djVolumeGain = ctx.createGain();
+    const djMusicDuckGain = ctx.createGain();
+    djMusicDuckGain.gain.value = 1.0;
     const djPadGain = ctx.createGain();
-    djPadGain.gain.value = 0.65;
+    djPadGain.gain.value = 1.35;
     const djLowPass = ctx.createBiquadFilter();
     djLowPass.type = 'lowpass';
     djLowPass.Q.value = 1.2;
@@ -219,10 +237,45 @@ export class SoundEngine {
     djDeckBGain.connect(djVolumeGain);
     djVolumeGain.connect(djLowPass);
     djLowPass.connect(djHighPass);
-    djHighPass.connect(djSpatialGain);
+    djHighPass.connect(djMusicDuckGain);
+    djMusicDuckGain.connect(djSpatialGain);
     djPadGain.connect(djSpatialGain);
     djSpatialGain.connect(djAnalyser);
     djAnalyser.connect(masterGain);
+
+    // Live 1.5s rolling PCM ring buffer tapping the ACTUAL playing DJ music so scratch scrubs real track audio!
+    const ringLen = Math.floor(ctx.sampleRate * 1.5);
+    const ringBuf = new Float32Array(ringLen);
+    this.djRingBuffer = ringBuf;
+    this.djRingWritePos = 0;
+    this.djRingFilled = 0;
+    try {
+      const cap = ctx.createScriptProcessor(1024, 1, 1);
+      const sink = ctx.createGain();
+      sink.gain.value = 0;
+      cap.onaudioprocess = (ev) => {
+        const input = ev.inputBuffer.getChannelData(0);
+        const buf = this.djRingBuffer;
+        if (!buf) return;
+        const len = buf.length;
+        let wp = this.djRingWritePos;
+        for (let i = 0; i < input.length; i++) {
+          buf[wp] = input[i];
+          wp++;
+          if (wp >= len) wp = 0;
+        }
+        this.djRingWritePos = wp;
+        this.djRingFilled = Math.min(len, this.djRingFilled + input.length);
+      };
+      djHighPass.connect(cap);
+      cap.connect(sink);
+      sink.connect(ctx.destination);
+      this.djCaptureNode = cap;
+      this.djSilentSink = sink;
+    } catch {
+      this.djCaptureNode = null;
+      this.djSilentSink = null;
+    }
 
     this.masterGain = masterGain;
     this.compressor = compressor;
@@ -231,6 +284,7 @@ export class SoundEngine {
     this.djDeckAGain = djDeckAGain;
     this.djDeckBGain = djDeckBGain;
     this.djVolumeGain = djVolumeGain;
+    this.djMusicDuckGain = djMusicDuckGain;
     this.djPadGain = djPadGain;
     this.djLowPass = djLowPass;
     this.djHighPass = djHighPass;
@@ -285,6 +339,27 @@ export class SoundEngine {
     return this.muted;
   }
 
+  setMusicMuted(m: boolean): void {
+    this.musicMuted = m;
+    if (this.djCaptureNode) {
+      try {
+        this.djCaptureNode.disconnect();
+      } catch {}
+      this.djCaptureNode = null;
+    }
+    this.djSilentSink = null;
+    this.djRingBuffer = null;
+    this.djMusicDuckGain = null;
+    if (this.ctx) {
+      this.applyDjParamsImmediate();
+      this.syncSchedulerState();
+    }
+  }
+
+  isMusicMuted(): boolean {
+    return this.musicMuted;
+  }
+
   setDjListenerDistance(dist: number): void {
     this.djDistance = Math.max(0, dist);
     if (!this.djSpatialGain || !this.ctx) return;
@@ -308,10 +383,10 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     const synthActive = this.shouldRunDjSynth();
 
-    // Update FX pad bus so manual one-shot pad hits stay responsive in YouTube mode & when paused
+    // Keep FX pad & scratch bus noticeably LOUDER than the background track
     if (this.djPadGain) {
-      const padVol = Math.max(0.35, Math.min(1, Number.isFinite(this.djState.volume) ? this.djState.volume : 0.65)) * 0.72;
-      this.djPadGain.gain.setTargetAtTime(padVol, now, 0.04);
+      const baseVol = Math.max(0.55, Math.min(1, Number.isFinite(this.djState.volume) ? this.djState.volume : 0.75));
+      this.djPadGain.gain.setTargetAtTime(baseVol * 1.45, now, 0.04);
     }
 
     if (!synthActive) {
@@ -331,7 +406,7 @@ export class SoundEngine {
     const deckB = cf >= 0 ? 1 : Math.max(0.2, 1 + cf * 0.8);
     this.djDeckAGain.gain.setTargetAtTime(deckA, now, 0.05);
     this.djDeckBGain.gain.setTargetAtTime(deckB, now, 0.05);
-    this.djVolumeGain.gain.setTargetAtTime(this.djState.volume * 0.6, now, 0.06);
+    this.djVolumeGain.gain.setTargetAtTime(this.djState.volume * 0.48, now, 0.06);
     this.djLowPass.frequency.setTargetAtTime(Math.max(250, Math.min(18000, this.djState.lowPassHz)), now, 0.06);
     this.djHighPass.frequency.setTargetAtTime(Math.max(20, Math.min(2500, this.djState.highPassHz)), now, 0.06);
   }
@@ -398,6 +473,17 @@ export class SoundEngine {
     return out;
   }
 
+  private duckDjMusic(durationSec: number, floorRatio = 0.25): void {
+    if (!this.ctx || !this.djMusicDuckGain) return;
+    const now = this.ctx.currentTime;
+    const g = this.djMusicDuckGain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(Math.max(0.02, g.value), now);
+    g.linearRampToValueAtTime(Math.max(0.02, floorRatio), now + 0.015);
+    g.setValueAtTime(Math.max(0.02, floorRatio), now + Math.max(0.06, durationSec - 0.07));
+    g.linearRampToValueAtTime(1.0, now + durationSec);
+  }
+
   triggerDjPad(index: number): void {
     const ctx = this.ensureReady();
     if (!ctx || !this.djAnalyser) return;
@@ -405,42 +491,48 @@ export class SoundEngine {
     const target = this.djPadGain ?? this.sfxGain ?? ctx.destination;
     const pad = ((Math.floor(index) % 16) + 16) % 16;
 
+    // Briefly duck music so every club FX pad cuts cleanly ABOVE the track!
+    if (pad !== 15) {
+      const duckDur = pad === 14 ? 0.9 : pad === 6 || pad === 12 ? 0.72 : 0.3;
+      this.duckDjMusic(duckDur, 0.36);
+    }
+
     switch (pad) {
       case 0:
-        this.synthKick(t, target, 0.9);
+        this.synthKick(t, target, 1.15);
         break;
       case 1:
-        this.synthSnare(t, target, 0.6);
+        this.synthSnare(t, target, 0.85);
         break;
       case 2:
-        this.synthHat(t, target, 0.35, false);
+        this.synthHat(t, target, 0.68, false);
         break;
       case 3:
-        this.synthHat(t, target, 0.35, true);
+        this.synthHat(t, target, 0.68, true);
         break;
       case 4:
-        this.synthClap(t, target, 0.55);
+        this.synthClap(t, target, 0.95);
         break;
       case 5:
-        this.synthDarbuka('tek', t, target, 0.55);
+        this.synthDarbuka('tek', t, target, 0.95);
         break;
       case 6:
         this.synthSubDrop(t, target);
         break;
       case 7:
-        this.synthBass(t, 45, 0.25, target, true);
+        this.synthBass(t, 45, 0.28, target, true);
         break;
       case 8:
-        this.synthPadChord(t, [60, 64, 67, 71], 0.65, target, 0.18);
+        this.synthPadChord(t, [60, 64, 67, 71], 0.65, target, 0.32);
         break;
       case 9:
         this.synthBrassStab(t, target);
         break;
       case 10:
-        this.synthDarbuka('dum', t, target, 0.65);
+        this.synthDarbuka('dum', t, target, 1.05);
         break;
       case 11:
-        this.synthBell(t, 1046, 0.45, target, 0.25);
+        this.synthBell(t, 1046, 0.45, target, 0.4);
         break;
       case 12:
         this.synthAirhorn(t, target);
@@ -452,8 +544,160 @@ export class SoundEngine {
         this.synthRiser(t, target);
         break;
       case 15:
-        this.synthNoiseBurst(t, 0.55, 1600, 0.28, target);
+        this.playVinylScratch('wikki');
         break;
+    }
+  }
+
+  /**
+   * Real turntable scratch: grabs the ACTUAL last 0.42s of playing DJ audio from the live ring buffer,
+   * ducks the live groove so the track genuinely pauses/cuts, and scrubs forward & REVERSED slices of
+   * the real song with authentic vinyl pitch-curves + stylus friction!
+   */
+  playVinylScratch(style: 'forward' | 'back' | 'wikki' = 'wikki', velocity = 1.0): void {
+    const ctx = this.ensureReady();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const dest = this.djPadGain ?? this.sfxGain ?? ctx.destination;
+    const vel = Math.max(0.65, Math.min(2.2, Number.isFinite(velocity) ? velocity : 1.0));
+
+    // Duck live DJ groove sharply so the song stops and yields to the scratched platter!
+    const totalDur = style === 'wikki' ? 0.42 : 0.17;
+    this.duckDjMusic(totalDur + 0.06, 0.04);
+
+    // Extract ACTUAL captured live DJ audio from the rolling ring buffer
+    const sliceSamples = Math.min(this.djRingFilled, Math.floor(ctx.sampleRate * 0.44));
+    let hasLiveMusic = false;
+    let fwdBuffer: AudioBuffer | null = null;
+    let revBuffer: AudioBuffer | null = null;
+
+    if (this.djRingBuffer && sliceSamples > 2048) {
+      const buf = this.djRingBuffer;
+      const len = buf.length;
+      const startPos = (this.djRingWritePos - sliceSamples + len) % len;
+      let peak = 0;
+      const tmp = new Float32Array(sliceSamples);
+      for (let i = 0; i < sliceSamples; i++) {
+        const s = buf[(startPos + i) % len];
+        tmp[i] = s;
+        const a = Math.abs(s);
+        if (a > peak) peak = a;
+      }
+
+      if (peak > 0.008) {
+        hasLiveMusic = true;
+        // Normalize captured track slice to punch loudly above normal track level
+        const norm = Math.min(3.2, 0.92 / peak);
+        fwdBuffer = ctx.createBuffer(1, sliceSamples, ctx.sampleRate);
+        revBuffer = ctx.createBuffer(1, sliceSamples, ctx.sampleRate);
+        const fData = fwdBuffer.getChannelData(0);
+        const rData = revBuffer.getChannelData(0);
+        for (let i = 0; i < sliceSamples; i++) {
+          const v = Math.max(-1, Math.min(1, tmp[i] * norm));
+          fData[i] = v;
+          rData[sliceSamples - 1 - i] = v;
+        }
+      }
+    }
+
+    const playRealSlice = (
+      audioBuf: AudioBuffer,
+      startTime: number,
+      dur: number,
+      rateStart: number,
+      rateEnd: number,
+      gainLevel: number
+    ) => {
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuf;
+      src.playbackRate.setValueAtTime(Math.max(0.35, rateStart), startTime);
+      src.playbackRate.exponentialRampToValueAtTime(Math.max(0.35, rateEnd), startTime + dur);
+
+      // Authentic club mixer DJ turntable resonant filter (mid-focused vinyl bite)
+      const peakEq = ctx.createBiquadFilter();
+      peakEq.type = 'peaking';
+      peakEq.frequency.value = 1350;
+      peakEq.Q.value = 1.6;
+      peakEq.gain.value = 7.5;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 140;
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, startTime);
+      g.gain.linearRampToValueAtTime(gainLevel, startTime + 0.01);
+      g.gain.setValueAtTime(gainLevel, startTime + Math.max(0.015, dur - 0.02));
+      g.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+
+      src.connect(hp);
+      hp.connect(peakEq);
+      peakEq.connect(g);
+      g.connect(dest);
+      src.start(startTime, 0, Math.min(audioBuf.duration, dur * Math.max(rateStart, rateEnd) + 0.04));
+      src.stop(startTime + dur + 0.02);
+
+      // Subtle vinyl stylus needle friction texture layered lightly
+      this.synthNoiseBurst(startTime, dur * 0.7, 2400 * ((rateStart + rateEnd) * 0.5), 0.14, dest);
+    };
+
+    if (hasLiveMusic && fwdBuffer && revBuffer) {
+      if (style === 'forward') {
+        playRealSlice(fwdBuffer, t, 0.14, 1.85 * vel, 0.95 * vel, 1.35);
+      } else if (style === 'back') {
+        playRealSlice(revBuffer, t, 0.14, 1.75 * vel, 0.85 * vel, 1.35);
+      } else {
+        // Classic 3-stroke "baby scratch -> reverse pull -> forward drop" using the REAL song audio!
+        playRealSlice(fwdBuffer, t, 0.11, 1.75 * vel, 1.15 * vel, 1.35);
+        playRealSlice(revBuffer, t + 0.115, 0.115, 1.65 * vel, 0.9 * vel, 1.35);
+        playRealSlice(fwdBuffer, t + 0.235, 0.16, 2.05 * vel, 1.0, 1.4);
+      }
+      return;
+    }
+
+    // Fallback when YouTube mode is active (cross-origin PCM inaccessible):
+    // YouTubeAudioSync simultaneously seeks/whips the real YouTube audio while we layer tactile turntable groove friction!
+    const playStylusCut = (startTime: number, f0: number, f1: number, dur: number, vol: number) => {
+      const src = this.makeNoiseSource();
+      if (!src) return;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 5.5;
+      bp.frequency.setValueAtTime(f0, startTime);
+      bp.frequency.exponentialRampToValueAtTime(Math.max(180, f1), startTime + dur);
+
+      const body = ctx.createOscillator();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(f0 * 0.24, startTime);
+      body.frequency.exponentialRampToValueAtTime(Math.max(60, f1 * 0.24), startTime + dur);
+      const bodyG = ctx.createGain();
+      bodyG.gain.setValueAtTime(vol * 0.45, startTime);
+      bodyG.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, startTime);
+      g.gain.linearRampToValueAtTime(vol, startTime + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(dest);
+      body.connect(bodyG);
+      bodyG.connect(dest);
+
+      src.start(startTime, Math.random() * 0.4, dur + 0.02);
+      body.start(startTime);
+      body.stop(startTime + dur + 0.02);
+    };
+
+    if (style === 'forward') {
+      playStylusCut(t, 720, 2350 * vel, 0.11, 0.58);
+    } else if (style === 'back') {
+      playStylusCut(t, 2200 * vel, 620, 0.11, 0.58);
+    } else {
+      playStylusCut(t, 700, 2400, 0.09, 0.62);
+      playStylusCut(t + 0.1, 2300, 620, 0.095, 0.6);
+      playStylusCut(t + 0.205, 760, 2800, 0.12, 0.64);
     }
   }
 
@@ -702,6 +946,15 @@ export class SoundEngine {
   dispose(): void {
     this.disposed = true;
     this.stopScheduler();
+    if (this.djCaptureNode) {
+      try {
+        this.djCaptureNode.disconnect();
+      } catch {}
+      this.djCaptureNode = null;
+    }
+    this.djSilentSink = null;
+    this.djRingBuffer = null;
+    this.djMusicDuckGain = null;
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;
@@ -765,44 +1018,82 @@ export class SoundEngine {
 
   private synthKick(t: number, dest: AudioNode, gainVal: number): void {
     if (!this.ctx) return;
+    // Punchy club 909 kick: sub body + crisp beater click transient
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(145, t);
-    osc.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+    osc.frequency.setValueAtTime(168, t);
+    osc.frequency.exponentialRampToValueAtTime(44, t + 0.11);
+    osc.frequency.exponentialRampToValueAtTime(36, t + 0.26);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(gainVal, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
     osc.connect(g);
     g.connect(dest);
     osc.start(t);
-    osc.stop(t + 0.26);
+    osc.stop(t + 0.3);
+
+    // Beater click transient
+    const click = this.ctx.createOscillator();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(920, t);
+    click.frequency.exponentialRampToValueAtTime(160, t + 0.022);
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(gainVal * 0.45, t);
+    cg.gain.exponentialRampToValueAtTime(0.001, t + 0.026);
+    click.connect(cg);
+    cg.connect(dest);
+    click.start(t);
+    click.stop(t + 0.03);
   }
 
   private synthSnare(t: number, dest: AudioNode, gainVal: number): void {
     if (!this.ctx) return;
-    this.synthNoiseBurst(t, 0.16, 1850, gainVal, dest);
+    this.synthNoiseBurst(t, 0.18, 2200, gainVal * 0.95, dest);
+    this.synthNoiseBurst(t + 0.008, 0.12, 4600, gainVal * 0.45, dest);
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(210, t);
-    osc.frequency.exponentialRampToValueAtTime(110, t + 0.09);
+    osc.frequency.setValueAtTime(225, t);
+    osc.frequency.exponentialRampToValueAtTime(118, t + 0.085);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(gainVal * 0.65, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    g.gain.setValueAtTime(gainVal * 0.72, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
     osc.connect(g);
     g.connect(dest);
     osc.start(t);
-    osc.stop(t + 0.12);
+    osc.stop(t + 0.13);
   }
 
   private synthHat(t: number, dest: AudioNode, gainVal: number, open: boolean): void {
-    this.synthNoiseBurst(t, open ? 0.18 : 0.045, open ? 7200 : 8800, gainVal, dest);
+    if (!this.ctx) return;
+    const dur = open ? 0.24 : 0.05;
+    // Metallic 808/909 cymbal shimmer + filtered high-frequency air
+    const ratios = [1, 1.342, 1.618, 2.04];
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 6800;
+    const mg = this.ctx.createGain();
+    mg.gain.setValueAtTime(gainVal * 0.35, t);
+    mg.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    hp.connect(mg);
+    mg.connect(dest);
+    for (const r of ratios) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.value = 2850 * r;
+      osc.connect(hp);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+    this.synthNoiseBurst(t, dur, open ? 7600 : 9400, gainVal * 0.85, dest);
   }
 
   private synthClap(t: number, dest: AudioNode, gainVal: number): void {
-    for (let i = 0; i < 3; i++) {
-      this.synthNoiseBurst(t + i * 0.012, 0.06, 1600, gainVal * 0.7, dest);
+    // Realistic 4-tap studio handclap + warm club room tail
+    const taps = [0, 0.011, 0.022, 0.034];
+    for (const dt of taps) {
+      this.synthNoiseBurst(t + dt, 0.048, 1380 + dt * 9000, gainVal * 0.78, dest);
     }
-    this.synthNoiseBurst(t + 0.03, 0.18, 1900, gainVal * 0.55, dest);
+    this.synthNoiseBurst(t + 0.036, 0.24, 1850, gainVal * 0.65, dest);
   }
 
   private synthBass(t: number, midi: number, dur: number, dest: AudioNode, acid: boolean): void {
@@ -923,52 +1214,81 @@ export class SoundEngine {
 
   private synthSubDrop(t: number, dest: AudioNode): void {
     if (!this.ctx) return;
+    // Deep club 808 sub drop + warm second-harmonic chest punch
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(140, t);
-    osc.frequency.exponentialRampToValueAtTime(30, t + 0.9);
+    osc.frequency.setValueAtTime(125, t);
+    osc.frequency.exponentialRampToValueAtTime(29, t + 0.85);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.7, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
+    g.gain.setValueAtTime(1.05, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
     osc.connect(g);
     g.connect(dest);
     osc.start(t);
-    osc.stop(t + 1.05);
+    osc.stop(t + 1.0);
+
+    const harm = this.ctx.createOscillator();
+    harm.type = 'triangle';
+    harm.frequency.setValueAtTime(250, t);
+    harm.frequency.exponentialRampToValueAtTime(58, t + 0.45);
+    const hg = this.ctx.createGain();
+    hg.gain.setValueAtTime(0.32, t);
+    hg.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    harm.connect(hg);
+    hg.connect(dest);
+    harm.start(t);
+    harm.stop(t + 0.52);
   }
 
   private synthBrassStab(t: number, dest: AudioNode): void {
-    this.synthPadChord(t, [57, 61, 64, 69], 0.28, dest, 0.5);
+    this.synthPadChord(t, [57, 61, 64, 69], 0.3, dest, 0.65);
   }
 
   private synthAirhorn(t: number, dest: AudioNode): void {
     if (!this.ctx) return;
-    const freqs = [349, 440, 523];
-    for (const f of freqs) {
-      const osc = this.ctx.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(f, t);
-      const lp = this.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 1800;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.16, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
-      osc.connect(lp);
-      lp.connect(g);
-      g.connect(dest);
-      osc.start(t);
-      osc.stop(t + 0.68);
-    }
+    // Authentic club/reggae airhorn with pitch-up blast + brassy detune + dub echo slap!
+    const triggerHorn = (start: number, dur: number, amp: number) => {
+      const freqs = [392, 493.88, 587.33, 783.99];
+      for (let i = 0; i < freqs.length; i++) {
+        const osc = this.ctx!.createOscillator();
+        osc.type = 'sawtooth';
+        const f = freqs[i] * (1 + (i - 1.5) * 0.006);
+        osc.frequency.setValueAtTime(f * 0.92, start);
+        osc.frequency.exponentialRampToValueAtTime(f, start + 0.035);
+        osc.frequency.setValueAtTime(f, start + dur * 0.78);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.97, start + dur);
+
+        const bp = this.ctx!.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1450;
+        bp.Q.value = 0.9;
+
+        const g = this.ctx!.createGain();
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(amp, start + 0.018);
+        g.gain.setValueAtTime(amp * 0.9, start + dur * 0.72);
+        g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+
+        osc.connect(bp);
+        bp.connect(g);
+        g.connect(dest);
+        osc.start(start);
+        osc.stop(start + dur + 0.03);
+      }
+    };
+    triggerHorn(t, 0.42, 0.34);
+    // Subtle club dub echo bounce
+    triggerHorn(t + 0.24, 0.28, 0.14);
   }
 
   private synthLaser(t: number, dest: AudioNode): void {
     if (!this.ctx) return;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(1800, t);
-    osc.frequency.exponentialRampToValueAtTime(120, t + 0.28);
+    osc.frequency.setValueAtTime(1950, t);
+    osc.frequency.exponentialRampToValueAtTime(110, t + 0.28);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.24, t);
+    g.gain.setValueAtTime(0.42, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
     osc.connect(g);
     g.connect(dest);
@@ -978,21 +1298,41 @@ export class SoundEngine {
 
   private synthRiser(t: number, dest: AudioNode): void {
     if (!this.ctx) return;
+    // Club EDM tension riser: sweeping resonant white noise + rising siren synth + punchy drop hit
     const src = this.makeNoiseSource();
-    if (!src) return;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.Q.value = 3;
-    bp.frequency.setValueAtTime(240, t);
-    bp.frequency.exponentialRampToValueAtTime(4200, t + 0.85);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.02, t);
-    g.gain.linearRampToValueAtTime(0.32, t + 0.8);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.92);
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(dest);
-    src.start(t);
-    src.stop(t + 0.95);
+    if (src) {
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 3.8;
+      bp.frequency.setValueAtTime(220, t);
+      bp.frequency.exponentialRampToValueAtTime(5600, t + 0.85);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.04, t);
+      g.gain.linearRampToValueAtTime(0.68, t + 0.82);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.92);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(dest);
+      src.start(t);
+      src.stop(t + 0.95);
+    }
+
+    const siren = this.ctx.createOscillator();
+    siren.type = 'sawtooth';
+    siren.frequency.setValueAtTime(260, t);
+    siren.frequency.exponentialRampToValueAtTime(1480, t + 0.84);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(600, t);
+    lp.frequency.exponentialRampToValueAtTime(4200, t + 0.84);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.02, t);
+    sg.gain.linearRampToValueAtTime(0.32, t + 0.8);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.88);
+    siren.connect(lp);
+    lp.connect(sg);
+    sg.connect(dest);
+    siren.start(t);
+    siren.stop(t + 0.9);
   }
 }

@@ -88,14 +88,14 @@ export class CountdownTower {
     this.group.name = 'CountdownTower';
     this.group.position.set(TOWER_POSITION.x, TOWER_POSITION.y, TOWER_POSITION.z);
 
-    // Crisp 1024×540 dynamic 4-sided LED CanvasTexture
+    // Fast 512×270 dynamic 4-sided LED CanvasTexture (4x faster GPU upload per second, zero shadowBlur stall!)
     this.ledCanvas = document.createElement('canvas');
-    this.ledCanvas.width = SCREEN_PX_W;
-    this.ledCanvas.height = SCREEN_PX_H;
+    this.ledCanvas.width = SCREEN_PX_W / 2;
+    this.ledCanvas.height = SCREEN_PX_H / 2;
     this.ledCtx = this.ledCanvas.getContext('2d')!;
     this.ledTexture = new THREE.CanvasTexture(this.ledCanvas);
     this.ledTexture.colorSpace = THREE.SRGBColorSpace;
-    this.ledTexture.anisotropy = 8;
+    this.ledTexture.anisotropy = 4;
     this.textures.push(this.ledTexture);
 
     this.ledMaterial = this.trackMat(
@@ -1121,6 +1121,7 @@ export class CountdownTower {
     const ctx = this.ledCtx;
     const w = SCREEN_PX_W;
     const h = SCREEN_PX_H;
+    ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
     const celebrate = snapshot.isNewYear || isCelebrating;
 
     // Editorial Craft palette backdrop (#14171C, #1C2128, #F4EFE6, #D4A259, #2D5447, #C24136)
@@ -1180,10 +1181,7 @@ export class CountdownTower {
       ctx.restore();
 
       ctx.fillStyle = flash ? '#F4EFE6' : '#D4A259';
-      ctx.shadowColor = '#D4A259';
-      ctx.shadowBlur = 24;
       drawFittedText(ctx, 'MUTLU YILLAR NİLFCON 2027!', w / 2, h / 2 - 22, safeWidth, 74, 'bold', sansFont, 32);
-      ctx.shadowBlur = 0;
 
       ctx.fillStyle = 'rgba(212, 162, 89, 0.18)';
       drawRoundedRect(ctx, 220, h - 118, w - 440, 58, 12);
@@ -1233,8 +1231,6 @@ export class CountdownTower {
         : `${pad(snapshot.hours)} : ${pad(snapshot.minutes)} : ${pad(snapshot.seconds)}`;
       const labels = hasDays ? ['GÜN', 'SAAT', 'DAK', 'SAN'] : ['SAAT', 'DAK', 'SAN'];
 
-      ctx.shadowColor = snapshot.isFinalMinute ? '#C24136' : 'rgba(212, 162, 89, 0.65)';
-      ctx.shadowBlur = 20;
       ctx.fillStyle = snapshot.isFinalMinute ? '#FF9B8C' : '#F4EFE6';
       const usedPx = drawFittedText(
         ctx,
@@ -1247,7 +1243,6 @@ export class CountdownTower {
         monoFont,
         52
       );
-      ctx.shadowBlur = 0;
 
       // Measure actual digit string width to align GÜN / SAAT / DAK / SAN precisely
       ctx.font = `bold ${usedPx}px ${monoFont}`;

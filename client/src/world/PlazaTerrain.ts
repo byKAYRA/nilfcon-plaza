@@ -187,30 +187,6 @@ export class PlazaTerrain {
     return this.trackTex(tex);
   }
 
-  private createBeveledKerbGeometry(width: number, height: number, length: number): THREE.BufferGeometry {
-    const hw = width * 0.5;
-    const ch = Math.min(0.055, width * 0.2, height * 0.28);
-    const shape = new THREE.Shape();
-    shape.moveTo(-hw, 0);
-    shape.lineTo(hw, 0);
-    shape.lineTo(hw, height - ch);
-    shape.lineTo(hw - ch, height);
-    shape.lineTo(-hw + ch, height);
-    shape.lineTo(-hw, height - ch);
-    shape.closePath();
-
-    const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: length,
-      bevelEnabled: true,
-      bevelThickness: 0.025,
-      bevelSize: 0.022,
-      bevelSegments: 2,
-      curveSegments: 1,
-    });
-    geo.translate(0, 0, -length * 0.5);
-    return this.trackGeo(geo);
-  }
-
   private createScallopedConeGeometry(
     radius: number,
     height: number,
@@ -287,7 +263,7 @@ export class PlazaTerrain {
   }
 
   private buildSnowTerrain(): void {
-    const geo = this.trackGeo(new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, 144, 144));
+    const geo = this.trackGeo(new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, 72, 72));
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -332,13 +308,14 @@ export class PlazaTerrain {
       })
     );
 
-    // 1. Main central cobblestone plaza ring around pond
-    const ringGeo = this.trackGeo(new THREE.RingGeometry(POND_RADIUS - 0.15, MAIN_PLAZA_OUTER, 84, 2));
+    // 1. Main central stone/marble plaza ring around pond (calmer paving detail for smoother look & FPS)
+    const ringGeo = this.trackGeo(new THREE.RingGeometry(POND_RADIUS - 0.15, MAIN_PLAZA_OUTER, 56, 1));
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = this.trackMat(
-      PBRTextureFactory.createMaterial('cobble', 11, 11, {
-        roughness: 0.86,
+      PBRTextureFactory.createMaterial('cobble', 8, 8, {
+        roughness: 0.84,
         metalness: 0.04,
+        normalScale: new THREE.Vector2(0.42, 0.42),
       })
     );
     const mainRing = new THREE.Mesh(ringGeo, ringMat);
@@ -347,14 +324,14 @@ export class PlazaTerrain {
     this.group.add(mainRing);
 
     // Decorative inlaid antique brass compass ring + diamond medallions on the central plaza
-    const inlayGeo = this.trackGeo(new THREE.RingGeometry(16.2, 16.65, 84));
+    const inlayGeo = this.trackGeo(new THREE.RingGeometry(16.2, 16.65, 56));
     inlayGeo.rotateX(-Math.PI / 2);
     const inlay = new THREE.Mesh(inlayGeo, brassMat);
     inlay.position.set(POND_POSITION.x, 0.042, POND_POSITION.z);
     inlay.receiveShadow = true;
     this.group.add(inlay);
 
-    const innerInlayGeo = this.trackGeo(new THREE.RingGeometry(15.96, 16.08, 84));
+    const innerInlayGeo = this.trackGeo(new THREE.RingGeometry(15.96, 16.08, 56));
     innerInlayGeo.rotateX(-Math.PI / 2);
     const innerInlay = new THREE.Mesh(innerInlayGeo, brassMat);
     innerInlay.position.set(POND_POSITION.x, 0.041, POND_POSITION.z);
@@ -380,25 +357,26 @@ export class PlazaTerrain {
     medallionInst.receiveShadow = true;
     this.group.add(medallionInst);
 
-    // Carved kerbstone block & snow-cap geometries shared across pond rim, plaza circle, and boulevards
-    const kerbGeo = this.createBeveledKerbGeometry(0.36, 0.21, 0.96);
-    const kerbSnowGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 0.06, 0.8));
+    // Simplified low-poly kerbstone block & snow-cap geometries (lighter vertex & shadow load)
+    const kerbGeo = this.trackGeo(new THREE.BoxGeometry(0.34, 0.19, 0.96));
+    kerbGeo.translate(0, 0.095, 0);
+    const kerbSnowGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 0.055, 0.82));
     const kerbPlacements: { x: number; y: number; z: number; rotY: number; sx: number; sy: number; sz: number; hasSnow: boolean; tint: number }[] = [];
     const kerbRand = seededRandom(4099);
 
-    // Pond perimeter carved stone curbing blocks over subtle mortar collar
-    const pondCurbGeo = this.trackGeo(new THREE.TorusGeometry(POND_RADIUS + 0.15, 0.26, 8, 64));
+    // Pond perimeter stone curbing collar
+    const pondCurbGeo = this.trackGeo(new THREE.TorusGeometry(POND_RADIUS + 0.15, 0.26, 6, 40));
     pondCurbGeo.rotateX(Math.PI / 2);
     const pondCurb = new THREE.Mesh(pondCurbGeo, stoneMat);
     pondCurb.scale.set(1, 1, 0.56);
     pondCurb.position.set(POND_POSITION.x, 0.1, POND_POSITION.z);
-    pondCurb.castShadow = true;
+    pondCurb.castShadow = false;
     pondCurb.receiveShadow = true;
     this.group.add(pondCurb);
 
-    const pondBlockCount = 48;
+    const pondBlockCount = 28;
     const pondBlockCircum = 2 * Math.PI * (POND_RADIUS + 0.22);
-    const pondBlockLen = (pondBlockCircum / pondBlockCount) * 0.93;
+    const pondBlockLen = (pondBlockCircum / pondBlockCount) * 0.94;
     for (let i = 0; i < pondBlockCount; i++) {
       const ang = (i / pondBlockCount) * Math.PI * 2;
       kerbPlacements.push({
@@ -407,17 +385,17 @@ export class PlazaTerrain {
         z: POND_POSITION.z + Math.cos(ang) * (POND_RADIUS + 0.22),
         rotY: ang + Math.PI / 2,
         sx: 1.25,
-        sy: 1.22 + (kerbRand() - 0.5) * 0.06,
+        sy: 1.18 + (kerbRand() - 0.5) * 0.05,
         sz: pondBlockLen / 0.96,
-        hasSnow: kerbRand() > 0.35,
-        tint: 0.88 + kerbRand() * 0.18,
+        hasSnow: kerbRand() > 0.45,
+        tint: 0.88 + kerbRand() * 0.16,
       });
     }
 
-    // Central plaza circle outer carved stone kerbstones (skipping walkway openings)
-    const plazaBlockCount = 128;
+    // Central plaza circle outer stone kerbstones (skipping walkway openings)
+    const plazaBlockCount = 64;
     const plazaCircum = 2 * Math.PI * MAIN_PLAZA_OUTER;
-    const plazaBlockLen = (plazaCircum / plazaBlockCount) * 0.94;
+    const plazaBlockLen = (plazaCircum / plazaBlockCount) * 0.95;
     for (let i = 0; i < plazaBlockCount; i++) {
       const ang = (i / plazaBlockCount) * Math.PI * 2;
       const kx = POND_POSITION.x + Math.sin(ang) * MAIN_PLAZA_OUTER;
@@ -429,20 +407,21 @@ export class PlazaTerrain {
         z: kz,
         rotY: ang + Math.PI / 2,
         sx: 1.18,
-        sy: 1.0 + (kerbRand() - 0.5) * 0.08,
+        sy: 1.0 + (kerbRand() - 0.5) * 0.06,
         sz: plazaBlockLen / 0.96,
-        hasSnow: kerbRand() > 0.22,
-        tint: 0.85 + kerbRand() * 0.22,
+        hasSnow: kerbRand() > 0.35,
+        tint: 0.86 + kerbRand() * 0.18,
       });
     }
 
-    // 2. Countdown Tower cobblestone terrace disc + carved edging ring
-    const towerDiscGeo = this.trackGeo(new THREE.CircleGeometry(TOWER_DISC_RADIUS, 48));
+    // 2. Countdown Tower stone terrace disc + edging ring
+    const towerDiscGeo = this.trackGeo(new THREE.CircleGeometry(TOWER_DISC_RADIUS, 36));
     towerDiscGeo.rotateX(-Math.PI / 2);
     const towerDiscMat = this.trackMat(
-      PBRTextureFactory.createMaterial('cobble', 5.5, 5.5, {
-        roughness: 0.86,
+      PBRTextureFactory.createMaterial('cobble', 4, 4, {
+        roughness: 0.84,
         metalness: 0.04,
+        normalScale: new THREE.Vector2(0.42, 0.42),
       })
     );
     const towerDisc = new THREE.Mesh(towerDiscGeo, towerDiscMat);
@@ -451,7 +430,7 @@ export class PlazaTerrain {
     this.group.add(towerDisc);
 
     const towerRingGeo = this.trackGeo(
-      new THREE.RingGeometry(TOWER_DISC_RADIUS - 0.65, TOWER_DISC_RADIUS + 0.05, 48)
+      new THREE.RingGeometry(TOWER_DISC_RADIUS - 0.65, TOWER_DISC_RADIUS + 0.05, 36)
     );
     towerRingGeo.rotateX(-Math.PI / 2);
     const towerRing = new THREE.Mesh(towerRingGeo, stoneMat);
@@ -459,8 +438,8 @@ export class PlazaTerrain {
     towerRing.receiveShadow = true;
     this.group.add(towerRing);
 
-    const towerKerbCount = 56;
-    const towerKerbLen = ((2 * Math.PI * (TOWER_DISC_RADIUS + 0.08)) / towerKerbCount) * 0.93;
+    const towerKerbCount = 32;
+    const towerKerbLen = ((2 * Math.PI * (TOWER_DISC_RADIUS + 0.08)) / towerKerbCount) * 0.94;
     for (let i = 0; i < towerKerbCount; i++) {
       const ang = (i / towerKerbCount) * Math.PI * 2;
       const kx = TOWER_POSITION.x + Math.sin(ang) * (TOWER_DISC_RADIUS + 0.08);
@@ -472,14 +451,14 @@ export class PlazaTerrain {
         z: kz,
         rotY: ang + Math.PI / 2,
         sx: 1.05,
-        sy: 0.94 + (kerbRand() - 0.5) * 0.06,
+        sy: 0.94 + (kerbRand() - 0.5) * 0.05,
         sz: towerKerbLen / 0.96,
-        hasSnow: kerbRand() > 0.28,
-        tint: 0.87 + kerbRand() * 0.2,
+        hasSnow: kerbRand() > 0.4,
+        tint: 0.87 + kerbRand() * 0.18,
       });
     }
 
-    // 3. Radiating cobblestone boulevards with individual carved stone kerbstones
+    // 3. Radiating stone boulevards with lighter kerbstones
     for (const w of this.walkways) {
       const diff = w.to.clone().sub(w.from);
       const len = diff.length();
@@ -488,12 +467,13 @@ export class PlazaTerrain {
       const mid = w.from.clone().addScaledVector(diff, 0.5);
       const angle = Math.atan2(diff.x, diff.y);
 
-      const rx = Math.max(1, Math.round(w.width * 0.55));
-      const ry = Math.max(1, Math.round(len * 0.36));
+      const rx = Math.max(1, Math.round(w.width * 0.4));
+      const ry = Math.max(1, Math.round(len * 0.26));
       const pathMat = this.trackMat(
         PBRTextureFactory.createMaterial('cobble', rx, ry, {
-          roughness: 0.86,
+          roughness: 0.84,
           metalness: 0.04,
+          normalScale: new THREE.Vector2(0.42, 0.42),
         })
       );
       const pathGeo = this.trackGeo(new THREE.PlaneGeometry(w.width, len));
@@ -504,9 +484,9 @@ export class PlazaTerrain {
       pathMesh.receiveShadow = true;
       this.group.add(pathMesh);
 
-      // Left & right individual carved stone kerbstones with mortar joints
+      // Left & right kerbstones (wider 2.2m blocks -> less geometry & cleaner edge)
       const perp = new THREE.Vector2(-dir.y, dir.x);
-      const segStep = 1.08;
+      const segStep = 2.2;
       const segCount = Math.max(1, Math.floor(len / segStep));
       const actualStep = len / segCount;
       for (const side of [-1, 1]) {
@@ -549,7 +529,7 @@ export class PlazaTerrain {
       });
       kerbInst.instanceMatrix.needsUpdate = true;
       if (kerbInst.instanceColor) kerbInst.instanceColor.needsUpdate = true;
-      kerbInst.castShadow = true;
+      kerbInst.castShadow = false;
       kerbInst.receiveShadow = true;
       this.group.add(kerbInst);
 
@@ -576,10 +556,13 @@ export class PlazaTerrain {
     ];
     for (const a of apronIds) {
       const c = VENUES[a.id].center;
-      const g = this.trackGeo(new THREE.CircleGeometry(a.radius, 40));
+      const g = this.trackGeo(new THREE.CircleGeometry(a.radius, 28));
       g.rotateX(-Math.PI / 2);
       const m = this.trackMat(
-        PBRTextureFactory.createMaterial('cobble', 5, 5, { roughness: 0.88 })
+        PBRTextureFactory.createMaterial('cobble', 4, 4, {
+          roughness: 0.86,
+          normalScale: new THREE.Vector2(0.42, 0.42),
+        })
       );
       const mesh = new THREE.Mesh(g, m);
       mesh.position.set(c.x, 0.02, c.z);

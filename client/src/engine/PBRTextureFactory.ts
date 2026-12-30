@@ -80,10 +80,10 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 function detectDefaultTextureSize(): number {
-  if (typeof window === 'undefined') return 512;
+  if (typeof window === 'undefined') return 256;
   const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
   const mobileUA = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-  return coarsePointer || mobileUA || window.innerWidth <= 900 ? 256 : 512;
+  return coarsePointer || mobileUA || window.innerWidth <= 900 ? 128 : 256;
 }
 
 function heightToNormal(height: Float32Array, size: number, strength: number): HTMLCanvasElement {
@@ -116,19 +116,26 @@ function configureTexture(tex: THREE.CanvasTexture, repeatX: number, repeatY: nu
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
 
+interface BaseCanvasTriple {
+  albedoC: HTMLCanvasElement;
+  normalC: HTMLCanvasElement;
+  roughC: HTMLCanvasElement;
+}
+
 class PBRTextureFactoryImpl {
   private cache = new Map<string, PBRMaterialSet>();
-  private maxAnisotropy = 8;
+  private canvasCache = new Map<string, BaseCanvasTriple>();
+  private maxAnisotropy = 4;
   private readonly defaultSize = detectDefaultTextureSize();
 
   setMaxAnisotropy(val: number): void {
-    this.maxAnisotropy = Math.max(1, Math.min(16, val));
+    this.maxAnisotropy = Math.max(1, Math.min(4, val));
     for (const set of this.cache.values()) {
       set.map.anisotropy = this.maxAnisotropy;
       set.normalMap.anisotropy = this.maxAnisotropy;
@@ -141,12 +148,33 @@ class PBRTextureFactoryImpl {
     const hit = this.cache.get(key);
     if (hit) return hit;
 
+    const baseKey = `${kind}:${size}`;
+    let base = this.canvasCache.get(baseKey);
+    if (!base) {
+      base = this.generateBaseCanvases(kind, size);
+      this.canvasCache.set(baseKey, base);
+    }
+
+    const set: PBRMaterialSet = {
+      map: configureTexture(new THREE.CanvasTexture(base.albedoC), repeatX, repeatY, true),
+      normalMap: configureTexture(new THREE.CanvasTexture(base.normalC), repeatX, repeatY, false),
+      roughnessMap: configureTexture(new THREE.CanvasTexture(base.roughC), repeatX, repeatY, false),
+    };
+    set.map.anisotropy = this.maxAnisotropy;
+    set.normalMap.anisotropy = this.maxAnisotropy;
+    set.roughnessMap.anisotropy = this.maxAnisotropy;
+
+    this.cache.set(key, set);
+    return set;
+  }
+
+  private generateBaseCanvases(kind: TextureKind, size: number): BaseCanvasTriple {
     const [albedoC, aCtx] = makeCanvas(size);
     const [roughC, rCtx] = makeCanvas(size);
     const aImg = aCtx.createImageData(size, size);
     const rImg = rCtx.createImageData(size, size);
     const height = new Float32Array(size * size);
-    let normalStrength = 3.2;
+    let normalStrength = 2.4;
 
     for (let y = 0; y < size; y++) {
       const v = y / size;
@@ -162,8 +190,9 @@ class PBRTextureFactoryImpl {
 
         switch (kind) {
           case 'cobble': {
-            const cols = 6;
-            const rows = 8;
+            // Cleaner, calmer winter stone/marble paving with reduced visual & normal noise
+            const cols = 4;
+            const rows = 4;
             const rowIdx = Math.floor(v * rows);
             const uShift = (u * cols + (rowIdx % 2) * 0.5) % cols;
             const vShift = v * rows - rowIdx;
@@ -171,67 +200,30 @@ class PBRTextureFactoryImpl {
             const fu = uShift - colIdx;
             const cellId = hash2d(colIdx, rowIdx, 41);
             const tempId = hash2d(colIdx, rowIdx, 97);
-            const n = fbm(u, v, 8, 4, 11);
-            const micro = fbm(u, v, 32, 2, 59);
+            const n = fbm(u, v, 6, 2, 11);
             const edgeX = Math.min(fu, 1 - fu);
             const edgeY = Math.min(vShift, 1 - vShift);
-            const chipJitter = (micro - 0.5) * 0.026;
-            const mortar = Math.min(edgeX * 1.15, edgeY) + chipJitter;
+            const mortar = Math.min(edgeX, edgeY);
 
-            if (mortar < 0.092) {
-              // Deep crevice AO + winter frost & tucked emerald moss pockets
-              const creviceDepth = smoothstep(0.0, 0.092, Math.max(0, mortar));
-              const creviceAO = 0.42 + creviceDepth * 0.36;
-              const mossNoise = fbm(u, v, 10, 3, 137);
-              const frostNoise = fbm(u, v, 12, 3, 163);
-              if (mossNoise > 0.57 && frostNoise < 0.62) {
-                const m = smoothstep(0.57, 0.78, mossNoise);
-                r = (48 + n * 22 - m * 10) * creviceAO;
-                g = (84 + n * 30 + m * 14) * creviceAO;
-                b = (64 + n * 20) * creviceAO;
-                rough = 236;
-                h = 0.14 + m * 0.06 + micro * 0.05;
-              } else if (frostNoise > 0.46) {
-                const snowMix = 0.45 + frostNoise * 0.45;
-                const frostShade = 0.72 + creviceDepth * 0.28;
-                r = (176 + snowMix * 52) * frostShade;
-                g = (186 + snowMix * 50) * frostShade;
-                b = (198 + snowMix * 48) * frostShade;
-                rough = 218;
-                h = 0.13 + frostNoise * 0.09;
-              } else {
-                r = (56 + n * 24) * creviceAO;
-                g = (58 + n * 24) * creviceAO;
-                b = (62 + n * 26) * creviceAO;
-                rough = 242;
-                h = 0.07 + micro * 0.05;
-              }
+            if (mortar < 0.048) {
+              const crevice = 0.72 + smoothstep(0.0, 0.048, mortar) * 0.22;
+              r = (86 + n * 18) * crevice;
+              g = (88 + n * 18) * crevice;
+              b = (94 + n * 18) * crevice;
+              rough = 228;
+              h = 0.28;
             } else {
-              const bevelLin = Math.min(1, (mortar - 0.092) / 0.13);
-              const bevel = Math.pow(bevelLin, 0.62);
-              // Baked crevice ambient occlusion along beveled stone skirt
-              const ao = 0.64 + 0.36 * smoothstep(0.0, 1.0, bevelLin);
-              // Subtle warm limestone vs cool basalt stone temperature shift
-              const warmCool = (tempId - 0.5) * 2.0; // -1 cool slate .. +1 warm sandstone
-              const tone = 84 + cellId * 42 + (n - 0.5) * 26 + (micro - 0.5) * 14;
-              r = (tone + 8 + warmCool * 12) * ao;
-              g = (tone + 5 + warmCool * 4) * ao;
-              b = (tone + 4 - warmCool * 10) * ao;
-
-              // Occasional wind-blown frost dusting on raised stone crowns
-              if (n > 0.66 && bevel > 0.62) {
-                const s = Math.min(0.75, (n - 0.66) * 2.2);
-                r = r * (1 - s) + 232 * s;
-                g = g * (1 - s) + 238 * s;
-                b = b * (1 - s) + 246 * s;
-                rough = 208;
-              } else {
-                // Worn smooth stone crowns vs rougher chiseled bevel edges
-                rough = 118 + (1 - bevel) * 52 + (1 - cellId) * 48 + (micro - 0.5) * 20;
-              }
-              h = 0.32 + bevel * 0.52 + n * 0.14 + (micro - 0.5) * 0.06;
+              const bevel = smoothstep(0.048, 0.11, mortar);
+              const ao = 0.86 + 0.14 * bevel;
+              const warmCool = (tempId - 0.5) * 8.0;
+              const tone = 112 + cellId * 24 + (n - 0.5) * 14;
+              r = (tone + 4 + warmCool) * ao;
+              g = (tone + 3 + warmCool * 0.4) * ao;
+              b = (tone + 4 - warmCool * 0.6) * ao;
+              rough = 165 + (1 - cellId) * 32;
+              h = 0.48 + bevel * 0.22 + (n - 0.5) * 0.05;
             }
-            normalStrength = 5.4;
+            normalStrength = 1.8;
             break;
           }
           case 'snow': {
@@ -1005,18 +997,7 @@ class PBRTextureFactoryImpl {
     aCtx.putImageData(aImg, 0, 0);
     rCtx.putImageData(rImg, 0, 0);
     const normalC = heightToNormal(height, size, normalStrength);
-
-    const set: PBRMaterialSet = {
-      map: configureTexture(new THREE.CanvasTexture(albedoC), repeatX, repeatY, true),
-      normalMap: configureTexture(new THREE.CanvasTexture(normalC), repeatX, repeatY, false),
-      roughnessMap: configureTexture(new THREE.CanvasTexture(roughC), repeatX, repeatY, false),
-    };
-    set.map.anisotropy = this.maxAnisotropy;
-    set.normalMap.anisotropy = this.maxAnisotropy;
-    set.roughnessMap.anisotropy = this.maxAnisotropy;
-
-    this.cache.set(key, set);
-    return set;
+    return { albedoC, normalC, roughC };
   }
 
   createMaterial(
@@ -1044,6 +1025,7 @@ class PBRTextureFactoryImpl {
       set.aoMap?.dispose();
     }
     this.cache.clear();
+    this.canvasCache.clear();
   }
 }
 

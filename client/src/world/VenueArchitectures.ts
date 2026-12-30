@@ -1146,7 +1146,7 @@ export class VenueArchitectures {
     const flue = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 3.4, 8)), ironMat);
     flue.position.y = 3.1;
     stove.add(flue);
-    this.addWarmLight(stove, '#D4A259', 2.8, 16, 0, 1.0, 0.8);
+    this.addWarmLight(stove, '#FFD28A', 4.4, 18, 0, 1.2, 0.8);
     g.add(stove);
 
     // Traditional tea counter (çay ocağı) along the back wall
@@ -1190,11 +1190,15 @@ export class VenueArchitectures {
         const cord = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.85, 5)), ironMat);
         cord.position.set(lx, 4.02, lz);
         g.add(cord);
-        const globe = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.22, 10, 8)), this.warmBulbMat);
+        const globe = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.24, 10, 8)), this.warmBulbMat);
         globe.position.set(lx, 3.55, lz);
         g.add(globe);
       }
     }
+    // Bright warm ceiling lights illuminating the entire Kahvehane interior
+    this.addWarmLight(g, '#FFE7B8', 7.2, 26, -3.6, 3.45, 0.2);
+    this.addWarmLight(g, '#FFE7B8', 7.2, 26, 3.6, 3.45, 0.2);
+    this.addWarmLight(g, '#FFD89B', 4.8, 20, 0, 3.3, -3.8);
 
     // Exterior striped crimson-cream awning over front entrance
     const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(17.6, 0.16, 3.2)), awningMat);

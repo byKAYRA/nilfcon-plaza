@@ -19,6 +19,11 @@ interface LabelEntry {
   lastVisible: boolean;
   lastClosest: boolean;
   lastTextSig: string;
+  lastSx: number;
+  lastSy: number;
+  lastScale: number;
+  lastOpacity: string;
+  lastZIndex: string;
 }
 
 const DEFAULT_MAX_DIST = 18;
@@ -104,7 +109,8 @@ export class WorldLabelSystem {
     camera: THREE.Camera,
     playerPos: THREE.Vector3,
     width: number,
-    height: number
+    height: number,
+    hiddenId?: string | null
   ): void {
     if (!this.layerEl || !this.visible || width <= 0 || height <= 0) {
       return;
@@ -119,6 +125,7 @@ export class WorldLabelSystem {
     // Pass 1: find closest visible interactable anchor (prefers anchors with keyHint)
     for (const entry of this.entries.values()) {
       const a = entry.anchor;
+      if (hiddenId && a.id === hiddenId) continue;
       const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
       const maxDistSq = maxDist * maxDist;
       const distSq = playerPos.distanceToSquared(a.position);
@@ -137,6 +144,7 @@ export class WorldLabelSystem {
     if (!bestId) {
       for (const entry of this.entries.values()) {
         const a = entry.anchor;
+        if (hiddenId && a.id === hiddenId) continue;
         const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
         const distSq = playerPos.distanceToSquared(a.position);
         if (distSq > maxDist * maxDist) continue;
@@ -154,6 +162,14 @@ export class WorldLabelSystem {
     // Pass 2: project onto screen space using GPU-composited translate3d
     for (const entry of this.entries.values()) {
       const a = entry.anchor;
+      if (hiddenId && a.id === hiddenId) {
+        if (entry.lastVisible) {
+          entry.el.style.opacity = '0';
+          entry.el.style.pointerEvents = 'none';
+          entry.lastVisible = false;
+        }
+        continue;
+      }
       const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
       const dist = playerPos.distanceTo(a.position);
 
@@ -200,10 +216,31 @@ export class WorldLabelSystem {
           : Math.max(0.18, 1 - (dist - fadeStart) / Math.max(0.01, maxDist - fadeStart));
       const scale = isClosest ? 1.04 : THREE.MathUtils.clamp(1 - dist / (maxDist * 3.8), 0.84, 1);
 
-      entry.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
-      entry.el.style.opacity = opacity.toFixed(2);
-      entry.el.style.pointerEvents = 'auto';
-      entry.el.style.zIndex = isClosest ? '6' : String(Math.max(1, 5 - Math.floor(dist / 6)));
+      const opacityStr = opacity.toFixed(2);
+      const zStr = isClosest ? '6' : String(Math.max(1, 5 - Math.floor(dist / 6)));
+
+      if (
+        !entry.lastVisible ||
+        Math.abs(sx - entry.lastSx) >= 0.45 ||
+        Math.abs(sy - entry.lastSy) >= 0.45 ||
+        Math.abs(scale - entry.lastScale) >= 0.005
+      ) {
+        entry.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
+        entry.lastSx = sx;
+        entry.lastSy = sy;
+        entry.lastScale = scale;
+      }
+      if (!entry.lastVisible || entry.lastOpacity !== opacityStr) {
+        entry.el.style.opacity = opacityStr;
+        entry.lastOpacity = opacityStr;
+      }
+      if (!entry.lastVisible) {
+        entry.el.style.pointerEvents = 'auto';
+      }
+      if (!entry.lastVisible || entry.lastZIndex !== zStr) {
+        entry.el.style.zIndex = zStr;
+        entry.lastZIndex = zStr;
+      }
       entry.lastVisible = true;
 
       if (isClosest !== entry.lastClosest) {
@@ -281,6 +318,11 @@ export class WorldLabelSystem {
       lastVisible: false,
       lastClosest: false,
       lastTextSig: '',
+      lastSx: -9999,
+      lastSy: -9999,
+      lastScale: 1,
+      lastOpacity: '0',
+      lastZIndex: '1',
     };
 
     this.syncEntryContent(entry);

@@ -13,6 +13,7 @@ import { ChatPanel } from '@/ui/ChatPanel';
 import { AvatarCustomizerModal } from '@/ui/AvatarCustomizerModal';
 import { DirectorStudioOverlay } from '@/ui/DirectorStudioOverlay';
 import { SettingsModal } from '@/ui/SettingsModal';
+import { DJPanel } from '@/ui/DJPanel';
 import { MobileControls } from '@/ui/MobileControls';
 import { EmoteWheel, type EmoteSlice } from '@/ui/EmoteWheel';
 import { GoKartHUD, type GoKartServerStateView } from '@/games/gokart/GoKartHUD';
@@ -139,6 +140,16 @@ export const App: React.FC = () => {
       onSetQualityPreset: (p) => orch.setQualityPreset(p),
       onSetMasterVolume: (v) => orch.setMasterVolume(v),
       onSetSoundMuted: (m) => orch.setSoundMuted(m),
+      onSetMusicMuted: (m) => orch.setMusicMuted(m),
+      onOpen3DDjDeck: () => orch.open3DDjDeck(),
+      onOpenDjPanel: () => orch.openDjPanelUI(),
+      onDjClaim: () => orch.djClaim(),
+      onDjRelease: () => orch.djRelease(),
+      onDjTakeover: () => orch.requestDjTakeover(),
+      onDjUpdate: (patch) => orch.djUpdate(patch),
+      onDjSetYouTube: (url) => orch.setDjYouTubeUrl(url),
+      onDjPad: (padIndex) => orch.djTriggerPad(padIndex),
+      onDjScratch: () => orch.djTriggerScratch(),
       onMobileMove: (input) => orch.setMobileMove(input),
       onMobileLook: (dx, dy) => orch.applyMobileLook(dx, dy),
       onMobileJump: () => orch.triggerJump(),
@@ -166,7 +177,7 @@ export const App: React.FC = () => {
   };
 
   const hasHandWarmer = (inventory.find((s) => s.itemId === 'el_isiticisi')?.qty ?? 0) > 0;
-  const stamps = loadPassportStamps();
+  const stamps = passportOpen ? loadPassportStamps() : [];
 
   const startMiniEvent = (kind: Exclude<PlazaMiniEventState['kind'], null>) => {
     orchestratorRef.current?.network.send({ type: 'mini_event_start', kind });
@@ -187,6 +198,7 @@ export const App: React.FC = () => {
           <InventoryPanel />
           <DirectorStudioOverlay />
           <SettingsModal />
+          <DJPanel />
           <MobileControls />
         </>
       )}
@@ -239,7 +251,16 @@ export const App: React.FC = () => {
             </>
           )}
           {tableBar.kind === 'dj_deck' && (
-            <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => setYtModalOpen(true)}>YouTube Linki</button>
+            <>
+              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => setYtModalOpen(true)}>YouTube Linki</button>
+              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.djTriggerScratch()}>Scratch!</button>
+              <button
+                className="nc-btn nc-btn-sm"
+                onClick={() => orchestratorRef.current?.openDjPanelUI()}
+              >
+                2D DJ Paneli
+              </button>
+            </>
           )}
           <button className="nc-btn nc-btn-sm nc-btn-ghost" onClick={() => orchestratorRef.current?.leaveActiveMode()}>
             Kalk [ESC]

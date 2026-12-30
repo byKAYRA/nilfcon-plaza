@@ -252,12 +252,14 @@ export class DynamicSkySystem {
   private readonly targetSun = new THREE.Color();
   private readonly targetAmbient = new THREE.Color();
   private readonly targetFog = new THREE.Color();
-  private readonly groundBounceDay = new THREE.Color('#6E7C8C');
-  private readonly groundBounceNight = new THREE.Color('#1B2433');
+  private readonly groundBounceDay = new THREE.Color('#788A9F');
+  private readonly groundBounceNight = new THREE.Color('#4B6280');
   private readonly targetGroundBounce = new THREE.Color();
-  private readonly fillDayColor = new THREE.Color('#B5CAE6');
-  private readonly fillNightColor = new THREE.Color('#4A6894');
+  private readonly fillDayColor = new THREE.Color('#C2D6EE');
+  private readonly fillNightColor = new THREE.Color('#6A8BB8');
   private readonly targetFillColor = new THREE.Color();
+  private readonly tmpSunDir = new THREE.Vector3();
+  private readonly tmpMoonDir = new THREE.Vector3();
 
   private elapsed = 0;
   private initialized = false;
@@ -300,10 +302,10 @@ export class DynamicSkySystem {
     this.sunLight.name = 'nilfcon_sun_light';
     this.sunLight.position.set(28, 42, 24);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 180;
-    const shadowExtent = 42;
+    this.sunLight.shadow.camera.far = 160;
+    const shadowExtent = 38;
     this.sunLight.shadow.camera.left = -shadowExtent;
     this.sunLight.shadow.camera.right = shadowExtent;
     this.sunLight.shadow.camera.top = shadowExtent;
@@ -342,14 +344,10 @@ export class DynamicSkySystem {
     this.initialized = true;
 
     this.uniforms.uTime.value = this.elapsed;
-    this.uniforms.uSunDir.value.lerp(
-      new THREE.Vector3(state.direction.x, state.direction.y, state.direction.z),
-      lerpAlpha
-    ).normalize();
-    this.uniforms.uMoonDir.value.lerp(
-      new THREE.Vector3(state.moonDirection.x, state.moonDirection.y, state.moonDirection.z),
-      lerpAlpha
-    ).normalize();
+    this.tmpSunDir.set(state.direction.x, state.direction.y, state.direction.z);
+    this.uniforms.uSunDir.value.lerp(this.tmpSunDir, lerpAlpha).normalize();
+    this.tmpMoonDir.set(state.moonDirection.x, state.moonDirection.y, state.moonDirection.z);
+    this.uniforms.uMoonDir.value.lerp(this.tmpMoonDir, lerpAlpha).normalize();
     this.uniforms.uMoonPhase.value = state.moonPhase;
     this.uniforms.uNightFactor.value += (state.nightFactor - this.uniforms.uNightFactor.value) * lerpAlpha;
     this.uniforms.uSunsetFactor.value += (state.sunsetFactor - this.uniforms.uSunsetFactor.value) * lerpAlpha;
@@ -381,7 +379,7 @@ export class DynamicSkySystem {
     const dist = 78;
     const followX = shadowFollowPos?.x ?? 0;
     const followZ = shadowFollowPos?.z ?? 0;
-    const texelWorld = (42 * 2) / 2048;
+    const texelWorld = (38 * 2) / 1024;
     const snapX = Math.round(followX / texelWorld) * texelWorld;
     const snapZ = Math.round(followZ / texelWorld) * texelWorld;
 
@@ -394,18 +392,18 @@ export class DynamicSkySystem {
     this.sunLight.target.position.set(snapX, 0, snapZ);
     this.sunLight.target.updateMatrixWorld();
 
-    const dayIntensity = 0.55 + Math.max(0, Math.sin(Math.max(0, state.altitudeDeg) * (Math.PI / 180))) * 1.95;
-    const nightMoonIntensity = 0.42 + (1 - Math.abs(state.moonPhase - 0.5) * 2) * 0.24;
+    const dayIntensity = 0.72 + Math.max(0, Math.sin(Math.max(0, state.altitudeDeg) * (Math.PI / 180))) * 1.9;
+    const nightMoonIntensity = 0.85 + (1 - Math.abs(state.moonPhase - 0.5) * 2) * 0.28;
     const targetSunIntensity = THREE.MathUtils.lerp(dayIntensity, nightMoonIntensity, state.nightFactor);
 
     this.sunLight.color.lerp(this.targetSun, lerpAlpha);
     this.sunLight.intensity += (targetSunIntensity - this.sunLight.intensity) * lerpAlpha;
 
-    // Hemisphere ambient balance
+    // Hemisphere ambient balance (lifted night floor so plaza & venues are never pitch dark)
     this.targetGroundBounce.copy(this.groundBounceDay).lerp(this.groundBounceNight, state.nightFactor);
     this.hemiLight.color.lerp(this.targetAmbient, lerpAlpha);
     this.hemiLight.groundColor.lerp(this.targetGroundBounce, lerpAlpha);
-    const targetHemiIntensity = THREE.MathUtils.lerp(0.88, 0.46, state.nightFactor) + state.sunsetFactor * 0.12;
+    const targetHemiIntensity = THREE.MathUtils.lerp(1.08, 0.88, state.nightFactor) + state.sunsetFactor * 0.14;
     this.hemiLight.intensity += (targetHemiIntensity - this.hemiLight.intensity) * lerpAlpha;
 
     // Opposite fill light
@@ -416,7 +414,7 @@ export class DynamicSkySystem {
     );
     this.targetFillColor.copy(this.fillDayColor).lerp(this.fillNightColor, state.nightFactor);
     this.fillLight.color.lerp(this.targetFillColor, lerpAlpha);
-    const targetFillIntensity = THREE.MathUtils.lerp(0.42, 0.28, state.nightFactor);
+    const targetFillIntensity = THREE.MathUtils.lerp(0.54, 0.52, state.nightFactor);
     this.fillLight.intensity += (targetFillIntensity - this.fillLight.intensity) * lerpAlpha;
 
     // Sync scene background & fog smoothly

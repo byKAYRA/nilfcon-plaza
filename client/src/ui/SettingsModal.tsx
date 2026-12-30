@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { LogOut, RefreshCw, Smartphone, Volume2, VolumeX, X } from 'lucide-react';
+import { LogOut, Moon, Music, RefreshCw, Smartphone, Sun, Sunset, Volume2, VolumeX, X } from 'lucide-react';
 import type { QualityPreset } from '@nilfcon/shared';
 import {
   getGameActions,
@@ -36,6 +36,8 @@ export const SettingsModal: React.FC = () => {
   const qualityPreset = useGameStore((s) => s.qualityPreset);
   const masterVolume = useGameStore((s) => s.masterVolume);
   const soundMuted = useGameStore((s) => s.soundMuted);
+  const musicMuted = useGameStore((s) => s.musicMuted);
+  const solarState = useGameStore((s) => s.solarState);
   const touchControlsMode = useGameStore((s) => s.touchControlsMode);
   const fps = useGameStore((s) => s.fps);
 
@@ -43,6 +45,7 @@ export const SettingsModal: React.FC = () => {
   const setQualityPreset = useGameStore((s) => s.setQualityPreset);
   const setMasterVolume = useGameStore((s) => s.setMasterVolume);
   const toggleSoundMuted = useGameStore((s) => s.toggleSoundMuted);
+  const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
   const setTouchControlsMode = useGameStore((s) => s.setTouchControlsMode);
   const resetSession = useGameStore((s) => s.resetSession);
 
@@ -155,18 +158,28 @@ export const SettingsModal: React.FC = () => {
 
           {/* Audio */}
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 6, flexWrap: 'wrap' }}>
               <label htmlFor="nc-master-vol" className="nc-label" style={{ margin: 0 }}>
                 Ana Ses: <span className="nc-mono">{Math.round(masterVolume * 100)}%</span>
               </label>
-              <button
-                type="button"
-                className={`nc-btn nc-btn-sm ${soundMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
-                onClick={toggleSoundMuted}
-              >
-                {soundMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-                {soundMuted ? 'Sessiz' : 'Ses Açık'}
-              </button>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className={`nc-btn nc-btn-sm ${musicMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
+                  onClick={toggleMusicMuted}
+                >
+                  <Music size={13} />
+                  {musicMuted ? 'Müzik Kapalı' : 'Müzik Açık'}
+                </button>
+                <button
+                  type="button"
+                  className={`nc-btn nc-btn-sm ${soundMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
+                  onClick={toggleSoundMuted}
+                >
+                  {soundMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                  {soundMuted ? 'Tümü Sessiz' : 'Ses Açık'}
+                </button>
+              </div>
             </div>
             <input
               id="nc-master-vol"
@@ -183,6 +196,32 @@ export const SettingsModal: React.FC = () => {
               }}
               onChange={(e) => handleVolume(Number(e.target.value))}
             />
+          </div>
+
+          {/* Day / Night Lighting Control */}
+          <div>
+            <div className="nc-label">Günün Saati &amp; Aydınlatma</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+              {[
+                { label: 'Canlı', hour: null, icon: null },
+                { label: 'Gündüz', hour: 13.0, icon: <Sun size={13} color="#FFD266" /> },
+                { label: 'Batım', hour: 17.3, icon: <Sunset size={13} color="#E8925A" /> },
+                { label: 'Gece', hour: 22.5, icon: <Moon size={13} color="#A7C3E8" /> },
+              ].map((opt) => {
+                const active = solarState.hourOverride === opt.hour;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    className={`nc-btn nc-btn-sm ${active ? 'nc-btn-active' : 'nc-btn-ghost'}`}
+                    onClick={() => getGameActions().onSetHourOverride?.(opt.hour)}
+                  >
+                    {opt.icon}
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Touch Controls */}

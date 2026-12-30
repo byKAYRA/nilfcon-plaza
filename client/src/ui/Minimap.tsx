@@ -27,30 +27,35 @@ const VENUE_ORDER: VenueId[] = [
 
 export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const players = useGameStore((s) => s.players);
   const playerId = useGameStore((s) => s.playerId);
   const placedCameras = useGameStore((s) => s.placedCameras);
   const activeVenue = useGameStore((s) => s.activeVenue);
 
+  // Pre-render static radar backdrop once per activeVenue change (never reallocate canvas on player ticks!)
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const size = 132;
+    const px = Math.round(size * dpr);
+    let bg = bgCanvasRef.current;
+    if (!bg) {
+      bg = document.createElement('canvas');
+      bgCanvasRef.current = bg;
+    }
+    if (bg.width !== px || bg.height !== px) {
+      bg.width = px;
+      bg.height = px;
+    }
+    const ctx = bg.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const size = 132;
-    canvas.width = size * dpr;
-    canvas.height = size * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
     const half = size / 2;
-    const scale = (size - 16) / (PLAZA_SIZE * 0.72); // Zoom slightly so all 8 venues fit crisply
-
+    const scale = (size - 16) / (PLAZA_SIZE * 0.72);
     const toX = (wx: number) => half + wx * scale;
     const toY = (wz: number) => half + wz * scale;
 
-    // Background snow/charcoal radar
     ctx.clearRect(0, 0, size, size);
     ctx.save();
     ctx.beginPath();
@@ -63,7 +68,6 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle radar rings
     ctx.strokeStyle = 'rgba(212, 162, 89, 0.14)';
     ctx.lineWidth = 1;
     for (const r of [24, 46, 62]) {
@@ -72,7 +76,6 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
       ctx.stroke();
     }
 
-    // Cobblestone cross paths & ring road
     ctx.strokeStyle = 'rgba(244, 239, 230, 0.18)';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -87,7 +90,6 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
     ctx.arc(toX(POND_POSITION.x), toY(POND_POSITION.z), 32 * scale, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Central pond
     ctx.fillStyle = 'rgba(104, 152, 168, 0.55)';
     ctx.strokeStyle = 'rgba(244, 239, 230, 0.45)';
     ctx.lineWidth = 1;
@@ -96,7 +98,6 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
     ctx.fill();
     ctx.stroke();
 
-    // All 8 surrounding venues
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.font = '600 6.8px "Plus Jakarta Sans", sans-serif';
@@ -122,7 +123,6 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
       ctx.fillText(short, vx, vy + vr + 1.5);
     }
 
-    // NilfCon 2027 Tower
     const tx = toX(TOWER_POSITION.x);
     const ty = toY(TOWER_POSITION.z);
     ctx.fillStyle = '#D4A259';
@@ -136,6 +136,43 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+
+    ctx.fillStyle = '#D4A259';
+    ctx.font = '700 8px "JetBrains Mono", monospace';
+    ctx.textBaseline = 'top';
+    ctx.fillText('K', half, 4);
+    ctx.restore();
+  }, [activeVenue]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const bg = bgCanvasRef.current;
+    if (!canvas || !bg) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const size = 132;
+    const px = Math.round(size * dpr);
+    if (canvas.width !== px || canvas.height !== px) {
+      canvas.width = px;
+      canvas.height = px;
+    }
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, px, px);
+    ctx.drawImage(bg, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const half = size / 2;
+    const scale = (size - 16) / (PLAZA_SIZE * 0.72);
+    const toX = (wx: number) => half + wx * scale;
+    const toY = (wz: number) => half + wz * scale;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(half, half, half - 1, 0, Math.PI * 2);
+    ctx.clip();
 
     // Placed Tripod Cameras
     for (const cam of placedCameras) {
@@ -152,13 +189,13 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
     const list = Object.values(players);
     for (const p of list) {
       if (p.id === playerId) continue;
-      const px = toX(p.position.x);
-      const py = toY(p.position.z);
+      const pxPos = toX(p.position.x);
+      const pyPos = toY(p.position.z);
       ctx.fillStyle = p.avatar.nametagColor || '#D4A259';
       ctx.strokeStyle = '#14171c';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+      ctx.arc(pxPos, pyPos, 3.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -184,12 +221,6 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
       ctx.stroke();
       ctx.restore();
     }
-
-    // North indicator
-    ctx.fillStyle = '#D4A259';
-    ctx.font = '700 8px "JetBrains Mono", monospace';
-    ctx.textBaseline = 'top';
-    ctx.fillText('K', half, 4);
 
     ctx.restore();
   }, [players, playerId, placedCameras, activeVenue]);

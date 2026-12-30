@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Eye, EyeOff, Lock, RotateCw, Shuffle, User } from 'lucide-react';
+import { Eye, EyeOff, Lock, Music, RotateCw, Shuffle, User, Volume2, VolumeX } from 'lucide-react';
 import type { AvatarConfig, PetType } from '@nilfcon/shared';
 import { ChibiAvatarMesh } from '@/avatar/ChibiAvatarMesh';
 import {
@@ -333,13 +333,13 @@ const AvatarTurntableCanvas: React.FC<{ avatar: AvatarConfig; nickname: string }
       alpha: true,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.className = 'nc-lobby-stage-canvas';
     renderer.domElement.setAttribute('aria-label', '3D Avatar Önizleme — döndürmek için sürükle');
     host.appendChild(renderer.domElement);
@@ -351,7 +351,7 @@ const AvatarTurntableCanvas: React.FC<{ avatar: AvatarConfig; nickname: string }
     const keyLight = new THREE.DirectionalLight('#ffecd2', 1.85);
     keyLight.position.set(3.2, 5.2, 4.1);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.mapSize.set(512, 512);
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 14;
     const d = 2.6;
@@ -503,10 +503,15 @@ const AvatarTurntableCanvas: React.FC<{ avatar: AvatarConfig; nickname: string }
 
     let rafId = 0;
     let lastTime = performance.now();
+    let lastRender = 0;
     let elapsed = 0;
 
     const animate = (now: number) => {
       rafId = window.requestAnimationFrame(animate);
+      // Throttle turntable preview to ~30fps when idle (full 60fps while dragging) to keep lobby ultra-responsive
+      const minInterval = isDragging ? 14 : 30;
+      if (now - lastRender < minInterval) return;
+      lastRender = now;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       elapsed += dt;
@@ -568,14 +573,26 @@ const AvatarTurntableCanvas: React.FC<{ avatar: AvatarConfig; nickname: string }
     };
   }, []);
 
+  // Only rebuild 3D avatar mesh when visual 3D traits change (typing petName/title/nametagColor won't stutter!)
+  const visualAvatarSig = useMemo(() => {
+    const { petName: _pn, title: _t, nametagColor: _nc, pet: _p, ...meshFields } = avatar;
+    return JSON.stringify(meshFields);
+  }, [avatar]);
+
   // Push live avatar edits into the 3D scene immediately without remounting WebGL
   useEffect(() => {
     const refs = refsRef.current;
     if (refs.avatarMesh) {
-      refs.avatarMesh.updateConfig(avatar);
+      refs.avatarMesh.updateConfig(avatarRef.current);
+      refs.avatarMesh.group.position.x = avatarRef.current.pet === 'none' ? 0 : -0.22;
+    }
+  }, [visualAvatarSig]);
+
+  useEffect(() => {
+    const refs = refsRef.current;
+    if (refs.avatarMesh) {
       refs.avatarMesh.group.position.x = avatar.pet === 'none' ? 0 : -0.22;
     }
-
     if (refs.petContainer && refs.petType !== avatar.pet) {
       if (refs.petRig) {
         refs.petContainer.remove(refs.petRig.root);
@@ -589,7 +606,7 @@ const AvatarTurntableCanvas: React.FC<{ avatar: AvatarConfig; nickname: string }
       }
       refs.petType = avatar.pet;
     }
-  }, [avatar]);
+  }, [avatar.pet]);
 
   const activePetOption = useMemo(
     () => PET_OPTIONS.find((p) => p.id === avatar.pet),
@@ -640,9 +657,13 @@ export const LandingLobby: React.FC<LandingLobbyProps> = ({ onJoin }) => {
   const avatar = useGameStore((s) => s.avatar);
   const authError = useGameStore((s) => s.authError);
   const isConnecting = useGameStore((s) => s.isConnecting);
+  const musicMuted = useGameStore((s) => s.musicMuted);
+  const soundMuted = useGameStore((s) => s.soundMuted);
   const setNickname = useGameStore((s) => s.setNickname);
   const updateAvatarPatch = useGameStore((s) => s.updateAvatarPatch);
   const setAuthError = useGameStore((s) => s.setAuthError);
+  const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
+  const toggleSoundMuted = useGameStore((s) => s.toggleSoundMuted);
 
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -763,7 +784,31 @@ export const LandingLobby: React.FC<LandingLobbyProps> = ({ onJoin }) => {
         {/* LEFT COLUMN: Editorial Crest + Login Form */}
         <form className="nc-lobby-left" onSubmit={handleSubmit} noValidate>
           <div className="nc-lobby-crest">
-            <div className="nc-eyebrow">Kuzey–Boğaz Kış Festivali</div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+              <div className="nc-eyebrow">Kuzey–Boğaz Kış Festivali</div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className={`nc-btn nc-btn-sm ${musicMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
+                  title={musicMuted ? 'Müziği Aç' : 'Müziği Kapat'}
+                  onClick={toggleMusicMuted}
+                  style={{ padding: '0 9px', height: 28, fontSize: 11 }}
+                >
+                  <Music size={12} />
+                  {musicMuted ? 'Müzik Kapalı' : 'Müzik Kapat'}
+                </button>
+                <button
+                  type="button"
+                  className={`nc-btn nc-btn-sm ${soundMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
+                  aria-label={soundMuted ? 'Sesi Aç' : 'Tüm Sesi Kapat'}
+                  title={soundMuted ? 'Sesi Aç' : 'Tüm Sesi Kapat'}
+                  onClick={toggleSoundMuted}
+                  style={{ padding: '0 7px', height: 28 }}
+                >
+                  {soundMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                </button>
+              </div>
+            </div>
             <h1 className="nc-lobby-title">NilfCon · 2027</h1>
             <p className="nc-lobby-subtitle">Yılbaşı Meydanı &amp; Buluşma Alanı</p>
           </div>

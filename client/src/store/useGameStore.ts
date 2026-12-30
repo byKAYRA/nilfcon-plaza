@@ -58,6 +58,7 @@ export interface PersistedProfile {
   qualityPreset?: QualityPreset;
   masterVolume?: number;
   soundMuted?: boolean;
+  musicMuted?: boolean;
   touchControlsMode?: TouchControlsMode;
 }
 
@@ -88,6 +89,16 @@ export interface GameActionCallbacks {
   onSetQualityPreset?: (preset: QualityPreset) => void;
   onSetMasterVolume?: (volume: number) => void;
   onSetSoundMuted?: (muted: boolean) => void;
+  onSetMusicMuted?: (muted: boolean) => void;
+  onOpen3DDjDeck?: () => void;
+  onOpenDjPanel?: () => void;
+  onDjClaim?: () => void;
+  onDjRelease?: () => void;
+  onDjTakeover?: () => void;
+  onDjUpdate?: (patch: Partial<DJState>) => void;
+  onDjSetYouTube?: (url: string) => void;
+  onDjPad?: (padIndex: number) => void;
+  onDjScratch?: () => void;
   onMobileMove?: (input: MobileMoveInput) => void;
   onMobileLook?: (dx: number, dy: number) => void;
   onMobileJump?: () => void;
@@ -122,6 +133,7 @@ function loadPersistedProfile(): Partial<PersistedProfile> {
           ? Math.max(0, Math.min(1, parsed.masterVolume))
           : undefined,
       soundMuted: typeof parsed.soundMuted === 'boolean' ? parsed.soundMuted : undefined,
+      musicMuted: typeof parsed.musicMuted === 'boolean' ? parsed.musicMuted : undefined,
       touchControlsMode: parsed.touchControlsMode,
     };
   } catch {
@@ -207,6 +219,7 @@ export interface GameStoreState {
 
   // DJ
   djState: DJState;
+  nearDjDeck: boolean;
 
   // Atmosphere / Solar
   solarState: SolarUIState;
@@ -216,6 +229,7 @@ export interface GameStoreState {
   isMobile: boolean;
   touchControlsMode: TouchControlsMode;
   soundMuted: boolean;
+  musicMuted: boolean;
   masterVolume: number;
   fps: number;
 
@@ -283,6 +297,7 @@ export interface GameStoreState {
   setRecordedClips: (clips: RecordedClip[]) => void;
 
   setDjState: (dj: DJState) => void;
+  setNearDjDeck: (near: boolean) => void;
   setSolarState: (patch: Partial<SolarUIState>) => void;
 
   setQualityPreset: (preset: QualityPreset) => void;
@@ -290,6 +305,8 @@ export interface GameStoreState {
   setTouchControlsMode: (mode: TouchControlsMode) => void;
   setSoundMuted: (muted: boolean) => void;
   toggleSoundMuted: () => void;
+  setMusicMuted: (muted: boolean) => void;
+  toggleMusicMuted: () => void;
   setMasterVolume: (volume: number) => void;
   setFps: (fps: number) => void;
 
@@ -348,6 +365,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   recordedClips: [],
 
   djState: { ...DEFAULT_DJ_STATE },
+  nearDjDeck: false,
 
   solarState: {
     phaseLabel: 'Kış Gecesi',
@@ -360,6 +378,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   isMobile: initialMobile,
   touchControlsMode: initialProfile.touchControlsMode ?? 'auto',
   soundMuted: initialProfile.soundMuted ?? false,
+  musicMuted: initialProfile.musicMuted ?? false,
   masterVolume: initialProfile.masterVolume ?? 0.72,
   fps: 60,
 
@@ -405,6 +424,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       qualityPreset: s.qualityPreset,
       masterVolume: s.masterVolume,
       soundMuted: s.soundMuted,
+      musicMuted: s.musicMuted,
       touchControlsMode: s.touchControlsMode,
     });
   },
@@ -556,6 +576,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setRecordedClips: (recordedClips) => set({ recordedClips }),
 
   setDjState: (djState) => set({ djState }),
+  setNearDjDeck: (nearDjDeck) => set({ nearDjDeck }),
   setSolarState: (patch) =>
     set((s) => ({ solarState: { ...s.solarState, ...patch } })),
 
@@ -576,6 +597,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const next = !get().soundMuted;
     set({ soundMuted: next });
     actionCallbacks.onSetSoundMuted?.(next);
+    get().persistProfile();
+  },
+  setMusicMuted: (musicMuted) => {
+    set({ musicMuted });
+    actionCallbacks.onSetMusicMuted?.(musicMuted);
+    get().persistProfile();
+  },
+  toggleMusicMuted: () => {
+    const next = !get().musicMuted;
+    set({ musicMuted: next });
+    actionCallbacks.onSetMusicMuted?.(next);
     get().persistProfile();
   },
   setMasterVolume: (masterVolume) => {

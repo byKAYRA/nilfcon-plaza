@@ -351,7 +351,9 @@ export class DJ3DDeckManager {
   private crossfaderTarget = 0;
   private volumeCurrent = 0.65;
   private volumeTarget = 0.65;
-  private activeDrag: 'crossfader' | 'volume' | null = null;
+  private activeDrag: 'crossfader' | 'volume' | 'platter_left' | 'platter_right' | null = null;
+  private lastScratchNdcX = 0;
+  private lastScratchSoundMs = 0;
 
   private beatClock = 0;
   private lastDjState: DJState | null = null;
@@ -1109,23 +1111,19 @@ export class DJ3DDeckManager {
 
     switch (meta.kind) {
       case 'platter_left': {
-        if (this.lastDjState && !this.lastDjState.isPlaying) {
-          this.callbacks.onTogglePlay?.();
-        } else {
-          this.leftScratchSpin = 14.0;
-          this.callbacks.onScratch?.('left');
-          this.soundEngine?.triggerDjPad(2);
-        }
+        this.activeDrag = 'platter_left';
+        this.lastScratchNdcX = ndcX;
+        this.leftScratchSpin = 16.0;
+        this.soundEngine?.playVinylScratch('wikki');
+        this.callbacks.onScratch?.('left');
         return true;
       }
       case 'platter_right': {
-        if (this.lastDjState && !this.lastDjState.isPlaying) {
-          this.callbacks.onTogglePlay?.();
-        } else {
-          this.rightScratchSpin = -16.0;
-          this.callbacks.onScratch?.('right');
-          this.soundEngine?.triggerDjPad(3);
-        }
+        this.activeDrag = 'platter_right';
+        this.lastScratchNdcX = ndcX;
+        this.rightScratchSpin = -16.0;
+        this.soundEngine?.playVinylScratch('wikki');
+        this.callbacks.onScratch?.('right');
         return true;
       }
       case 'play_toggle': {
@@ -1215,6 +1213,27 @@ export class DJ3DDeckManager {
    */
   public handlePointerMove(ndcX: number, ndcY: number, camera: THREE.Camera): boolean {
     if (this.disposed || !this.activeDrag) return false;
+    if (this.activeDrag === 'platter_left' || this.activeDrag === 'platter_right') {
+      const dx = ndcX - this.lastScratchNdcX;
+      if (Math.abs(dx) > 0.012) {
+        this.lastScratchNdcX = ndcX;
+        const spin = clamp(dx * 160, -28, 28);
+        const vel = clamp(Math.abs(dx) * 28, 0.75, 2.1);
+        if (this.activeDrag === 'platter_left') {
+          this.leftScratchSpin = spin;
+        } else {
+          this.rightScratchSpin = spin;
+        }
+        const nowMs = performance.now();
+        if (nowMs - this.lastScratchSoundMs >= 105) {
+          this.lastScratchSoundMs = nowMs;
+          this.soundEngine?.playVinylScratch(dx >= 0 ? 'forward' : 'back', vel);
+          this.callbacks.onScratch?.(this.activeDrag === 'platter_left' ? 'left' : 'right');
+        }
+      }
+      return true;
+    }
+
     this.ndcVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.ndcVec, camera);
 
@@ -1235,6 +1254,11 @@ export class DJ3DDeckManager {
       this.callbacks.onVolumeChange?.(vol);
     }
     return true;
+  }
+
+  public triggerScratchVisual(deck: 'left' | 'right' = 'left'): void {
+    if (deck === 'left') this.leftScratchSpin = 18.0;
+    else this.rightScratchSpin = -18.0;
   }
 
   /**

@@ -150,10 +150,10 @@ export class ChibiAvatarMesh {
     this.group.add(this.rootBob);
     this.rootBob.add(this.bodyPivot);
 
-    // Dynamic curved face patch canvas
+    // Dynamic curved face patch canvas (256px backing buffer = 4x faster GPU upload on blink)
     this.faceCanvas = document.createElement('canvas');
-    this.faceCanvas.width = 512;
-    this.faceCanvas.height = 512;
+    this.faceCanvas.width = 256;
+    this.faceCanvas.height = 256;
     this.faceTexture = new THREE.CanvasTexture(this.faceCanvas);
     this.faceTexture.colorSpace = THREE.SRGBColorSpace;
     this.faceTexture.anisotropy = 4;
@@ -2668,9 +2668,9 @@ export class ChibiAvatarMesh {
     const ctx = this.faceCanvas.getContext('2d');
     if (!ctx) return;
 
-    const w = this.faceCanvas.width;
-    const h = this.faceCanvas.height;
-    ctx.clearRect(0, 0, w, h);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.faceCanvas.width, this.faceCanvas.height);
+    ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
 
     const { eyeStyle, eyeColor, eyebrowStyle, beardStyle, blush } = this.config;
 
