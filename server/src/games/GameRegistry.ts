@@ -24,7 +24,14 @@ interface GenericGameModule {
     tableId: string,
     playerId: string,
     payload: Record<string, unknown>
-  ): { ok: boolean; error?: string; message?: string };
+  ): {
+    ok: boolean;
+    error?: string;
+    message?: string;
+    affectedPlayerIds?: string[];
+    notifyPlayers?: string[];
+    playerIds?: string[];
+  };
   getTableSummaries(): GameTableSummary[];
   getStateForPlayer(tableId: string, playerId: string): Record<string, unknown> | null;
   tick?(dtSec: number, nowMs: number): { tableId: string; playerIds: string[] }[];
@@ -42,6 +49,8 @@ export interface GameBroadcastCallbacks {
 export class GameRegistry {
   private readonly modules: GenericGameModule[];
   private readonly byType = new Map<MiniGameType, GenericGameModule>();
+  private readonly playerSeatMap = new Map<string, { gameType: MiniGameType; tableId: string }>();
+  private lastTablesDigest = '';
 
   constructor(onPlayerFrozen?: (playerId: string, untilMs: number) => void) {
     const okey = new OkeyServer();
@@ -73,19 +82,38 @@ export class GameRegistry {
     return out;
   }
 
+  private broadcastTablesIfChanged(cb: GameBroadcastCallbacks, force = false): void {
+    const tables = this.getAllTableSummaries();
+    const digest = JSON.stringify(tables);
+    if (!force && digest === this.lastTablesDigest) return;
+    this.lastTablesDigest = digest;
+    cb.broadcast({ type: 'tables_sync', tables });
+  }
+
   private pushTableState(
     mod: GenericGameModule,
     gameType: MiniGameType,
     tableId: string,
-    cb: GameBroadcastCallbacks
+    cb: GameBroadcastCallbacks,
+    extraPlayerIds?: string[]
   ): void {
     const summaries = mod.getTableSummaries();
     const table = summaries.find((t) => t.tableId === tableId && t.gameType === gameType);
-    if (!table) return;
-    for (const p of table.players) {
-      const state = mod.getStateForPlayer(tableId, p.playerId);
+    const recipients = new Set<string>();
+    if (table) {
+      for (const p of table.players) {
+        recipients.add(p.playerId);
+      }
+    }
+    if (extraPlayerIds) {
+      for (const pid of extraPlayerIds) {
+        recipients.add(pid);
+      }
+    }
+    for (const pid of recipients) {
+      const state = mod.getStateForPlayer(tableId, pid);
       if (state) {
-        cb.sendToPlayer(p.playerId, {
+        cb.sendToPlayer(pid, {
           type: 'game_state',
           gameType,
           tableId,
@@ -114,6 +142,17 @@ export class GameRegistry {
       return;
     }
 
+    // Leave any previously occupied table so a player never holds seats in two games at once
+    const prevSeat = this.playerSeatMap.get(playerId);
+    if (prevSeat && (prevSeat.gameType !== gameType || prevSeat.tableId !== tableId)) {
+      const prevMod = this.getModule(prevSeat.gameType);
+      if (prevMod) {
+        prevMod.leave(prevSeat.tableId, playerId);
+        this.pushTableState(prevMod, prevSeat.gameType, prevSeat.tableId, cb);
+      }
+      this.playerSeatMap.delete(playerId);
+    }
+
     const res = mod.join(tableId, gameType, playerId, playerName, preferredSeat);
     if (!res.ok) {
       cb.sendToPlayer(playerId, {
@@ -125,13 +164,14 @@ export class GameRegistry {
       return;
     }
 
+    this.playerSeatMap.set(playerId, { gameType, tableId });
     cb.setPlayerSeat(playerId, {
       gameType,
       tableId,
       seatIndex: res.seatIndex ?? 0,
     });
-    this.pushTableState(mod, gameType, tableId, cb);
-    cb.broadcast({ type: 'tables_sync', tables: this.getAllTableSummaries() });
+    this.pushTableState(mod, gameType, tableId, cb, [playerId]);
+    this.broadcastTablesIfChanged(cb);
   }
 
   handleLeave(
@@ -143,9 +183,46 @@ export class GameRegistry {
     const mod = this.getModule(gameType);
     if (!mod) return;
     mod.leave(tableId, playerId);
+    const cur = this.playerSeatMap.get(playerId);
+    if (cur && cur.gameType === gameType && cur.tableId === tableId) {
+      this.playerSeatMap.delete(playerId);
+    }
     cb.setPlayerSeat(playerId, null);
     this.pushTableState(mod, gameType, tableId, cb);
-    cb.broadcast({ type: 'tables_sync', tables: this.getAllTableSummaries() });
+    this.broadcastTablesIfChanged(cb);
+  }
+
+  handleFinalLeave(playerId: string, cb: GameBroadcastCallbacks): void {
+    const prev = this.playerSeatMap.get(playerId);
+    if (prev) {
+      const mod = this.getModule(prev.gameType);
+      if (mod) {
+        mod.leave(prev.tableId, playerId);
+        this.pushTableState(mod, prev.gameType, prev.tableId, cb);
+      }
+      this.playerSeatMap.delete(playerId);
+    } else {
+      // Fallback sweep in case seat was joined outside map
+      for (const mod of this.modules) {
+        for (const summary of mod.getTableSummaries()) {
+          if (summary.players.some((p) => p.playerId === playerId)) {
+            mod.leave(summary.tableId, playerId);
+            this.pushTableState(mod, summary.gameType, summary.tableId, cb);
+          }
+        }
+      }
+    }
+    this.broadcastTablesIfChanged(cb);
+  }
+
+  handleRename(playerId: string, newName: string, cb: GameBroadcastCallbacks): void {
+    const seat = this.playerSeatMap.get(playerId);
+    if (!seat) return;
+    const mod = this.getModule(seat.gameType);
+    if (!mod) return;
+    mod.join(seat.tableId, seat.gameType, playerId, newName);
+    this.pushTableState(mod, seat.gameType, seat.tableId, cb);
+    this.broadcastTablesIfChanged(cb);
   }
 
   handleAction(
@@ -166,15 +243,16 @@ export class GameRegistry {
         message: res.error ?? res.message ?? 'Geçersiz hamle.',
       });
     }
-    this.pushTableState(mod, gameType, tableId, cb);
-    cb.broadcast({ type: 'tables_sync', tables: this.getAllTableSummaries() });
+    const extras = res.affectedPlayerIds ?? res.notifyPlayers ?? res.playerIds;
+    this.pushTableState(mod, gameType, tableId, cb, extras);
+    this.broadcastTablesIfChanged(cb);
   }
 
   handleDisconnect(playerId: string, cb: GameBroadcastCallbacks): void {
     for (const mod of this.modules) {
       mod.disconnect(playerId);
     }
-    cb.broadcast({ type: 'tables_sync', tables: this.getAllTableSummaries() });
+    this.broadcastTablesIfChanged(cb);
   }
 
   handleReconnect(
@@ -186,6 +264,10 @@ export class GameRegistry {
       mod.reconnect(playerId);
     }
     if (restoreSeat) {
+      this.playerSeatMap.set(playerId, {
+        gameType: restoreSeat.gameType,
+        tableId: restoreSeat.tableId,
+      });
       const mod = this.getModule(restoreSeat.gameType);
       if (mod) {
         const state = mod.getStateForPlayer(restoreSeat.tableId, playerId);
@@ -199,14 +281,16 @@ export class GameRegistry {
         }
       }
     }
-    cb.broadcast({ type: 'tables_sync', tables: this.getAllTableSummaries() });
+    this.broadcastTablesIfChanged(cb);
   }
 
   tick(dtSec: number, nowMs: number, cb: GameBroadcastCallbacks): void {
+    let anyUpdate = false;
     for (const mod of this.modules) {
       if (!mod.tick) continue;
       const updates = mod.tick(dtSec, nowMs);
       if (!updates || updates.length === 0) continue;
+      anyUpdate = true;
       const summaries = mod.getTableSummaries();
       for (const upd of updates) {
         const table = summaries.find((t) => t.tableId === upd.tableId);
@@ -223,6 +307,9 @@ export class GameRegistry {
           }
         }
       }
+    }
+    if (anyUpdate) {
+      this.broadcastTablesIfChanged(cb);
     }
   }
 }

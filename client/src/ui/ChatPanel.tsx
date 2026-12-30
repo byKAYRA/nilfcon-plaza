@@ -23,10 +23,21 @@ export const ChatPanel: React.FC = () => {
     listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [chatMessages.length, chatOpen]);
 
-  // Enter opens & focuses global chat when not typing in another field
+  // Enter opens & focuses global chat when not typing in another field or inside a modal/minigame
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Enter') return;
+      const s = useGameStore.getState();
+      if (
+        s.inventoryOpen ||
+        s.avatarModalOpen ||
+        s.settingsOpen ||
+        s.activeGameModal !== null ||
+        s.isDjPanelOpen ||
+        s.active3DGame !== null
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {

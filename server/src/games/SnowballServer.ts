@@ -532,6 +532,11 @@ export class SnowballServer implements IGameModule {
       table.winnerId = null;
       table.winnerName = null;
       table.winnerTeam = null;
+    } else if (table.status === 'playing') {
+      const connectedCount = Array.from(table.players.values()).filter((p) => p.connected).length;
+      if (connectedCount < 2) {
+        this.finishMatch(table, Date.now());
+      }
     }
 
     if (existed) table.dirty = true;
@@ -713,7 +718,10 @@ export class SnowballServer implements IGameModule {
       }
 
       case 'target_hit': {
-        // Solo moving-target practice scoring (validated cooldown & target spec)
+        // Solo moving-target practice scoring (validated cooldown, freeze state, range & target spec)
+        if (nowMs < player.frozenUntilMs) {
+          return { ok: false, error: 'Donmuş durumdasın!' };
+        }
         if (nowMs - player.lastTargetHitAtMs < SNOWBALL_TARGET_HIT_COOLDOWN_MS) {
           return { ok: false, error: 'Çok hızlı hedef vuruşu.' };
         }
@@ -726,13 +734,20 @@ export class SnowballServer implements IGameModule {
         if (nowMs < knockedUntil) {
           return { ok: false, error: 'Hedef yeniden kuruluyor.' };
         }
+        const targetPos = computeSnowballTargetPosition(spec, nowMs);
+        const distFromPlayer = Math.hypot(
+          player.position.x - targetPos.x,
+          player.position.z - targetPos.z
+        );
+        if (distFromPlayer > SNOWBALL_ARENA_RADIUS * 2.4) {
+          return { ok: false, error: 'Hedef menzil dışında.' };
+        }
 
         player.lastTargetHitAtMs = nowMs;
         player.practiceHits += 1;
         player.practiceScore += spec.points;
         table.targetKnockedUntil.set(spec.id, nowMs + 1400);
 
-        const targetPos = computeSnowballTargetPosition(spec, nowMs);
         this.pushEvent(table, {
           type: 'target_hit',
           position: targetPos,
@@ -751,6 +766,7 @@ export class SnowballServer implements IGameModule {
         // Optional instant thaw (e.g. player used Cep El Isıtıcısı item from inventory)
         if (player.frozenUntilMs > nowMs) {
           player.frozenUntilMs = 0;
+          this.onPlayerFrozen?.(playerId, 0, table.tableId);
           this.pushEvent(table, {
             type: 'thaw',
             position: { ...player.position },
@@ -791,6 +807,7 @@ export class SnowballServer implements IGameModule {
       for (const p of table.players.values()) {
         if (p.frozenUntilMs > 0 && nowMs >= p.frozenUntilMs) {
           p.frozenUntilMs = 0;
+          this.onPlayerFrozen?.(p.playerId, 0, table.tableId);
           this.pushEvent(table, {
             type: 'thaw',
             position: { ...p.position },

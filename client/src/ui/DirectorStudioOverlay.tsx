@@ -450,7 +450,11 @@ export const DirectorStudioOverlay: React.FC = () => {
                     </button>
                     <a
                       href={clip.url}
-                      download={`${clip.name.replace(/\s+/g, '-')}.${clip.extension}`}
+                      download={(() => {
+                        const ext = clip.extension.replace(/^\./, '');
+                        const base = clip.name.replace(/\s+/g, '-');
+                        return base.toLowerCase().endsWith(`.${ext.toLowerCase()}`) ? base : `${base}.${ext}`;
+                      })()}
                       className="nc-btn nc-btn-primary nc-btn-sm"
                       style={{ width: 28, minHeight: 28, padding: 0, textDecoration: 'none' }}
                       title="İndir"
@@ -516,7 +520,11 @@ export const DirectorStudioOverlay: React.FC = () => {
                 </span>
                 <a
                   href={previewClip.url}
-                  download={`${previewClip.name.replace(/\s+/g, '-')}.${previewClip.extension}`}
+                  download={(() => {
+                    const ext = previewClip.extension.replace(/^\./, '');
+                    const base = previewClip.name.replace(/\s+/g, '-');
+                    return base.toLowerCase().endsWith(`.${ext.toLowerCase()}`) ? base : `${base}.${ext}`;
+                  })()}
                   className="nc-btn nc-btn-primary nc-btn-sm"
                   style={{ textDecoration: 'none' }}
                 >

@@ -651,7 +651,7 @@ export class CardServer implements IGameModule {
     if (idx === -1) return { ok: false, error: 'Kart elinde bulunamadı.' };
 
     const [card] = seat.hand.splice(idx, 1);
-    if (card.suit === table.trumpSuit && table.currentTrick.length > 0 && table.currentTrick[0].card.suit !== table.trumpSuit) {
+    if (card.suit === table.trumpSuit) {
       table.trumpBroken = true;
     }
 
@@ -745,6 +745,9 @@ export class CardServer implements IGameModule {
     const act = String(payload.type ?? payload.action ?? '');
 
     if (act === 'start' || act === 'rematch' || act === 'next_round') {
+      if (table.status === 'playing') {
+        return { ok: false, error: 'Devam eden el bitmeden yeni el başlatılamaz.' };
+      }
       const players = this.occupiedSeats(table);
       const resetScores = act === 'start' && table.status === 'waiting';
 

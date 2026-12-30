@@ -207,7 +207,7 @@ export class VenueArchitectures {
     this.buildFairground(collision);
     this.buildArcadeHall(collision);
     this.buildDJStage(collision);
-    this.buildVendorStalls(collision);
+    // Vendor stalls are built interactively by PlazaInteractiveProps to avoid duplicate meshes and tree/firepit overlaps.
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {

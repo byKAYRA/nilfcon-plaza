@@ -82,6 +82,8 @@ const gameCallbacks: GameBroadcastCallbacks = {
 };
 
 export const gameRegistry = new GameRegistry((playerId, untilMs) => {
+  const isFrozen = untilMs > Date.now();
+  room.setPlayerFrozen(playerId, isFrozen);
   broadcast({ type: 'player_frozen', playerId, untilMs });
 });
 
@@ -165,6 +167,7 @@ function handleDefaultGameMessage(playerId: string, msg: GameClientMessage): voi
 }
 
 function handleFinalLeave(info: FinalLeaveInfo): void {
+  gameRegistry.handleFinalLeave(info.playerId, gameCallbacks);
   broadcast({ type: 'player_left', playerId: info.playerId, temporary: false });
   broadcast({ type: 'chat_message', message: info.systemMessage });
   if (info.djReleased) {
@@ -360,6 +363,7 @@ wss.on('connection', (ws: WebSocket) => {
         const updated = room.updateAvatar(playerId, msg.avatar, msg.name, nowMs);
         if (updated) {
           broadcast({ type: 'player_joined', player: updated });
+          gameRegistry.handleRename(playerId, updated.name, gameCallbacks);
           broadcastTables();
           if (room.getDjState().activeDjId === playerId) {
             broadcast({ type: 'dj_sync', dj: room.getDjState() });
@@ -532,9 +536,7 @@ const gameTickTimer = setInterval(() => {
   const nowMs = Date.now();
   const dtSec = Math.min(0.1, Math.max(0.001, (nowMs - lastGameTickMs) / 1000));
   lastGameTickMs = nowMs;
-  if (playerSockets.size > 0) {
-    gameRegistry.tick(dtSec, nowMs, gameCallbacks);
-  }
+  gameRegistry.tick(dtSec, nowMs, gameCallbacks);
 }, 33);
 
 // 250ms authoritative clock check: midnight broadcast ONCE + 90s disconnect expiry

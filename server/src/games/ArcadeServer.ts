@@ -5,6 +5,7 @@ export const DISCONNECT_GRACE_MS = 90_000;
 
 export interface GameModuleActionResult {
   ok: boolean;
+  seatIndex?: number;
   error?: string;
   changedTableIds?: string[];
 }
@@ -412,6 +413,9 @@ export class ArcadeServer implements IGameModule {
 
   private startAirHockeyMatch(table: AirHockeyTable, mode: ArcadeMode): void {
     table.mode = mode;
+    if (mode === 'solo_practice' && table.seats.length === 1) {
+      table.seats[0].seatIndex = 0;
+    }
     table.status = 'playing';
     table.scores = [0, 0];
     table.winnerSeat = null;
@@ -456,6 +460,9 @@ export class ArcadeServer implements IGameModule {
 
   private startFoosballMatch(table: FoosballTable, mode: ArcadeMode): void {
     table.mode = mode;
+    if (mode === 'solo_practice' && table.seats.length === 1) {
+      table.seats[0].seatIndex = 0;
+    }
     table.status = 'playing';
     table.scores = [0, 0];
     table.winnerSeat = null;
@@ -562,7 +569,7 @@ export class ArcadeServer implements IGameModule {
       existing.disconnectedAtMs = null;
       existing.name = cleanName;
       this.trackPlayer(tableId, playerId);
-      return { ok: true, changedTableIds: [tableId] };
+      return { ok: true, seatIndex: existing.seatIndex, changedTableIds: [tableId] };
     }
 
     const occupied = new Set(table.seats.map((s) => s.seatIndex));
@@ -599,7 +606,7 @@ export class ArcadeServer implements IGameModule {
     this.trackPlayer(tableId, playerId);
 
     this.syncTableReadiness(table);
-    return { ok: true, changedTableIds: [tableId] };
+    return { ok: true, seatIndex, changedTableIds: [tableId] };
   }
 
   leave(tableId: string, playerId: string): GameModuleActionResult {

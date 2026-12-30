@@ -541,17 +541,26 @@ export function getItemDef(itemId: string | null | undefined): InventoryItemDef 
 export function consumeInventoryItem(
   inventory: InventorySlot[],
   itemId: string,
-  amount = 1
+  amount = 1,
+  forceConsume = false
 ): { next: InventorySlot[]; ok: boolean } {
+  if (!Number.isFinite(amount) || amount <= 0) return { next: inventory, ok: false };
   const def = getItemDef(itemId);
   if (!def) return { next: inventory, ok: false };
   const idx = inventory.findIndex((s) => s.itemId === itemId);
   if (idx === -1) return { next: inventory, ok: false };
-  if (!def.consumable) return { next: inventory, ok: true };
+  if (!def.consumable && !forceConsume) return { next: inventory, ok: true };
   const slot = inventory[idx];
   if (slot.qty < amount) return { next: inventory, ok: false };
   const next = inventory.map((s, i) => (i === idx ? { ...s, qty: s.qty - amount } : s));
   return { next, ok: true };
+}
+
+export function spendTickets(
+  inventory: InventorySlot[],
+  cost: number
+): { next: InventorySlot[]; ok: boolean } {
+  return consumeInventoryItem(inventory, 'panayir_bileti', cost, true);
 }
 
 export function addInventoryItem(

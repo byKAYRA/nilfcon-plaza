@@ -275,11 +275,13 @@ export const InventoryPanel: React.FC = () => {
                             fontSize: 11.5,
                             minHeight: 30,
                           }}
-                          disabled={!canRedeem}
+                          disabled={!canRedeem || (!item.consumable && owned) || qty >= item.maxQty}
                           onClick={() => redeemTicketItem(item.id)}
                         >
                           <Ticket size={12} />
-                          {item.ticketCost} Bilet ile Al
+                          {!item.consumable && owned
+                            ? 'Alındı'
+                            : `${item.ticketCost} Bilet ile Al`}
                         </button>
                       )}
                     </div>

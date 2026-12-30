@@ -818,7 +818,10 @@ export class IceSkatingServer implements IGameModule {
           return { ok: true };
         }
         if (requested === 'time_trial') {
-          if (table.phase !== 'racing' && table.phase !== 'countdown') {
+          const otherActiveRun = Array.from(table.skaters.values()).some(
+            (s) => s.playerId !== playerId && s.runActive && !s.finished
+          );
+          if (table.phase !== 'racing' && table.phase !== 'countdown' && !otherActiveRun) {
             table.gates = generateSlalomGates(true);
           }
           this.resetSkaterRun(skater, 'time_trial', true, nowMs);
@@ -867,7 +870,10 @@ export class IceSkatingServer implements IGameModule {
       }
 
       case 'start_time_trial': {
-        if (table.phase !== 'racing' && table.phase !== 'countdown') {
+        const otherActiveRun = Array.from(table.skaters.values()).some(
+          (s) => s.playerId !== playerId && s.runActive && !s.finished
+        );
+        if (table.phase !== 'racing' && table.phase !== 'countdown' && !otherActiveRun) {
           table.gates = generateSlalomGates(true);
         }
         this.resetSkaterRun(skater, 'time_trial', true, nowMs);
@@ -998,16 +1004,25 @@ export class IceSkatingServer implements IGameModule {
         if (!Number.isFinite(rawX) || !Number.isFinite(rawZ)) {
           return { ok: false, error: 'Geçersiz kapı kontrolü.' };
         }
+        const dtMs = Math.max(16, nowMs - skater.lastTelemetryAtMs);
         const clamped = clampToRinkEllipse(rawX, rawZ);
-        this.verifyGateCrossing(
-          table,
-          skater,
-          skater.lastVerifiedX,
-          skater.lastVerifiedZ,
-          clamped.x,
-          clamped.z,
-          nowMs
-        );
+        const prevX = skater.lastVerifiedX;
+        const prevZ = skater.lastVerifiedZ;
+        const maxAllowedDist = (MAX_SPEED_MPS * dtMs) / 1000 + 2.5;
+        const moveDx = clamped.x - prevX;
+        const moveDz = clamped.z - prevZ;
+        const moveDist = Math.hypot(moveDx, moveDz);
+        let nextX = clamped.x;
+        let nextZ = clamped.z;
+        if (moveDist > maxAllowedDist && moveDist > 0.001) {
+          const scale = maxAllowedDist / moveDist;
+          nextX = prevX + moveDx * scale;
+          nextZ = prevZ + moveDz * scale;
+        }
+        this.verifyGateCrossing(table, skater, prevX, prevZ, nextX, nextZ, nowMs);
+        skater.lastVerifiedX = nextX;
+        skater.lastVerifiedZ = nextZ;
+        skater.lastTelemetryAtMs = nowMs;
         return { ok: true };
       }
 
