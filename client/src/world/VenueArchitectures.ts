@@ -10,22 +10,77 @@ export const GOKART_TRACK_CENTER = {
 } as const;
 
 /**
- * Closed-loop centerline points for the expanded 4x NilfCon Karting GP asphalt circuit.
- * Sweeping ~84m × 58m ellipse with a flowing chicane around (-88, 0, 72),
- * staying cleanly flat and well inside PLAZA_HALF = 160.
+ * Closed-loop centerline points for the HUGE iconic F1-style NilfCon Karting GP circuit.
+ * Footprint (~127m × 102m outer barriers) centered around (-88, 0, 72),
+ * keeping every point & barrier cleanly inside x ∈ [-154, -22], z ∈ [22, 138]
+ * (zero overlap with Kahvehane, Arcade, or PLAZA_HALF = 160).
+ *
+ * Features:
+ * - Long main start/finish straight along z = 38 (heading +X East)
+ * - Turn 1 tight braking hairpin (NE corner)
+ * - Sweeping high-speed S-curves / Esses (East-Mid)
+ * - Fast back straight along z = 124 (South edge)
+ * - Technical chicane complex (West side)
  */
 export function getGoKartTrackPoints(segments = 64): THREE.Vector3[] {
-  const pts: THREE.Vector3[] = [];
-  for (let i = 0; i < segments; i++) {
-    const t = (i / segments) * Math.PI * 2;
-    const rx = 38.0 + Math.sin(t * 2) * 2.8;
-    const rz = 26.2 + Math.cos(t * 2) * 2.0;
-    const chicane = Math.sin(t * 4) * 1.9;
-    const x = GOKART_TRACK_CENTER.x + Math.cos(t) * rx;
-    const z = GOKART_TRACK_CENTER.z + Math.sin(t) * (rz + chicane * 0.48);
-    pts.push(new THREE.Vector3(x, 0, z));
+  const cx = GOKART_TRACK_CENTER.x;
+  const cz = GOKART_TRACK_CENTER.z;
+
+  const controlOffsets: readonly [number, number][] = [
+    [0, -34],     // Start/Finish straight center (z = 38, heading +X East)
+    [22, -34],    // Main straight
+    [44, -34],    // T1 braking zone
+    [57, -23],    // T1 tight hairpin entry
+    [54, -6],     // T1 exit
+    [39, -2],     // T2 Esses entry
+    [32, 9],      // T3 Esses left apex
+    [45, 19],     // T4 Esses right apex
+    [56, 30],     // T5 fast sweeper
+    [51, 45],     // T6 onto back straight
+    [30, 52],     // Back straight east end
+    [0, 52],      // Back straight mid
+    [-30, 52],    // Back straight west end
+    [-51, 43],    // T7 braking into chicane
+    [-55, 24],    // T8 chicane left
+    [-43, 10],    // T9 chicane right apex
+    [-54, -7],    // T10 chicane exit left
+    [-53, -24],   // T11 final sweeping bend
+    [-40, -34],   // Exit onto main straight
+    [-20, -34],   // Main straight west half
+  ];
+
+  const ctrl = controlOffsets.map(([dx, dz]) => new THREE.Vector3(cx + dx, 0, cz + dz));
+  const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal', 0.5);
+
+  // Sample densely, apply 6 gentle Laplacian smoothing passes so even the tightest
+  // apex radius stays >= 6.2m (zero inner-edge asphalt fold for 10.2m track width!).
+  const sampleCount = 192;
+  let dense = curve.getSpacedPoints(sampleCount).slice(0, sampleCount);
+  for (let pass = 0; pass < 6; pass++) {
+    dense = dense.map((p, i) => {
+      const prev = dense[(i - 1 + sampleCount) % sampleCount];
+      const next = dense[(i + 1) % sampleCount];
+      return new THREE.Vector3(
+        prev.x * 0.25 + p.x * 0.5 + next.x * 0.25,
+        0,
+        prev.z * 0.25 + p.z * 0.5 + next.z * 0.25
+      );
+    });
   }
-  return pts;
+
+  if (segments === sampleCount) {
+    return dense;
+  }
+
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i < segments; i++) {
+    const f = (i / segments) * sampleCount;
+    const i0 = Math.floor(f) % sampleCount;
+    const i1 = (i0 + 1) % sampleCount;
+    const t = f - Math.floor(f);
+    out.push(new THREE.Vector3().lerpVectors(dense[i0], dense[i1], t));
+  }
+  return out;
 }
 
 export interface VenueTrigger {
@@ -222,7 +277,7 @@ export class VenueArchitectures {
 
   public readonly parkedKarts: THREE.Group[] = [];
   public readonly parkedKartPositions: THREE.Vector3[] = [];
-  public readonly deckCenter = new THREE.Vector3(0, 1.1, -68.6);
+  public readonly deckCenter = new THREE.Vector3(0, 1.12, -68.6);
   public gongPosition = new THREE.Vector3();
   public heavyBagPosition = new THREE.Vector3();
 
@@ -257,6 +312,9 @@ export class VenueArchitectures {
         roughness: 0.28,
         metalness: 0.05,
         toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       })
     );
     this.nightLightMaterials.push(this.warmWindowMat);
@@ -472,13 +530,54 @@ export class VenueArchitectures {
       seg.receiveShadow = true;
       g.add(seg);
 
-      // Warm glowing front facade windows
-      const winFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 1.9, 0.2)), darkWoodMat);
-      winFrame.position.set(side * 5.7, 2.35, halfD + 0.18);
-      g.add(winFrame);
-      const winGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.25, 1.55, 0.12)), this.warmWindowMat);
-      winGlass.position.set(side * 5.7, 2.35, halfD + 0.22);
-      g.add(winGlass);
+      // Razor-sharp facade windows (outer & inner) with zero Z-fighting:
+      // glass offset ±0.07m from wall faces, hollow 4-bar frame + muntin crossbars cleanly in front.
+      const wx = side * 5.7;
+      const wy = 2.35;
+      const wallOuterZ = halfD + wallT * 0.5;
+      const wallInnerZ = halfD - wallT * 0.5;
+      for (const dir of [1, -1]) {
+        const baseZ = dir > 0 ? wallOuterZ : wallInnerZ;
+        const winGlass = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(2.24, 1.54, 0.04)),
+          this.warmWindowMat
+        );
+        winGlass.position.set(wx, wy, baseZ + dir * 0.07);
+        g.add(winGlass);
+
+        const frameZ = baseZ + dir * 0.095;
+        // Top & bottom window frame bars
+        const hBarGeo = this.trackGeo(new THREE.BoxGeometry(2.58, 0.16, 0.08));
+        const topBar = new THREE.Mesh(hBarGeo, darkWoodMat);
+        topBar.position.set(wx, wy + 0.85, frameZ);
+        g.add(topBar);
+        const botBar = new THREE.Mesh(hBarGeo, darkWoodMat);
+        botBar.position.set(wx, wy - 0.85, frameZ);
+        g.add(botBar);
+        // Left & right window frame jambs
+        const vBarGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 1.86, 0.08));
+        const leftBar = new THREE.Mesh(vBarGeo, darkWoodMat);
+        leftBar.position.set(wx - 1.21, wy, frameZ);
+        g.add(leftBar);
+        const rightBar = new THREE.Mesh(vBarGeo, darkWoodMat);
+        rightBar.position.set(wx + 1.21, wy, frameZ);
+        g.add(rightBar);
+
+        // Crisp muntin crossbars clearly offset outside the glass pane
+        const muntinZ = baseZ + dir * 0.105;
+        const vMuntin = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(0.06, 1.54, 0.04)),
+          darkWoodMat
+        );
+        vMuntin.position.set(wx, wy, muntinZ);
+        g.add(vMuntin);
+        const hMuntin = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(2.24, 0.06, 0.04)),
+          darkWoodMat
+        );
+        hMuntin.position.set(wx, wy, muntinZ);
+        g.add(hMuntin);
+      }
     }
     // East doorway wooden header beam (high at y=3.65 so player walks straight through!)
     const eastLint = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.2, 0.9, wallT + 0.12)), darkWoodMat);
@@ -622,10 +721,32 @@ export class VenueArchitectures {
     cumba.position.set(0, 6.1, halfD + 0.7);
     cumba.castShadow = true;
     g.add(cumba);
+    const cumbaFrontZ = halfD + 1.4;
     for (const wx of [-1.8, 0, 1.8]) {
-      const cw = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 1.5, 0.12)), this.warmWindowMat);
-      cw.position.set(wx, 6.1, halfD + 1.42);
+      const cw = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 1.5, 0.04)), this.warmWindowMat);
+      cw.position.set(wx, 6.1, cumbaFrontZ + 0.07);
       g.add(cw);
+      // Hollow 4-bar perimeter frame + muntin crossbars (zero Z-fighting)
+      const chBarGeo = this.trackGeo(new THREE.BoxGeometry(1.38, 0.12, 0.07));
+      const cTop = new THREE.Mesh(chBarGeo, darkWoodMat);
+      cTop.position.set(wx, 6.91, cumbaFrontZ + 0.095);
+      g.add(cTop);
+      const cBot = new THREE.Mesh(chBarGeo, darkWoodMat);
+      cBot.position.set(wx, 5.29, cumbaFrontZ + 0.095);
+      g.add(cBot);
+      const cvBarGeo = this.trackGeo(new THREE.BoxGeometry(0.12, 1.72, 0.07));
+      const cLeft = new THREE.Mesh(cvBarGeo, darkWoodMat);
+      cLeft.position.set(wx - 0.63, 6.1, cumbaFrontZ + 0.095);
+      g.add(cLeft);
+      const cRight = new THREE.Mesh(cvBarGeo, darkWoodMat);
+      cRight.position.set(wx + 0.63, 6.1, cumbaFrontZ + 0.095);
+      g.add(cRight);
+      const cmV = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 1.5, 0.04)), darkWoodMat);
+      cmV.position.set(wx, 6.1, cumbaFrontZ + 0.105);
+      g.add(cmV);
+      const cmH = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 0.05, 0.04)), darkWoodMat);
+      cmH.position.set(wx, 6.1, cumbaFrontZ + 0.105);
+      g.add(cmH);
     }
 
     const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.8, 4.4, 4)), slateMat);
@@ -793,12 +914,19 @@ export class VenueArchitectures {
     const g = new THREE.Group();
     g.name = 'Venue_GoKart';
 
-    const pts = getGoKartTrackPoints(96);
-    const halfWidth = 4.6; // Generous 9.2m wide racing lane!
+    const pts = getGoKartTrackPoints(192);
+    const halfWidth = 5.1; // Generous 10.2m wide F1 racing lane!
     const asphaltMat = this.trackMat(
-      PBRTextureFactory.createMaterial('asphalt', 1, 36, {
+      PBRTextureFactory.createMaterial('asphalt', 1, 64, {
         roughness: 0.88,
         metalness: 0.04,
+      })
+    );
+    const pitAsphaltMat = this.trackMat(
+      PBRTextureFactory.createMaterial('asphalt', 1, 10, {
+        color: '#2B3038',
+        roughness: 0.9,
+        metalness: 0.05,
       })
     );
     const curbRedMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#C24136', roughness: 0.65 }));
@@ -851,16 +979,16 @@ export class VenueArchitectures {
     roadMesh.receiveShadow = true;
     g.add(roadMesh);
 
-    // Instanced alternating red/white curbs & outer tire barriers
-    const curbGeo = this.trackGeo(new THREE.BoxGeometry(0.75, 0.16, 1.9));
+    // Instanced alternating red/white curbs & outer tire barrier clusters
+    const curbGeo = this.trackGeo(new THREE.BoxGeometry(0.82, 0.17, 2.25));
     const curbRedInst = new THREE.InstancedMesh(curbGeo, curbRedMat, n * 2);
     const curbWhiteInst = new THREE.InstancedMesh(curbGeo, curbWhiteMat, n * 2);
     let rIdx = 0;
     let wIdx = 0;
 
-    const tireGeo = this.trackGeo(new THREE.TorusGeometry(0.42, 0.18, 7, 12));
+    const tireGeo = this.trackGeo(new THREE.TorusGeometry(0.44, 0.19, 7, 12));
     tireGeo.rotateX(Math.PI / 2);
-    const maxTires = 260;
+    const maxTires = 480;
     const tireBlackInst = new THREE.InstancedMesh(tireGeo, tireBlackMat, maxTires);
     const tireRedInst = new THREE.InstancedMesh(tireGeo, tireAccentMat, maxTires);
     let tbIdx = 0;
@@ -876,9 +1004,13 @@ export class VenueArchitectures {
       const perp = new THREE.Vector3(-tangent.z, 0, tangent.x);
       const yaw = Math.atan2(tangent.x, tangent.z);
 
+      // Leave clean inner curb opening along the pit lane apron on main straight (i near 176..191 and 0..16)
+      const isPitOpening = i >= 178 || i <= 14;
       for (const side of [-1, 1]) {
-        const cp = p.clone().addScaledVector(perp, side * (halfWidth + 0.36));
-        dummy.position.set(cp.x, 0.08, cp.z);
+        // Skip south/inside curb (side > 0) along pit lane entrance/exit apron
+        if (side > 0 && isPitOpening) continue;
+        const cp = p.clone().addScaledVector(perp, side * (halfWidth + 0.4));
+        dummy.position.set(cp.x, 0.085, cp.z);
         dummy.rotation.set(0, yaw, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
@@ -890,14 +1022,15 @@ export class VenueArchitectures {
       }
 
       // Outer tire barrier stacks (leave pedestrian entrance gap near start gantry at index 0)
-      if (i % 2 === 0 && i > 4 && i < n - 4) {
-        const tp = p.clone().addScaledVector(perp, halfWidth + 1.25);
+      if (i % 3 === 0 && i > 7 && i < n - 7) {
+        // Outer side is -perp along main straight (north) & around the clockwise loop
+        const tp = p.clone().addScaledVector(perp, -(halfWidth + 1.38));
         for (let stack = 0; stack < 2; stack++) {
-          dummy.position.set(tp.x, 0.2 + stack * 0.35, tp.z);
+          dummy.position.set(tp.x, 0.21 + stack * 0.36, tp.z);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          if ((i + stack) % 4 === 0 && trIdx < maxTires) {
+          if ((i + stack) % 6 === 0 && trIdx < maxTires) {
             tireRedInst.setMatrixAt(trIdx++, dummy.matrix);
           } else if (tbIdx < maxTires) {
             tireBlackInst.setMatrixAt(tbIdx++, dummy.matrix);
@@ -916,7 +1049,7 @@ export class VenueArchitectures {
       g.add(inst);
     }
 
-    // Checkered Start/Finish line + F1 5-light gantry at track index 0 (east side facing plaza!)
+    // Checkered Start/Finish line + F1 5-light gantry at pts[0] (long North main straight facing plaza!)
     const startPt = pts[0];
     const startTan = pts[1].clone().sub(pts[n - 1]).normalize();
     const startYaw = Math.atan2(startTan.x, startTan.z);
@@ -938,28 +1071,28 @@ export class VenueArchitectures {
     const chkTex = this.trackTex(new THREE.CanvasTexture(chkC));
     chkTex.colorSpace = THREE.SRGBColorSpace;
     const chkLine = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(halfWidth * 1.98, 1.85)),
+      this.trackGeo(new THREE.PlaneGeometry(halfWidth * 1.98, 2.0)),
       this.trackMat(new THREE.MeshStandardMaterial({ map: chkTex, roughness: 0.78 }))
     );
     chkLine.rotation.x = -Math.PI / 2;
-    chkLine.position.y = 0.13;
+    chkLine.position.y = 0.145;
     startGroup.add(chkLine);
 
     for (const sx of [-1, 1]) {
-      const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.55, 6.2, 0.55)), steelMat);
-      leg.position.set(sx * (halfWidth + 1.05), 3.1, 0);
+      const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.6, 6.4, 0.6)), steelMat);
+      leg.position.set(sx * (halfWidth + 1.15), 3.2, 0);
       leg.castShadow = true;
       startGroup.add(leg);
     }
-    const bridge = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfWidth * 2 + 2.8, 0.82, 0.75)), steelMat);
-    bridge.position.set(0, 6.1, 0);
+    const bridge = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfWidth * 2 + 3.1, 0.88, 0.8)), steelMat);
+    bridge.position.set(0, 6.25, 0);
     bridge.castShadow = true;
     startGroup.add(bridge);
 
     for (let l = 0; l < 5; l++) {
-      const pod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.62, 0.92, 0.4)), steelMat);
-      const lx = (l - 2) * 1.08;
-      pod.position.set(lx, 5.25, 0);
+      const pod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.64, 0.94, 0.42)), steelMat);
+      const lx = (l - 2) * 1.16;
+      pod.position.set(lx, 5.38, 0);
       startGroup.add(pod);
 
       const lm = this.trackMat(
@@ -973,88 +1106,110 @@ export class VenueArchitectures {
       );
       this.gantryLights.push(lm);
 
-      const lensGeo = this.trackGeo(new THREE.CircleGeometry(0.2, 12));
+      const lensGeo = this.trackGeo(new THREE.CircleGeometry(0.21, 12));
       const fLens = new THREE.Mesh(lensGeo, lm);
-      fLens.position.set(lx, 5.25, 0.22);
+      fLens.position.set(lx, 5.38, 0.23);
       startGroup.add(fLens);
       const bLens = new THREE.Mesh(lensGeo, lm);
-      bLens.position.set(lx, 5.25, -0.22);
+      bLens.position.set(lx, 5.38, -0.23);
       bLens.rotation.y = Math.PI;
       startGroup.add(bLens);
     }
 
-    const gpSign = this.createSignBoard('NİLFCON KARTİNG GP', 'Başlangıç / Bitiş · 4x Büyük Pist', 6.2, 1.35, {
+    const gpSign = this.createSignBoard('NİLFCON KARTİNG GP', 'F1 Pisti · Başlangıç / Bitiş', 6.8, 1.4, {
       bg: '#1C2128',
       bgBottom: '#14171C',
       border: '#D4A259',
       titleColor: '#F4EFE6',
     });
-    gpSign.position.set(0, 7.18, 0);
+    gpSign.position.set(0, 7.36, 0);
     startGroup.add(gpSign);
     g.add(startGroup);
 
-    // ─── 4 Parked Detailed 3D Go-Karts Near Pit / Start Grid ────────────────
-    const kartColors = ['#C24136', '#2D5447', '#D4A259', '#324A5F'];
-    const parkedOffsets = [
-      { idx: 94, lat: -1.9 },
-      { idx: 94, lat: 1.9 },
-      { idx: 91, lat: -1.9 },
-      { idx: 91, lat: 1.9 },
-    ];
-    parkedOffsets.forEach((po, kIdx) => {
-      const p = pts[po.idx % n];
-      const next = pts[(po.idx + 1) % n];
-      const prev = pts[(po.idx - 1 + n) % n];
-      const tan = next.clone().sub(prev).normalize();
-      const perp = new THREE.Vector3(-tan.z, 0, tan.x);
-      const pos = p.clone().addScaledVector(perp, po.lat);
-      pos.y = 0.08;
+    // ─── Dedicated Pit Lane Apron + Pit Wall (south side of main straight) ──
+    const pitCenterX = GOKART_TRACK_CENTER.x;
+    const pitLaneZ = startPt.z + halfWidth + 4.4; // z ≈ 47.5, cleanly beside main straight
+    const pitLane = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(50.0, 0.12, 8.2)), pitAsphaltMat);
+    pitLane.position.set(pitCenterX, 0.04, pitLaneZ);
+    pitLane.receiveShadow = true;
+    g.add(pitLane);
 
+    // Pit divider curb wall with glowing brass cap
+    const pitWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(26.0, 0.65, 0.45)), curbWhiteMat);
+    pitWall.position.set(pitCenterX, 0.34, startPt.z + halfWidth + 0.48);
+    pitWall.castShadow = true;
+    pitWall.receiveShadow = true;
+    g.add(pitWall);
+    const pitWallCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(26.0, 0.12, 0.52)), curbRedMat);
+    pitWallCap.position.set(pitCenterX, 0.71, startPt.z + halfWidth + 0.48);
+    g.add(pitWallCap);
+
+    // Painted pit stall divider lines
+    const stallLineGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.02, 4.6));
+    for (let s = 0; s < 5; s++) {
+      const line = new THREE.Mesh(stallLineGeo, curbWhiteMat);
+      line.position.set(pitCenterX - 10.0 + s * 5.0, 0.11, pitLaneZ + 1.4);
+      g.add(line);
+    }
+
+    // ─── 4 Detailed Parked 3D Go-Karts Right Beside the Pit Lane ────────────
+    const kartColors = ['#C24136', '#2D5447', '#D4A259', '#324A5F'];
+    const pitKartSlots: readonly [number, number][] = [
+      [pitCenterX - 7.5, pitLaneZ + 1.4],
+      [pitCenterX - 2.5, pitLaneZ + 1.4],
+      [pitCenterX + 2.5, pitLaneZ + 1.4],
+      [pitCenterX + 7.5, pitLaneZ + 1.4],
+    ];
+    pitKartSlots.forEach(([kx, kz], kIdx) => {
+      const pos = new THREE.Vector3(kx, 0.1, kz);
       const kart = this.createParkedGoKart(kartColors[kIdx % kartColors.length]);
       kart.position.copy(pos);
-      kart.rotation.y = Math.atan2(tan.x, tan.z);
+      kart.rotation.y = Math.PI / 2; // Facing East (+X) out of pit lane toward Turn 1!
       g.add(kart);
 
       this.parkedKarts.push(kart);
       this.parkedKartPositions.push(pos.clone());
     });
 
-    // Infield pit garage & 2-story Race Control Timing Tower
+    // Infield pit garage & 2-story Race Control Timing Tower behind pit lane (z ≈ 56.5)
     const pit = new THREE.Group();
-    pit.position.set(GOKART_TRACK_CENTER.x - 2.0, 0, GOKART_TRACK_CENTER.z - 2.0);
-    const pitBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16.0, 3.6, 7.0)), stoneMat);
-    pitBase.position.y = 1.8;
+    const pitGarageZ = 56.5;
+    pit.position.set(pitCenterX, 0, pitGarageZ);
+    pit.rotation.y = Math.PI; // Open bay & glowing windows face North toward pit lane & main straight!
+
+    const pitBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(20.0, 3.8, 7.2)), stoneMat);
+    pitBase.position.y = 1.9;
     pitBase.castShadow = true;
     pitBase.receiveShadow = true;
     pit.add(pitBase);
 
-    const pitBay = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(13.2, 2.5, 0.24)), this.warmWindowMat);
-    pitBay.position.set(0, 1.5, 3.48);
+    const pitBay = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16.8, 2.55, 0.2)), this.warmWindowMat);
+    pitBay.position.set(0, 1.55, 3.68);
     pit.add(pitBay);
 
-    const pitRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(17.0, 0.4, 8.2)), darkWoodMat);
-    pitRoof.position.y = 3.78;
+    const pitRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(21.2, 0.4, 8.4)), darkWoodMat);
+    pitRoof.position.y = 3.98;
     pitRoof.castShadow = true;
     pit.add(pitRoof);
-    const pitSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16.8, 0.18, 8.0)), snowMat);
-    pitSnow.position.y = 4.04;
+    const pitSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(21.0, 0.18, 8.2)), snowMat);
+    pitSnow.position.y = 4.24;
     pit.add(pitSnow);
 
-    const towerBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 6.4, 3.8)), steelMat);
-    towerBase.position.set(11.2, 3.2, 0);
+    const towerBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.0, 6.8, 4.0)), steelMat);
+    towerBase.position.set(-12.2, 3.4, 0);
     towerBase.castShadow = true;
     pit.add(towerBase);
-    const cabin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.6, 2.4, 4.6)), this.warmWindowMat);
-    cabin.position.set(11.2, 7.55, 0);
+    const cabin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.8, 2.5, 4.8)), this.warmWindowMat);
+    cabin.position.set(-12.2, 8.0, 0);
     pit.add(cabin);
-    const cabinRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.1, 0.38, 5.1)), steelMat);
-    cabinRoof.position.set(11.2, 8.92, 0);
+    const cabinRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.3, 0.38, 5.3)), steelMat);
+    cabinRoof.position.set(-12.2, 9.42, 0);
     pit.add(cabinRoof);
-    const cabinSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.0, 0.2, 5.0)), snowMat);
-    cabinSnow.position.set(11.2, 9.2, 0);
+    const cabinSnow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.2, 0.2, 5.2)), snowMat);
+    cabinSnow.position.set(-12.2, 9.7, 0);
     pit.add(cabinSnow);
 
-    this.timingBeacon.position.set(11.2, 9.75, 0);
+    this.timingBeacon.position.set(-12.2, 10.25, 0);
     const bPole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 0.9, 6)), steelMat);
     this.timingBeacon.add(bPole);
     const bBulb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.24, 8, 6)), this.emberMat);
@@ -1062,18 +1217,18 @@ export class VenueArchitectures {
     this.timingBeacon.add(bBulb);
     pit.add(this.timingBeacon);
 
-    this.addWarmLight(pit, '#FFBE6B', 3.2, 24, 0, 3.2, 5.6);
+    this.addWarmLight(pit, '#FFBE6B', 3.2, 26, 0, 3.4, 5.8);
     g.add(pit);
     this.group.add(g);
 
     // Collision only on infield pit garage & timing tower so drivers race freely!
     collision?.addBox({
       id: 'gokart_pit_garage',
-      minX: GOKART_TRACK_CENTER.x - 10.2,
-      maxX: GOKART_TRACK_CENTER.x + 11.6,
-      minZ: GOKART_TRACK_CENTER.z - 5.6,
-      maxZ: GOKART_TRACK_CENTER.z + 1.6,
-      maxY: 10.0,
+      minX: pitCenterX - 10.5,
+      maxX: pitCenterX + 14.8,
+      minZ: pitGarageZ - 4.0,
+      maxZ: pitGarageZ + 4.0,
+      maxY: 10.5,
     });
   }
 
@@ -1251,21 +1406,29 @@ export class VenueArchitectures {
     g.add(bulbInst);
     this.rinkBulbInsts.push(bulbInst);
 
-    // Cozy skate rental chalet booth positioned just outside west-south side facing plaza
+    // Cozy skate rental chalet booth rotated 180° (-Math.PI / 2) so its open counter,
+    // striped awning, glowing storefront, and bench face DIRECTLY toward the central plaza!
     const chalet = new THREE.Group();
     chalet.position.set(-rx - 4.2, 0, 7.6);
-    chalet.rotation.y = Math.PI / 2;
+    chalet.rotation.y = -Math.PI / 2;
 
     const cBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.0, 3.2, 4.0)), plankMat);
     cBody.position.y = 1.6;
     cBody.castShadow = true;
     chalet.add(cBody);
-    const cWin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 1.4, 0.14)), this.warmWindowMat);
-    cWin.position.set(0, 1.7, 2.02);
+    const cWin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 1.4, 0.06)), this.warmWindowMat);
+    cWin.position.set(0, 1.7, 2.08);
     chalet.add(cWin);
-    const cCounter = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.2, 0.16, 0.8)), darkWoodMat);
-    cCounter.position.set(0, 1.05, 2.35);
+    const cCounter = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.2, 0.16, 0.85)), darkWoodMat);
+    cCounter.position.set(0, 1.05, 2.42);
     chalet.add(cCounter);
+
+    const cAwningMat = this.trackMat(PBRTextureFactory.createMaterial('tent_stripe', 3, 1));
+    const cAwning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.8, 0.12, 1.5)), cAwningMat);
+    cAwning.position.set(0, 2.72, 2.65);
+    cAwning.rotation.x = 0.28;
+    cAwning.castShadow = true;
+    chalet.add(cAwning);
 
     const cRoof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(5.0, 2.25, 4)), slateMat);
     cRoof.scale.set(1.12, 1, 0.85);
@@ -1285,7 +1448,7 @@ export class VenueArchitectures {
       border: '#D4A259',
       titleColor: '#F4EFE6',
     });
-    sign.position.set(0, 3.3, 2.4);
+    sign.position.set(0, 3.45, 2.45);
     chalet.add(sign);
 
     const bench = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.2, 0.14, 0.6)), darkWoodMat);
@@ -1299,10 +1462,10 @@ export class VenueArchitectures {
 
     collision?.addBox({
       id: 'iceskating_chalet',
-      minX: c.x - rx - 6.4,
-      maxX: c.x - rx - 1.8,
-      minZ: c.z + 4.4,
-      maxZ: c.z + 10.8,
+      minX: c.x - rx - 6.3,
+      maxX: c.x - rx - 2.1,
+      minZ: c.z + 4.5,
+      maxZ: c.z + 10.7,
       maxY: 6.0,
     });
   }
@@ -1461,25 +1624,30 @@ export class VenueArchitectures {
     score.position.set(0, 7.25, 4.85);
     g.add(score);
 
-    // Solo training heavy punching bag stand (exposed world position!)
-    const bagLocal = { x: 6.8, z: 1.0 };
+    // Solo training heavy punching bag stand cleanly outside the ring's SE corner (no rope/post/stair clipping!)
+    const bagLocal = { x: 6.2, z: 2.0 };
+    const bagHangX = -0.35;
     const bagFrame = new THREE.Group();
     bagFrame.position.set(bagLocal.x, 0, bagLocal.z);
     const bfBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.75, 0.16, 1.75)), steelMat);
     bfBase.position.y = 0.08;
     bagFrame.add(bfBase);
-    const bfPost = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.2, 3.0, 0.2)), steelMat);
-    bfPost.position.set(-0.65, 1.5, 0);
+    const bfPost = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.2, 3.05, 0.2)), steelMat);
+    bfPost.position.set(0.65, 1.525, 0);
+    bfPost.castShadow = true;
     bagFrame.add(bfPost);
-    const bfArm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 0.18, 0.18)), steelMat);
-    bfArm.position.set(-0.1, 2.95, 0);
+    const bfArm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.18, 0.18)), steelMat);
+    bfArm.position.set(0.12, 2.96, 0);
     bagFrame.add(bfArm);
+    const bfChain = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.42, 6)), brassMat);
+    bfChain.position.set(bagHangX, 2.74, 0);
+    bagFrame.add(bfChain);
     const heavyBag = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 1.38, 14)), redMat);
-    heavyBag.position.set(0.35, 1.85, 0);
+    heavyBag.position.set(bagHangX, 1.85, 0);
     heavyBag.castShadow = true;
     bagFrame.add(heavyBag);
     g.add(bagFrame);
-    const bagW = localToWorld(c.x, c.z, rotY, bagLocal.x + 0.35, bagLocal.z);
+    const bagW = localToWorld(c.x, c.z, rotY, bagLocal.x + bagHangX, bagLocal.z);
     this.heavyBagPosition.set(bagW.x, 1.85, bagW.z);
 
     this.addWarmLight(g, '#F4EFE6', 3.4, 24, 0, 5.8, 0);
@@ -1498,7 +1666,8 @@ export class VenueArchitectures {
   // ─── 5. NİLFCON KARTOPU ARENASI (64, 0, -56) — 2x larger (r ≈ 20m) ────────
   private buildSnowballArena(collision?: SpatialCollision): void {
     const c = VENUES.snowball.center;
-    const rotY = -Math.PI / 4; // Face SW toward central plaza
+    // Align entrance arch and snow wall gap DIRECTLY toward central plaza walkway {x: 0, z: 12}
+    const rotY = Math.atan2(0 - c.x, 12 - c.z);
     const g = new THREE.Group();
     g.name = 'Venue_Snowball';
     g.position.set(c.x, c.y, c.z);
@@ -1665,20 +1834,20 @@ export class VenueArchitectures {
       g.add(m);
     }
 
-    // Wide open timber entrance arch facing plaza
-    for (const ax of [-4.8, 4.8]) {
-      const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 4.6, 0.42)), darkWoodMat);
-      post.position.set(ax, 2.3, 18.8);
+    // Wide open timber entrance arch aligned cleanly with the snow wall gap toward {x:0, z:12}
+    for (const ax of [-5.2, 5.2]) {
+      const post = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 4.8, 0.46)), darkWoodMat);
+      post.position.set(ax, 2.4, arenaR - 0.6);
       post.castShadow = true;
       g.add(post);
     }
-    const sign = this.createSignBoard('NİLFCON KARTOPU ARENASI', 'Kırmızı Takım vs Çam Takımı', 8.2, 1.55, {
+    const sign = this.createSignBoard('NİLFCON KARTOPU ARENASI', 'Kırmızı Takım vs Çam Takımı', 8.6, 1.58, {
       bg: '#1C2128',
       bgBottom: '#14171C',
       border: '#D4A259',
       titleColor: '#F4EFE6',
     });
-    sign.position.set(0, 4.95, 18.8);
+    sign.position.set(0, 5.1, arenaR - 0.6);
     g.add(sign);
 
     this.addWarmLight(g, '#F4EFE6', 2.8, 30, 0, 5.5, -2.5);
@@ -2060,43 +2229,8 @@ export class VenueArchitectures {
       }
     }
 
-    // Central DJ booth desk aligned near deckCenter (0, 1.1, -68.6)
-    const booth = new THREE.Group();
-    booth.position.set(0, 1.1, 1.35);
-    const desk = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.4, 1.15, 1.35)), deckMat);
-    desk.position.y = 0.575;
-    desk.castShadow = true;
-    booth.add(desk);
-    const deskTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.5, 0.1, 1.4)), brassMat);
-    deskTrim.position.y = 1.16;
-    booth.add(deskTrim);
-
-    // Dual turntables (warm brass/amber rings — Editorial Craft, NO cyan neon!)
-    for (const tx of [-1.2, 1.2]) {
-      const platter = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.42, 0.44, 0.08, 20)),
-        this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', metalness: 0.65, roughness: 0.25 }))
-      );
-      platter.position.set(tx, 1.24, 0.05);
-      booth.add(platter);
-      const glowRing = new THREE.Mesh(
-        this.trackGeo(new THREE.TorusGeometry(0.43, 0.025, 6, 20)),
-        this.trackMat(new THREE.MeshStandardMaterial({ color: '#F4EFE6', emissive: '#D4A259', emissiveIntensity: 1.85, toneMapped: false }))
-      );
-      glowRing.rotation.x = Math.PI / 2;
-      glowRing.position.set(tx, 1.25, 0.05);
-      booth.add(glowRing);
-    }
-
-    const djPlate = this.createSignBoard('NİLFCON DJ', 'CANLI PERFORMANS', 3.6, 0.74, {
-      bg: '#1C2128',
-      bgBottom: '#14171C',
-      border: '#D4A259',
-      titleColor: '#F4EFE6',
-    });
-    djPlate.position.set(0, 0.65, 0.72);
-    booth.add(djPlate);
-    g.add(booth);
+    // Clean open flat stage area preserved for DJ3DDeckManager's single wide flat desk
+    // centered at this.deckCenter (0, 1.12, -68.6) — no duplicate overlapping boxes!
 
     // Backdrop truss frame
     for (const px of [-7.6, 7.6]) {
@@ -2309,6 +2443,14 @@ export class VenueArchitectures {
   }
 
   public getWorldAnchors(): WorldAnchor[] {
+    const snowballRotY = Math.atan2(0 - VENUES.snowball.center.x, 12 - VENUES.snowball.center.z);
+    const snowballGateW = localToWorld(
+      VENUES.snowball.center.x,
+      VENUES.snowball.center.z,
+      snowballRotY,
+      0,
+      19.4
+    );
     return [
       { id: 'kahvehane_entry', label: 'Kahvehane Girişi', position: new THREE.Vector3(VENUES.kahvehane.center.x + 10.5, 0, VENUES.kahvehane.center.z), kind: 'entrance' },
       { id: 'kahvehane_interior', label: 'Kahvehane İçi', position: new THREE.Vector3(VENUES.kahvehane.center.x, 0.14, VENUES.kahvehane.center.z), kind: 'interior' },
@@ -2319,13 +2461,21 @@ export class VenueArchitectures {
       { id: 'dj_deck', label: 'DJ Masası', position: this.deckCenter.clone(), kind: 'stage' },
       { id: 'boxing_gong', label: 'Boks Gongu', position: this.gongPosition.clone(), kind: 'prop' },
       { id: 'boxing_bag', label: 'Kum Torbası', position: this.heavyBagPosition.clone(), kind: 'prop' },
-      { id: 'gokart_start', label: 'Karting Başlangıç Çizgisi', position: new THREE.Vector3(GOKART_TRACK_CENTER.x + 38.0, 0, GOKART_TRACK_CENTER.z), kind: 'track' },
+      { id: 'gokart_start', label: 'Karting Başlangıç Çizgisi', position: new THREE.Vector3(GOKART_TRACK_CENTER.x, 0, GOKART_TRACK_CENTER.z - 34), kind: 'track' },
       { id: 'iceskating_gate', label: 'Buz Pisti Kapısı', position: new THREE.Vector3(VENUES.iceskating.center.x - 16.5, 0, VENUES.iceskating.center.z), kind: 'entrance' },
-      { id: 'snowball_gate', label: 'Kartopu Arenası Girişi', position: new THREE.Vector3(VENUES.snowball.center.x - 13.5, 0, VENUES.snowball.center.z + 13.5), kind: 'entrance' },
+      { id: 'snowball_gate', label: 'Kartopu Arenası Girişi', position: new THREE.Vector3(snowballGateW.x, 0, snowballGateW.z), kind: 'entrance' },
     ];
   }
 
   public getVenueTriggers(): VenueTrigger[] {
+    const snowballRotY = Math.atan2(0 - VENUES.snowball.center.x, 12 - VENUES.snowball.center.z);
+    const snowballGateW = localToWorld(
+      VENUES.snowball.center.x,
+      VENUES.snowball.center.z,
+      snowballRotY,
+      0,
+      18.2
+    );
     const ids: VenueId[] = [
       'kahvehane',
       'gokart',
@@ -2355,11 +2505,11 @@ export class VenueArchitectures {
         px -= 16.8;
         radius = 7.2;
       } else if (id === 'gokart') {
-        px += 38.0;
-        radius = 8.5;
+        pz -= 34;
+        radius = 9.5;
       } else if (id === 'snowball') {
-        px -= 12.5;
-        pz += 12.5;
+        px = snowballGateW.x;
+        pz = snowballGateW.z;
         radius = 8.0;
       } else if (id === 'fairground') {
         px -= 6.2;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -6,12 +6,17 @@ import {
   LogOut,
   Play,
   RotateCcw,
+  Shield,
   Snowflake,
   Target,
   Users,
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
-import type { SnowballServerState } from './SnowballController';
+import {
+  SNOWBALL_DODGE_COOLDOWN_MS,
+  SNOWBALL_DODGE_DURATION_MS,
+  type SnowballServerState,
+} from './SnowballController';
 
 export interface SnowballHUDProps {
   state?: SnowballServerState | null;
@@ -23,9 +28,16 @@ export interface SnowballHUDProps {
   practiceHits?: number;
   isTouchDevice?: boolean;
   hasHandWarmer?: boolean;
+  isDodging?: boolean;
+  isCrouchShield?: boolean;
+  dodgeCooldownRatio?: number;
+  hitMarkerActive?: boolean;
+  hitMarkerGolden?: boolean;
   onChargeStart: () => void;
   onChargeRelease: () => void;
   onChargeCancel?: () => void;
+  onDodgeStart?: () => void;
+  onDodgeEnd?: () => void;
   onStartMatch?: () => void;
   onRestartMatch?: () => void;
   onSetMode?: (mode: 'ffa' | 'teams') => void;
@@ -41,8 +53,15 @@ function formatTimer(totalSec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-const SNOW_ARC_RADIUS = 58;
-const SNOW_ARC_LEN = Math.PI * SNOW_ARC_RADIUS;
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest('[data-sb-ui="true"], button, a, input, select, textarea, [role="dialog"]')
+  );
+}
+
+const RETICLE_RADIUS = 22;
+const RETICLE_CIRCUMFERENCE = 2 * Math.PI * RETICLE_RADIUS;
 
 export const SnowballHUD: React.FC<SnowballHUDProps> = ({
   state,
@@ -54,9 +73,16 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
   practiceHits = 0,
   isTouchDevice,
   hasHandWarmer = false,
+  isDodging: propIsDodging,
+  isCrouchShield: propIsCrouchShield,
+  dodgeCooldownRatio: propDodgeCooldownRatio,
+  hitMarkerActive = false,
+  hitMarkerGolden = false,
   onChargeStart,
   onChargeRelease,
   onChargeCancel,
+  onDodgeStart,
+  onDodgeEnd,
   onStartMatch,
   onRestartMatch,
   onSetMode,
@@ -75,22 +101,129 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
 
   const [scoreboardOpen, setScoreboardOpen] = useState(!isTouch);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const buttonPointerId = useRef<number | null>(null);
+  const [localShieldHeld, setLocalShieldHeld] = useState(false);
+  const [localDodgeUntilMs, setLocalDodgeUntilMs] = useState(0);
+  const [localDodgeReadyAtMs, setLocalDodgeReadyAtMs] = useState(0);
+
+  const touchFirePointerId = useRef<number | null>(null);
+  const touchDodgePointerId = useRef<number | null>(null);
+  const desktopMouseCharging = useRef(false);
 
   const frozenUntilMs = state?.myFrozenUntilMs ?? 0;
   const isFrozen = frozenUntilMs > nowMs;
 
+  const isDodgeBurstActive = Boolean(propIsDodging) || nowMs < localDodgeUntilMs;
+  const isShieldActive = Boolean(propIsCrouchShield) || localShieldHeld;
+  const dodgeCooldownRatio =
+    typeof propDodgeCooldownRatio === 'number'
+      ? Math.max(0, Math.min(1, propDodgeCooldownRatio))
+      : localDodgeReadyAtMs <= nowMs
+        ? 1
+        : Math.max(
+            0,
+            Math.min(1, 1 - (localDodgeReadyAtMs - nowMs) / SNOWBALL_DODGE_COOLDOWN_MS)
+          );
+
+  const needsClock =
+    frozenUntilMs > Date.now() ||
+    localDodgeUntilMs > Date.now() ||
+    localDodgeReadyAtMs > Date.now();
+
   useEffect(() => {
-    if (frozenUntilMs <= Date.now()) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 60);
+    if (!needsClock) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 50);
     return () => window.clearInterval(id);
-  }, [frozenUntilMs]);
+  }, [needsClock]);
 
   useEffect(() => {
     if (frozenUntilMs > Date.now()) {
       setNowMs(Date.now());
     }
   }, [frozenUntilMs]);
+
+  const triggerLocalDodgeStart = useCallback(() => {
+    if (isFrozen) return;
+    const t = Date.now();
+    setNowMs(t);
+    setLocalShieldHeld(true);
+    if (t >= localDodgeReadyAtMs) {
+      setLocalDodgeUntilMs(t + SNOWBALL_DODGE_DURATION_MS);
+      setLocalDodgeReadyAtMs(t + SNOWBALL_DODGE_COOLDOWN_MS);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(14);
+      }
+    }
+    onDodgeStart?.();
+  }, [isFrozen, localDodgeReadyAtMs, onDodgeStart]);
+
+  const triggerLocalDodgeEnd = useCallback(() => {
+    setLocalShieldHeld(false);
+    onDodgeEnd?.();
+  }, [onDodgeEnd]);
+
+  // Pure FPS desktop mouse bindings: Left-Click hold -> release to throw, Right-Click crouch shield / snow-dodge
+  useEffect(() => {
+    if (isTouch) return;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (isFrozen) return;
+      if (isInteractiveTarget(e.target)) return;
+
+      if (e.button === 0) {
+        if (cooldownRatio < 0.95) return;
+        desktopMouseCharging.current = true;
+        onChargeStart();
+      } else if (e.button === 2) {
+        e.preventDefault();
+        triggerLocalDodgeStart();
+      }
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      if (e.button === 0 && desktopMouseCharging.current) {
+        desktopMouseCharging.current = false;
+        onChargeRelease();
+      } else if (e.button === 2) {
+        triggerLocalDodgeEnd();
+      }
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      if (!isInteractiveTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    const handleBlur = () => {
+      if (desktopMouseCharging.current) {
+        desktopMouseCharging.current = false;
+        onChargeCancel?.();
+      }
+      setLocalShieldHeld(false);
+      onDodgeEnd?.();
+    };
+
+    window.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('contextmenu', handleContextMenu);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('contextmenu', handleContextMenu);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [
+    isTouch,
+    isFrozen,
+    cooldownRatio,
+    onChargeStart,
+    onChargeRelease,
+    onChargeCancel,
+    onDodgeEnd,
+    triggerLocalDodgeStart,
+    triggerLocalDodgeEnd,
+  ]);
 
   const freezeRemainingMs = Math.max(0, frozenUntilMs - nowMs);
   const freezeRemainingSec = freezeRemainingMs / 1000;
@@ -109,7 +242,8 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
   const status = state?.status ?? 'waiting';
   const remainingSec = state?.remainingSec ?? 120;
   const teamScores = state?.teamScores ?? { red: 0, pine: 0 };
-  const myTeam = state?.myTeam ?? players.find((p) => p.playerId === effectivePlayerId)?.team ?? null;
+  const myTeam =
+    state?.myTeam ?? players.find((p) => p.playerId === effectivePlayerId)?.team ?? null;
   const connectedCount = players.filter((p) => p.connected).length;
   const isHost = Boolean(effectivePlayerId && state?.hostPlayerId === effectivePlayerId);
   const displayPracticeScore = Math.max(
@@ -125,38 +259,68 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
   const clampedCooldown = Math.max(0, Math.min(1, cooldownRatio));
   const isReady = clampedCooldown >= 0.99 && !isFrozen;
 
-  const arcColor =
-    clampedCharge < 0.65 ? '#D4A259' : '#C24136';
+  const ringProgress = isCharging ? clampedCharge : clampedCooldown;
+  const ringColor = isFrozen
+    ? '#DDEBF6'
+    : isCharging
+      ? clampedCharge < 0.65
+        ? '#D4A259'
+        : '#C24136'
+      : isReady
+        ? 'rgba(244, 239, 230, 0.34)'
+        : '#2D5447';
 
-  const handlePressDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const tickGap = isCharging
+    ? Math.max(3, 9 - clampedCharge * 5.5)
+    : isDodgeBurstActive
+      ? 12
+      : isReady
+        ? 6
+        : 9;
+
+  const handleTouchFireDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (isFrozen || clampedCooldown < 0.95) return;
-    if (buttonPointerId.current !== null) return;
-    buttonPointerId.current = e.pointerId;
+    if (touchFirePointerId.current !== null) return;
+    touchFirePointerId.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     onChargeStart();
   };
 
-  const handlePressUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (buttonPointerId.current !== e.pointerId) return;
-    buttonPointerId.current = null;
+  const handleTouchFireUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (touchFirePointerId.current !== e.pointerId) return;
+    touchFirePointerId.current = null;
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(18);
     }
     onChargeRelease();
   };
 
-  const handlePressCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (buttonPointerId.current !== e.pointerId) return;
-    buttonPointerId.current = null;
+  const handleTouchFireCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (touchFirePointerId.current !== e.pointerId) return;
+    touchFirePointerId.current = null;
     onChargeCancel?.();
+  };
+
+  const handleTouchDodgeDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (isFrozen) return;
+    if (touchDodgePointerId.current !== null) return;
+    touchDodgePointerId.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    triggerLocalDodgeStart();
+  };
+
+  const handleTouchDodgeUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (touchDodgePointerId.current !== e.pointerId) return;
+    touchDodgePointerId.current = null;
+    triggerLocalDodgeEnd();
   };
 
   const statusLabel =
     status === 'playing'
       ? 'Maç Sürüyor'
       : status === 'finished'
-      ? 'Maç Bitti'
-      : 'Antrenman & Bekleme';
+        ? 'Maç Bitti'
+        : 'Antrenman & Bekleme';
 
   return (
     <div
@@ -169,6 +333,60 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
         color: '#F4EFE6',
       }}
     >
+      {/* ─── RIGHT-CLICK CROUCH SHIELD / QUICK SNOW-DODGE VISUAL FEEDBACK ─── */}
+      {(isShieldActive || isDodgeBurstActive) && !isFrozen && (
+        <>
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              pointerEvents: 'none',
+              background: isDodgeBurstActive
+                ? 'radial-gradient(ellipse at center, rgba(244,239,230,0) 48%, rgba(212,162,89,0.22) 82%, rgba(244,239,230,0.42) 100%)'
+                : 'radial-gradient(ellipse at 50% 62%, rgba(45,84,71,0) 48%, rgba(20,23,28,0.42) 88%, rgba(45,84,71,0.52) 100%)',
+              boxShadow: isDodgeBurstActive
+                ? 'inset 0 0 84px 18px rgba(212, 162, 89, 0.35)'
+                : 'inset 0 -70px 90px -28px rgba(220, 235, 248, 0.38)',
+              transition: 'background 110ms ease, box-shadow 110ms ease',
+            }}
+          />
+          {/* Crisp shield chevron brackets framing lower viewport */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 120 120"
+            style={{
+              position: 'fixed',
+              left: '50%',
+              bottom: '16%',
+              transform: `translateX(-50%) scale(${isDodgeBurstActive ? 1.08 : 1})`,
+              width: 'min(520px, 84vw)',
+              height: 92,
+              opacity: isDodgeBurstActive ? 0.92 : 0.68,
+              transition: 'transform 120ms ease, opacity 120ms ease',
+              overflow: 'visible',
+            }}
+          >
+            <path
+              d="M -60 12 L -74 52 L -56 88"
+              fill="none"
+              stroke={isDodgeBurstActive ? '#D4A259' : '#F4EFE6'}
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M 180 12 L 194 52 L 176 88"
+              fill="none"
+              stroke={isDodgeBurstActive ? '#D4A259' : '#F4EFE6'}
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </>
+      )}
+
       {/* ─── FROST SCREEN-EDGE OVERLAY WHEN FROZEN (3s) ─── */}
       {isFrozen && (
         <>
@@ -187,6 +405,7 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
           />
           <div
             role="status"
+            data-sb-ui="true"
             style={{
               position: 'fixed',
               top: '30%',
@@ -260,28 +479,149 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
         </>
       )}
 
-      {/* ─── SUBTLE CENTER AIM DOT ─── */}
-      {!isFrozen && (
+      {/* ─── PURE FPS CENTER CROSSHAIR + CIRCULAR CHARGE RING ─── */}
+      {!isFrozen && status !== 'finished' && (
         <div
           aria-hidden="true"
           style={{
             position: 'fixed',
-            top: '48%',
+            top: '50%',
             left: '50%',
-            width: isCharging ? 18 : 8,
-            height: isCharging ? 18 : 8,
-            transform: 'translate(-50%, -50%)',
-            borderRadius: '50%',
-            border: isCharging ? `2px solid ${arcColor}` : '1.5px solid rgba(244,239,230,0.75)',
-            background: isCharging ? 'rgba(212,162,89,0.2)' : 'rgba(212,162,89,0.55)',
-            transition: 'width 100ms ease, height 100ms ease, border-color 100ms ease',
-            boxShadow: '0 0 8px rgba(20, 23, 28, 0.7)',
+            transform: `translate(-50%, -50%) scale(${isShieldActive ? 0.9 : 1})`,
+            width: 72,
+            height: 72,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transition: 'transform 110ms ease',
           }}
-        />
+        >
+          <svg
+            width="64"
+            height="64"
+            viewBox="0 0 64 64"
+            style={{ overflow: 'visible', filter: 'drop-shadow(0 1px 2px rgba(20, 23, 28, 0.85))' }}
+          >
+            {/* Circular charge ring background track */}
+            <circle
+              cx="32"
+              cy="32"
+              r={RETICLE_RADIUS}
+              fill="none"
+              stroke="rgba(20, 23, 28, 0.45)"
+              strokeWidth="4"
+            />
+            <circle
+              cx="32"
+              cy="32"
+              r={RETICLE_RADIUS}
+              fill="none"
+              stroke="rgba(244, 239, 230, 0.16)"
+              strokeWidth="2.2"
+            />
+            {/* Circular charge / cooldown progress ring */}
+            <circle
+              cx="32"
+              cy="32"
+              r={RETICLE_RADIUS}
+              fill="none"
+              stroke={ringColor}
+              strokeWidth={isCharging ? '3.2' : '2.2'}
+              strokeLinecap="round"
+              strokeDasharray={RETICLE_CIRCUMFERENCE}
+              strokeDashoffset={RETICLE_CIRCUMFERENCE * (1 - ringProgress)}
+              transform="rotate(-90 32 32)"
+              style={{
+                transition: isCharging ? 'stroke 90ms linear' : 'stroke-dashoffset 80ms linear',
+              }}
+            />
+
+            {/* Crisp minimal 4-tick FPS crosshair */}
+            <line
+              x1="32"
+              y1={32 - tickGap - 6}
+              x2="32"
+              y2={32 - tickGap}
+              stroke="#F4EFE6"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+            <line
+              x1="32"
+              y1={32 + tickGap}
+              x2="32"
+              y2={32 + tickGap + 6}
+              stroke="#F4EFE6"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+            <line
+              x1={32 - tickGap - 6}
+              y1="32"
+              x2={32 - tickGap}
+              y2="32"
+              stroke="#F4EFE6"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+            <line
+              x1={32 + tickGap}
+              y1="32"
+              x2={32 + tickGap + 6}
+              y2="32"
+              stroke="#F4EFE6"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+
+            {/* Precision center dot */}
+            <circle
+              cx="32"
+              cy="32"
+              r={isCharging ? 2.4 : 1.7}
+              fill={isCharging ? ringColor : '#F4EFE6'}
+            />
+
+            {/* Diagonal X Hit-Marker flash */}
+            {hitMarkerActive && (
+              <g
+                stroke={hitMarkerGolden ? '#D4A259' : '#C24136'}
+                strokeWidth="2.4"
+                strokeLinecap="round"
+              >
+                <line x1="21" y1="21" x2="26" y2="26" />
+                <line x1="43" y1="21" x2="38" y2="26" />
+                <line x1="21" y1="43" x2="26" y2="38" />
+                <line x1="43" y1="43" x2="38" y2="38" />
+              </g>
+            )}
+          </svg>
+
+          {/* Compact numeric readout tucked below reticle only while charging / cooling */}
+          {(isCharging || !isReady) && (
+            <span
+              style={{
+                position: 'fixed',
+                top: 'calc(50% + 36px)',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                fontFamily: 'var(--nc-font-mono)',
+                fontSize: 11,
+                fontWeight: 700,
+                letterSpacing: '0.04em',
+                color: isCharging ? ringColor : '#B3ACA0',
+                textShadow: '0 1px 4px rgba(20, 23, 28, 0.95)',
+              }}
+            >
+              {isCharging ? `${Math.round(clampedCharge * 100)}%` : `${Math.round(clampedCooldown * 100)}%`}
+            </span>
+          )}
+        </div>
       )}
 
       {/* ─── TOP CENTER: TIMER, MODE & TEAM SCORE ─── */}
       <div
+        data-sb-ui="true"
         style={{
           position: 'fixed',
           top: 'calc(58px + var(--nc-safe-top))',
@@ -383,6 +723,7 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
 
       {/* ─── TOP RIGHT: COLLAPSIBLE SCOREBOARD & ARENA CONTROLS ─── */}
       <div
+        data-sb-ui="true"
         style={{
           position: 'fixed',
           top: 'calc(58px + var(--nc-safe-top))',
@@ -612,6 +953,7 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
       {status === 'finished' && (
         <div
           role="dialog"
+          data-sb-ui="true"
           aria-label="Kartopu Maç Sonucu"
           style={{
             position: 'fixed',
@@ -643,11 +985,11 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
               ? state?.winnerTeam === 'red'
                 ? 'Kırmızı Takım Kazandı!'
                 : state?.winnerTeam === 'pine'
-                ? 'Çam Takımı Kazandı!'
-                : 'Berabere!'
+                  ? 'Çam Takımı Kazandı!'
+                  : 'Berabere!'
               : state?.winnerName
-              ? `Kazanan: ${state.winnerName}`
-              : 'Maç Tamamlandı'}
+                ? `Kazanan: ${state.winnerName}`
+                : 'Maç Tamamlandı'}
           </h3>
           {mode === 'teams' && (
             <div
@@ -684,143 +1026,177 @@ export const SnowballHUD: React.FC<SnowballHUDProps> = ({
         </div>
       )}
 
-      {/* ─── BOTTOM CENTER: CHARGE ARC INDICATOR + THROW BUTTON ─── */}
-      <div
-        style={{
-          position: 'fixed',
-          bottom: isTouch
-            ? 'calc(18px + var(--nc-safe-bottom))'
-            : 'calc(76px + var(--nc-safe-bottom))',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 6,
-          pointerEvents: 'none',
-        }}
-      >
-        {/* Clean SVG Charge Arc */}
-        <svg
-          width="148"
-          height="78"
-          viewBox="0 0 148 78"
-          aria-hidden="true"
+      {/* ─── DESKTOP: ZERO THROW BUTTON — PURE FPS KEY HINT & DODGE SHIELD STATUS ─── */}
+      {!isTouch && status !== 'finished' && (
+        <div
           style={{
-            overflow: 'visible',
-            opacity: isCharging || clampedCooldown < 0.99 ? 1 : 0.72,
-            transition: 'opacity 140ms ease',
-          }}
-        >
-          {/* Background track */}
-          <path
-            d={`M ${74 - SNOW_ARC_RADIUS} 70 A ${SNOW_ARC_RADIUS} ${SNOW_ARC_RADIUS} 0 0 1 ${74 + SNOW_ARC_RADIUS} 70`}
-            fill="none"
-            stroke="rgba(244, 239, 230, 0.16)"
-            strokeWidth="8"
-            strokeLinecap="round"
-          />
-          {/* Charge fill */}
-          <path
-            d={`M ${74 - SNOW_ARC_RADIUS} 70 A ${SNOW_ARC_RADIUS} ${SNOW_ARC_RADIUS} 0 0 1 ${74 + SNOW_ARC_RADIUS} 70`}
-            fill="none"
-            stroke={isFrozen ? '#DDEBF6' : isCharging ? arcColor : '#2D5447'}
-            strokeWidth="8"
-            strokeLinecap="round"
-            strokeDasharray={SNOW_ARC_LEN}
-            strokeDashoffset={
-              isCharging
-                ? SNOW_ARC_LEN * (1 - clampedCharge)
-                : SNOW_ARC_LEN * (1 - clampedCooldown)
-            }
-          />
-          <text
-            x="74"
-            y="62"
-            textAnchor="middle"
-            fill={isFrozen ? '#DDEBF6' : '#F4EFE6'}
-            style={{
-              fontFamily: 'var(--nc-font-mono)',
-              fontSize: 13,
-              fontWeight: 700,
-            }}
-          >
-            {isFrozen
-              ? `${freezeRemainingSec.toFixed(1)}s`
-              : isCharging
-              ? `${Math.round(clampedCharge * 100)}%`
-              : isReady
-              ? 'HAZIR'
-              : `${Math.round(clampedCooldown * 100)}%`}
-          </text>
-        </svg>
-
-        {/* Mobile / Universal Press-and-Hold Throw Button */}
-        <button
-          type="button"
-          onPointerDown={handlePressDown}
-          onPointerUp={handlePressUp}
-          onPointerCancel={handlePressCancel}
-          disabled={isFrozen}
-          aria-label="Kartopu At (Basılı Tut)"
-          style={{
-            pointerEvents: 'auto',
-            touchAction: 'none',
-            userSelect: 'none',
-            minWidth: isTouch ? 210 : 188,
-            minHeight: isTouch ? 68 : 48,
-            padding: isTouch ? '14px 22px' : '10px 18px',
-            borderRadius: 999,
-            border: isCharging
-              ? `2px solid ${arcColor}`
-              : isFrozen
-              ? '1.5px solid rgba(221, 235, 246, 0.5)'
-              : '1.5px solid #D4A259',
-            background: isFrozen
-              ? 'rgba(28, 33, 40, 0.85)'
-              : isCharging
-              ? 'linear-gradient(135deg, #C24136 0%, #8E2B23 100%)'
-              : 'linear-gradient(135deg, #1C2128 0%, #2D5447 100%)',
-            color: '#F4EFE6',
-            display: 'inline-flex',
+            position: 'fixed',
+            bottom: 'calc(24px + var(--nc-safe-bottom))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            display: 'flex',
+            flexDirection: 'column',
             alignItems: 'center',
-            justifyContent: 'center',
-            gap: 10,
-            fontSize: isTouch ? 15 : 13.5,
-            fontWeight: 700,
-            boxShadow: isCharging
-              ? '0 0 0 4px rgba(212, 162, 89, 0.25), 0 12px 26px rgba(0, 0, 0, 0.5)'
-              : '0 10px 24px rgba(0, 0, 0, 0.45)',
-            transform: isCharging ? 'scale(0.97)' : 'scale(1)',
-            transition: 'transform 90ms ease, background 120ms ease, border-color 120ms ease',
-            cursor: isFrozen ? 'not-allowed' : 'pointer',
+            gap: 8,
+            pointerEvents: 'none',
           }}
         >
-          <Snowflake size={isTouch ? 22 : 18} color={isFrozen ? '#DDEBF6' : '#D4A259'} />
-          <span>
-            {isFrozen
-              ? 'Donmuş Durumda'
-              : isCharging
-              ? 'Bırak ve Fırlat!'
-              : 'Kartopu At (Basılı Tut)'}
-          </span>
-        </button>
+          {(isShieldActive || isDodgeBurstActive || dodgeCooldownRatio < 0.99) && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '5px 12px',
+                borderRadius: 999,
+                background: 'rgba(20, 23, 28, 0.88)',
+                border: `1px solid ${isDodgeBurstActive ? '#D4A259' : isShieldActive ? '#F4EFE6' : 'rgba(244,239,230,0.22)'}`,
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: isDodgeBurstActive ? '#D4A259' : '#F4EFE6',
+              }}
+            >
+              <Shield size={13} color={isDodgeBurstActive ? '#D4A259' : '#F4EFE6'} />
+              <span>
+                {isDodgeBurstActive
+                  ? 'Kar Kaçışı!'
+                  : isShieldActive
+                    ? 'Çömelme Kalkanı'
+                    : 'Kaçış Hazırlanıyor'}
+              </span>
+              {dodgeCooldownRatio < 0.99 && (
+                <div
+                  style={{
+                    width: 44,
+                    height: 4,
+                    borderRadius: 999,
+                    background: 'rgba(244,239,230,0.18)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${dodgeCooldownRatio * 100}%`,
+                      height: '100%',
+                      background: '#D4A259',
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
-        {!isTouch && (
           <div
             style={{
-              fontSize: 11,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 10,
+              fontSize: 11.5,
               color: '#F4EFE6',
               background: 'rgba(20, 23, 28, 0.72)',
-              padding: '3px 10px',
+              padding: '5px 14px',
               borderRadius: 999,
-              border: '1px solid rgba(244, 239, 230, 0.14)',
+              border: '1px solid rgba(212, 162, 89, 0.28)',
+              backdropFilter: 'blur(6px)',
+              letterSpacing: '0.01em',
             }}
           >
-            Sol Tık / F Basılı Tut · Güç Ayarla · Bırak
+            <span>
+              <strong style={{ color: '#D4A259' }}>Sol Tık</strong> Basılı Tut &amp; Bırak: At
+            </span>
+            <span style={{ color: 'rgba(244,239,230,0.3)' }}>·</span>
+            <span>
+              <strong style={{ color: '#D4A259' }}>Sağ Tık</strong>: Çömel / Kar Kaçışı
+            </span>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {/* ─── MOBILE / TOUCH ONLY: MINIMAL FIRE PAD + DODGE SHIELD PAD ─── */}
+      {isTouch && status !== 'finished' && (
+        <div
+          data-sb-ui="true"
+          style={{
+            position: 'fixed',
+            right: 'calc(18px + var(--nc-safe-right))',
+            bottom: 'calc(28px + var(--nc-safe-bottom))',
+            display: 'flex',
+            alignItems: 'flex-end',
+            gap: 12,
+            pointerEvents: 'auto',
+          }}
+        >
+          <button
+            type="button"
+            onPointerDown={handleTouchDodgeDown}
+            onPointerUp={handleTouchDodgeUp}
+            onPointerCancel={handleTouchDodgeUp}
+            disabled={isFrozen}
+            aria-label="Çömel ve Kar Kaçışı"
+            style={{
+              touchAction: 'none',
+              userSelect: 'none',
+              width: 54,
+              height: 54,
+              borderRadius: '50%',
+              border: `1.5px solid ${isShieldActive || isDodgeBurstActive ? '#D4A259' : 'rgba(244,239,230,0.38)'}`,
+              background: isShieldActive || isDodgeBurstActive
+                ? 'rgba(45, 84, 71, 0.92)'
+                : 'rgba(20, 23, 28, 0.84)',
+              color: '#F4EFE6',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.45)',
+              opacity: isFrozen ? 0.45 : dodgeCooldownRatio < 0.99 ? 0.7 : 1,
+            }}
+          >
+            <Shield size={20} color={isDodgeBurstActive ? '#D4A259' : '#F4EFE6'} />
+          </button>
+
+          <button
+            type="button"
+            onPointerDown={handleTouchFireDown}
+            onPointerUp={handleTouchFireUp}
+            onPointerCancel={handleTouchFireCancel}
+            disabled={isFrozen}
+            aria-label="Kartopu At (Basılı Tut)"
+            style={{
+              touchAction: 'none',
+              userSelect: 'none',
+              width: 78,
+              height: 78,
+              borderRadius: '50%',
+              border: isCharging
+                ? `2.5px solid ${ringColor}`
+                : isFrozen
+                  ? '1.5px solid rgba(221, 235, 246, 0.5)'
+                  : '2px solid #D4A259',
+              background: isFrozen
+                ? 'rgba(28, 33, 40, 0.85)'
+                : isCharging
+                  ? 'radial-gradient(circle, #C24136 0%, #8E2B23 100%)'
+                  : 'radial-gradient(circle, #2D5447 0%, #1C2128 100%)',
+              color: '#F4EFE6',
+              display: 'inline-flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 3,
+              fontSize: 10.5,
+              fontWeight: 700,
+              boxShadow: isCharging
+                ? '0 0 0 5px rgba(212, 162, 89, 0.25), 0 12px 26px rgba(0, 0, 0, 0.5)'
+                : '0 10px 24px rgba(0, 0, 0, 0.45)',
+              transform: isCharging ? 'scale(0.94)' : 'scale(1)',
+              transition: 'transform 90ms ease, background 120ms ease, border-color 120ms ease',
+            }}
+          >
+            <Snowflake size={24} color={isFrozen ? '#DDEBF6' : '#D4A259'} />
+            <span>{isCharging ? `${Math.round(clampedCharge * 100)}%` : 'AT'}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

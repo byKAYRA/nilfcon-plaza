@@ -72,6 +72,7 @@ const YT_SCRIPT_SRC = 'https://www.youtube.com/iframe_api';
 
 const STATE_PLAYING = 1;
 const STATE_BUFFERING = 3;
+const STATE_CUED = 5;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -84,16 +85,16 @@ function normalizeRate(rate: number): number {
 
 /**
  * Spatialized, lazy-loaded YouTube IFrame API audio synchronizer for the NilfCon DJ Stage.
- * - Never injects the YouTube script or creates an iframe until a DJ explicitly sets a YouTube track.
- * - Zero audio on initial join.
- * - Smoothly attenuates volume based on distance across the 320m plaza.
+ * - Never injects the YouTube script or creates an iframe when youtubeVideoId is null or isPlaying is false.
+ * - Queues pending DJState while initializing so the first pasted link starts immediately once ready.
+ * - Smoothly attenuates volume based on listener distance across the 320m plaza.
  */
 export class YouTubeAudioSync {
   private container: HTMLDivElement | null = null;
   private hostEl: HTMLDivElement | null = null;
   private player: YTPlayer | null = null;
 
-  private scriptRequested = false;
+  private apiCallbackBound = false;
   private playerCreating = false;
   private playerReady = false;
   private disposed = false;
@@ -128,7 +129,8 @@ export class YouTubeAudioSync {
   public sync(dj: DJState, serverNowMs: number): void {
     if (this.disposed) return;
 
-    this.pendingDj = dj;
+    // Always queue latest state snapshot so initializing player picks up the freshest command
+    this.pendingDj = { ...dj };
     this.pendingServerNowMs = serverNowMs;
     this.currentMode = dj.mode;
     this.isPlaying = dj.isPlaying;
@@ -139,7 +141,6 @@ export class YouTubeAudioSync {
     const hasYouTubeTrack = dj.mode === 'youtube' && Boolean(dj.youtubeVideoId);
 
     if (!hasYouTubeTrack) {
-      // Do not load YouTube API on initial join or when playing preset/live synth mode
       if (this.playerReady && this.player) {
         try {
           const st = this.player.getPlayerState();
@@ -158,31 +159,37 @@ export class YouTubeAudioSync {
 
     const videoId = dj.youtubeVideoId as string;
 
-    // Lazy-load YouTube IFrame API only once a YouTube track is actually active
+    // Do not inject script or build iframe on initial mount while paused
     if (!this.player) {
+      if (!dj.isPlaying) {
+        return;
+      }
       this.ensureApiAndPlayer(videoId);
       return;
     }
 
+    // Still initializing: pendingDj is already queued and will fire inside onReady
     if (!this.playerReady) {
       return;
     }
 
     const targetSec = this.computeTargetSeconds(dj, serverNowMs);
-    this.applyVolumeNow();
 
     try {
       if (this.currentVideoId !== videoId) {
-        this.currentVideoId = videoId;
-        this.lastSeekAtMs = performance.now();
         if (dj.isPlaying) {
-          this.player.loadVideoById({ videoId, startSeconds: targetSec });
+          this.loadAndPlay(videoId, targetSec, this.playbackRate);
         } else {
+          this.currentVideoId = videoId;
+          this.lastSeekAtMs = performance.now();
           this.player.cueVideoById({ videoId, startSeconds: targetSec });
+          this.applyVolumeNow();
+          this.applyPlaybackRate(this.playbackRate);
         }
-        this.applyPlaybackRate(this.playbackRate);
         return;
       }
+
+      this.applyVolumeNow();
 
       if (Math.abs(this.lastRateApplied - this.playbackRate) > 0.01) {
         this.applyPlaybackRate(this.playbackRate);
@@ -193,6 +200,11 @@ export class YouTubeAudioSync {
 
       if (dj.isPlaying) {
         if (playerState !== STATE_PLAYING && playerState !== STATE_BUFFERING) {
+          if (!this.muted) {
+            this.player.unMute();
+            this.lastAppliedMuted = false;
+          }
+          this.player.setVolume(this.computeTargetVolume());
           this.player.playVideo();
         }
         const currentTime = this.safeGetCurrentTime();
@@ -297,6 +309,10 @@ export class YouTubeAudioSync {
     this.hostEl = null;
   }
 
+  private computeTargetVolume(): number {
+    return Math.round(clamp(this.djVolume * this.masterVolume * this.spatialGain, 0, 1) * 100);
+  }
+
   private computeTargetSeconds(dj: DJState, serverNowMs: number): number {
     const baseOffset = Math.max(0, Number.isFinite(dj.playbackOffsetSec) ? dj.playbackOffsetSec : 0);
     const rate = normalizeRate(dj.playbackRate);
@@ -305,6 +321,29 @@ export class YouTubeAudioSync {
     }
     const elapsedSec = Math.max(0, (serverNowMs - dj.playbackStartedAtMs) / 1000);
     return baseOffset + elapsedSec * rate;
+  }
+
+  private loadAndPlay(videoId: string, startSeconds: number, rate: number): void {
+    if (!this.player || !this.playerReady) return;
+    this.currentVideoId = videoId;
+    this.lastSeekAtMs = performance.now();
+
+    const targetVol = this.computeTargetVolume();
+    const clampedRate = normalizeRate(rate);
+
+    this.player.loadVideoById({ videoId, startSeconds });
+    if (this.muted) {
+      this.player.mute();
+      this.lastAppliedMuted = true;
+    } else {
+      this.player.unMute();
+      this.lastAppliedMuted = false;
+    }
+    this.player.setVolume(targetVol);
+    this.lastAppliedVolume = targetVol;
+    this.player.setPlaybackRate(clampedRate);
+    this.lastRateApplied = clampedRate;
+    this.player.playVideo();
   }
 
   private ensureApiAndPlayer(initialVideoId: string): void {
@@ -316,28 +355,29 @@ export class YouTubeAudioSync {
       return;
     }
 
-    if (this.scriptRequested) return;
-    this.scriptRequested = true;
-
-    const previousReady = win.onYouTubeIframeAPIReady;
-    win.onYouTubeIframeAPIReady = () => {
-      if (typeof previousReady === 'function') {
-        try {
-          previousReady();
-        } catch {
-          // Ignore external listener failure
+    if (!this.apiCallbackBound) {
+      this.apiCallbackBound = true;
+      const previousReady = win.onYouTubeIframeAPIReady;
+      win.onYouTubeIframeAPIReady = () => {
+        if (typeof previousReady === 'function') {
+          try {
+            previousReady();
+          } catch {
+            // Ignore external listener failure
+          }
         }
-      }
-      if (this.disposed) return;
-      const yt = win.YT;
-      const latestVideoId =
-        this.pendingDj?.mode === 'youtube' && this.pendingDj.youtubeVideoId
-          ? this.pendingDj.youtubeVideoId
-          : initialVideoId;
-      if (yt && typeof yt.Player === 'function') {
-        this.createPlayer(yt, latestVideoId);
-      }
-    };
+        if (this.disposed) return;
+        const yt = win.YT;
+        if (!yt || typeof yt.Player !== 'function') return;
+
+        // Only create player if the queued state still requests active YouTube playback
+        const latest = this.pendingDj;
+        if (!latest || latest.mode !== 'youtube' || !latest.youtubeVideoId || !latest.isPlaying) {
+          return;
+        }
+        this.createPlayer(yt, latest.youtubeVideoId);
+      };
+    }
 
     if (!document.getElementById(YT_SCRIPT_ID)) {
       const script = document.createElement('script');
@@ -364,16 +404,16 @@ export class YouTubeAudioSync {
       wrapper.style.position = 'fixed';
       wrapper.style.left = '-9999px';
       wrapper.style.top = '-9999px';
-      wrapper.style.width = '1px';
-      wrapper.style.height = '1px';
+      wrapper.style.width = '200px';
+      wrapper.style.height = '200px';
       wrapper.style.overflow = 'hidden';
       wrapper.style.opacity = '0.01';
       wrapper.style.pointerEvents = 'none';
       wrapper.style.zIndex = '-1';
 
       const inner = document.createElement('div');
-      inner.style.width = '1px';
-      inner.style.height = '1px';
+      inner.style.width = '200px';
+      inner.style.height = '200px';
       wrapper.appendChild(inner);
       document.body.appendChild(wrapper);
 
@@ -393,42 +433,86 @@ export class YouTubeAudioSync {
 
     this.currentVideoId = initialVideoId;
 
-    this.player = new yt.Player(this.hostEl, {
-      width: 1,
-      height: 1,
-      videoId: initialVideoId,
-      playerVars: {
-        autoplay: 0,
-        controls: 0,
-        disablekb: 1,
-        fs: 0,
-        iv_load_policy: 3,
-        modestbranding: 1,
-        playsinline: 1,
-        rel: 0,
-        enablejsapi: 1,
-        ...(origin ? { origin } : {}),
-      },
-      events: {
-        onReady: () => {
-          this.playerCreating = false;
-          if (this.disposed) return;
-          this.playerReady = true;
-          this.lastAppliedVolume = -1;
-          this.lastAppliedMuted = null;
-          this.applyVolumeNow();
-          if (this.pendingDj) {
-            // Reset currentVideoId so sync loads/cues cleanly at the exact server offset
+    try {
+      this.player = new yt.Player(this.hostEl, {
+        width: 200,
+        height: 200,
+        videoId: initialVideoId,
+        playerVars: {
+          autoplay: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
+          modestbranding: 1,
+          playsinline: 1,
+          rel: 0,
+          enablejsapi: 1,
+          ...(origin ? { origin } : {}),
+        },
+        events: {
+          onReady: () => {
+            this.playerCreating = false;
+            if (this.disposed) return;
+            this.playerReady = true;
+            this.lastAppliedVolume = -1;
+            this.lastAppliedMuted = null;
+
             const latest = this.pendingDj;
-            this.currentVideoId = null;
-            this.sync(latest, this.pendingServerNowMs);
-          }
+            if (latest && latest.mode === 'youtube' && latest.youtubeVideoId) {
+              const targetSec = this.computeTargetSeconds(latest, this.pendingServerNowMs);
+              if (latest.isPlaying) {
+                try {
+                  this.loadAndPlay(latest.youtubeVideoId, targetSec, normalizeRate(latest.playbackRate));
+                } catch {
+                  // Ignore transient IFrame errors
+                }
+              } else {
+                this.currentVideoId = latest.youtubeVideoId;
+                this.applyVolumeNow();
+                try {
+                  this.player?.cueVideoById({ videoId: latest.youtubeVideoId, startSeconds: targetSec });
+                } catch {
+                  // Ignore
+                }
+              }
+            } else {
+              this.applyVolumeNow();
+            }
+          },
+          onStateChange: (event: YTPlayerEvent) => {
+            if (this.disposed || !this.player || !this.playerReady) return;
+            const st = event.data;
+            const shouldPlay =
+              this.currentMode === 'youtube' && Boolean(this.currentVideoId) && this.isPlaying;
+            try {
+              if (st === STATE_PLAYING && shouldPlay) {
+                this.applyVolumeNow();
+                this.applyPlaybackRate(this.playbackRate);
+              } else if (st === STATE_CUED && shouldPlay) {
+                if (!this.muted) {
+                  this.player.unMute();
+                  this.lastAppliedMuted = false;
+                }
+                const targetVol = this.computeTargetVolume();
+                this.player.setVolume(targetVol);
+                this.lastAppliedVolume = targetVol;
+                this.applyPlaybackRate(this.playbackRate);
+                this.player.playVideo();
+              }
+            } catch {
+              // Ignore transient IFrame errors
+            }
+          },
+          onError: () => {
+            // Non-fatal: e.g., embedding disabled by video owner
+          },
         },
-        onError: () => {
-          // Non-fatal: e.g., embedding disabled by video owner
-        },
-      },
-    });
+      });
+    } catch {
+      this.playerCreating = false;
+      this.player = null;
+    }
   }
 
   private applyPlaybackRate(rate: number): void {
@@ -448,7 +532,7 @@ export class YouTubeAudioSync {
     const shouldPlayAudible =
       this.currentMode === 'youtube' && Boolean(this.currentVideoId) && this.isPlaying;
     const effectiveMuted = this.muted || !shouldPlayAudible;
-    const targetVol = Math.round(clamp(this.djVolume * this.masterVolume * this.spatialGain, 0, 1) * 100);
+    const targetVol = this.computeTargetVolume();
 
     try {
       if (this.lastAppliedMuted !== effectiveMuted) {

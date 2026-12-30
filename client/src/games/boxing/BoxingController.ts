@@ -5,6 +5,46 @@ import type { NetworkClient } from '@/network/NetworkClient';
 
 export type BoxingPunchType = 'jab' | 'cross' | 'uppercut';
 export type BoxingCorner = 'red' | 'blue';
+export type BoxingAnimAction =
+  | 'idle'
+  | 'jab'
+  | 'cross'
+  | 'uppercut'
+  | 'guard'
+  | 'dodge'
+  | 'hit_recoil'
+  | 'knockdown';
+
+export interface BoxingEuler {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface BoxingPose {
+  torsoY: number;
+  torsoPitch: number;
+  torsoYaw: number;
+  torsoRoll: number;
+  headPitch: number;
+  headYaw: number;
+  headRoll: number;
+  leftShoulder: BoxingEuler;
+  leftElbow: BoxingEuler;
+  rightShoulder: BoxingEuler;
+  rightElbow: BoxingEuler;
+  guardShieldOpacity: number;
+  fallProgress: number;
+}
+
+export const BOXING_ANIM_DURATIONS: Record<Exclude<BoxingAnimAction, 'idle' | 'guard' | 'knockdown'>, number> = {
+  jab: 0.28,
+  cross: 0.42,
+  uppercut: 0.48,
+  dodge: 0.36,
+  hit_recoil: 0.32,
+};
+
 export type BoxingPhase =
   | 'waiting'
   | 'countdown'
@@ -59,18 +99,22 @@ export const BOXING_CLIENT_MOVES: Record<BoxingPunchType, BoxingMoveClientSpec> 
   },
 };
 
-export const BOXING_RING_CENTER = VENUES.boxing.center; // { x: -32, y: 0, z: -32 }
+export const BOXING_RING_CENTER = VENUES.boxing.center; // { x: -60, y: 0, z: -56 }
 export const BOXING_RING_ROTATION_Y = Math.PI / 4; // Matches VenueArchitectures.buildBoxingRing()
-export const BOXING_RING_MAT_Y = 0.95; // Top surface of canvas top (y=0.9, height=0.1)
-export const BOXING_RING_BOUND_HALF = 3.1; // Safe interior inside ±3.62 ropes
+export const BOXING_RING_MAT_Y = 1.0; // Top surface of canvas top (y=0.94, height=0.12)
+export const BOXING_RING_BOUND_HALF = 3.1; // Safe interior inside ±4.12 ropes
 export const BOXING_MIN_SEPARATION = 0.86;
 export const BOXING_MOVE_SPEED = 4.2;
 export const BOXING_DODGE_COOLDOWN_SEC = 0.72;
 export const BOXING_BAG_COMBO_WINDOW_MS = 2600;
 
-/** Local coordinates of the heavy bag inside Venue_Boxing (bagFrame at 6.2,0,0.8 + bag offset 0.32,1.75,0). */
-export const BOXING_BAG_PIVOT_LOCAL: Vec3 = { x: 6.52, y: 2.75, z: 0.8 };
-export const BOXING_BAG_CENTER_LOCAL: Vec3 = { x: 6.52, y: 1.75, z: 0.8 };
+/**
+ * Local coordinates of the heavy bag inside Venue_Boxing matching VenueArchitectures.ts exactly:
+ * bagFrame at (6.8, 0, 1.0), overhead bfArm bottom at y=2.86 (center 2.95, h=0.18),
+ * static heavyBag cylinder at (+0.35, 1.85, 0) inside bagFrame -> local (7.15, 2.86, 1.0).
+ */
+export const BOXING_BAG_PIVOT_LOCAL: Vec3 = { x: 7.15, y: 2.86, z: 1.0 };
+export const BOXING_BAG_CENTER_LOCAL: Vec3 = { x: 7.15, y: 1.85, z: 1.0 };
 
 const COS_RING = Math.cos(BOXING_RING_ROTATION_Y);
 const SIN_RING = Math.sin(BOXING_RING_ROTATION_Y);
@@ -226,6 +270,239 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+function easeOutCubic(t: number): number {
+  const c = clamp(t, 0, 1);
+  return 1 - Math.pow(1 - c, 3);
+}
+
+function easeInOutQuad(t: number): number {
+  const c = clamp(t, 0, 1);
+  return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
+}
+
+/**
+ * Pure articulated boxing pose solver driving jab, cross, uppercut, guard,
+ * dodge, hit recoil, and knockdown with hip twist, shoulder drive, and elbow bends.
+ * Coordinates: local +Z forward, +Y up, +X right side of fighter.
+ */
+export function computeBoxingPose(
+  action: BoxingAnimAction,
+  progress: number,
+  dodgeDir = 1,
+  idleTimeSec = 0
+): BoxingPose {
+  const p = clamp(progress, 0, 1);
+  const breathe = Math.sin(idleTimeSec * 4.2) * 0.024;
+  const sway = Math.sin(idleTimeSec * 2.1) * 0.04;
+
+  // Baseline orthodox boxing stance (left lead, right rear protecting chin)
+  const pose: BoxingPose = {
+    torsoY: breathe,
+    torsoPitch: 0.06,
+    torsoYaw: -0.18 + sway * 0.5,
+    torsoRoll: sway * 0.35,
+    headPitch: 0.08,
+    headYaw: 0.12,
+    headRoll: 0,
+    leftShoulder: { x: -0.68, y: 0.22, z: -0.22 },
+    leftElbow: { x: -1.18, y: 0.12, z: 0.18 },
+    rightShoulder: { x: -0.78, y: -0.24, z: 0.26 },
+    rightElbow: { x: -1.36, y: -0.16, z: -0.2 },
+    guardShieldOpacity: 0,
+    fallProgress: 0,
+  };
+
+  switch (action) {
+    case 'jab': {
+      // Quick straight lead (left) punch snap -> crisp retract
+      const ext = p < 0.2 ? easeOutCubic(p / 0.2) : p < 0.34 ? 1 : 1 - easeInOutQuad((p - 0.34) / 0.66);
+      pose.torsoY = breathe - ext * 0.03;
+      pose.torsoPitch = 0.06 + ext * 0.1;
+      pose.torsoYaw = -0.18 - ext * 0.24;
+      pose.headPitch = 0.1;
+      pose.headYaw = 0.18 + ext * 0.16;
+      // Left arm snaps straight forward along +Z
+      pose.leftShoulder = {
+        x: -0.68 - ext * 0.9,
+        y: 0.22 - ext * 0.16,
+        z: -0.22 + ext * 0.18,
+      };
+      pose.leftElbow = {
+        x: -1.18 + ext * 1.12,
+        y: 0.12 - ext * 0.12,
+        z: 0.18 - ext * 0.14,
+      };
+      // Right glove stays glued tightly to chin
+      pose.rightShoulder = { x: -0.92, y: -0.3, z: 0.22 };
+      pose.rightElbow = { x: -1.48, y: -0.2, z: -0.28 };
+      break;
+    }
+
+    case 'cross': {
+      // Rear (right) power straight with strong hip & torso twist
+      const ext = p < 0.26 ? easeOutCubic(p / 0.26) : p < 0.44 ? 1 : 1 - easeInOutQuad((p - 0.44) / 0.56);
+      pose.torsoY = breathe - ext * 0.05;
+      pose.torsoPitch = 0.06 + ext * 0.18;
+      pose.torsoYaw = -0.18 + ext * 0.68; // Strong hip twist into power hand
+      pose.torsoRoll = -ext * 0.12;
+      pose.headYaw = 0.12 - ext * 0.36;
+      pose.headPitch = 0.12;
+      // Rear arm drives straight forward through target
+      pose.rightShoulder = {
+        x: -0.78 - ext * 0.84,
+        y: -0.24 + ext * 0.18,
+        z: 0.26 - ext * 0.2,
+      };
+      pose.rightElbow = {
+        x: -1.36 + ext * 1.3,
+        y: -0.16 + ext * 0.16,
+        z: -0.2 + ext * 0.18,
+      };
+      // Lead glove pulls back protecting cheek
+      pose.leftShoulder = { x: -0.92, y: 0.34, z: -0.26 };
+      pose.leftElbow = { x: -1.48, y: 0.22, z: 0.3 };
+      break;
+    }
+
+    case 'uppercut': {
+      // Coiled crouch dip -> explosive rising arc punch
+      if (p < 0.28) {
+        const dip = easeInOutQuad(p / 0.28);
+        pose.torsoY = -0.18 * dip;
+        pose.torsoPitch = 0.06 + 0.2 * dip;
+        pose.torsoYaw = -0.18 - 0.24 * dip;
+        pose.torsoRoll = 0.14 * dip;
+        pose.rightShoulder = { x: -0.18 + 0.24 * dip, y: -0.18, z: 0.36 };
+        pose.rightElbow = { x: -1.25 - 0.28 * dip, y: -0.1, z: -0.15 };
+        pose.leftShoulder = { x: -0.9, y: 0.32, z: -0.24 };
+        pose.leftElbow = { x: -1.48, y: 0.2, z: 0.28 };
+      } else {
+        const upT = (p - 0.28) / 0.72;
+        const arc = upT < 0.35 ? easeOutCubic(upT / 0.35) : 1 - easeInOutQuad((upT - 0.35) / 0.65);
+        pose.torsoY = -0.18 * (1 - arc) + 0.08 * arc;
+        pose.torsoPitch = 0.26 * (1 - arc) - 0.12 * arc;
+        pose.torsoYaw = -0.42 + 0.92 * arc;
+        pose.torsoRoll = 0.14 * (1 - arc) - 0.16 * arc;
+        pose.headPitch = -0.06 * arc;
+        // Rising curved uppercut trajectory from low under-hip up to chin height
+        pose.rightShoulder = {
+          x: 0.06 - arc * 1.98,
+          y: -0.18 + arc * 0.26,
+          z: 0.36 - arc * 0.32,
+        };
+        pose.rightElbow = {
+          x: -1.53 + arc * 0.42,
+          y: -0.1 + arc * 0.24,
+          z: -0.15 - arc * 0.12,
+        };
+        pose.leftShoulder = { x: -0.96, y: 0.36, z: -0.28 };
+        pose.leftElbow = { x: -1.52, y: 0.24, z: 0.32 };
+      }
+      break;
+    }
+
+    case 'guard': {
+      // High tight earmuff guard protecting chin and temple
+      pose.torsoY = -0.06 + breathe * 0.4;
+      pose.torsoPitch = 0.16;
+      pose.torsoYaw = 0;
+      pose.torsoRoll = 0;
+      pose.headPitch = 0.24;
+      pose.headYaw = 0;
+      pose.leftShoulder = { x: -1.18, y: 0.44, z: 0.14 };
+      pose.leftElbow = { x: -1.42, y: 0.22, z: 0.28 };
+      pose.rightShoulder = { x: -1.18, y: -0.44, z: -0.14 };
+      pose.rightElbow = { x: -1.42, y: -0.22, z: -0.28 };
+      pose.guardShieldOpacity = 0.72;
+      break;
+    }
+
+    case 'dodge': {
+      // Crisp lateral slip lean away from incoming centerline punch
+      const lean = Math.sin(p * Math.PI);
+      const dir = dodgeDir >= 0 ? 1 : -1;
+      pose.torsoY = -0.17 * lean;
+      pose.torsoPitch = 0.14 * lean;
+      pose.torsoYaw = -0.2 * dir * lean;
+      pose.torsoRoll = 0.48 * dir * lean;
+      pose.headRoll = 0.26 * dir * lean;
+      pose.headPitch = 0.12;
+      pose.leftShoulder = { x: -0.96, y: 0.34, z: -0.22 };
+      pose.leftElbow = { x: -1.46, y: 0.2, z: 0.24 };
+      pose.rightShoulder = { x: -0.96, y: -0.34, z: 0.22 };
+      pose.rightElbow = { x: -1.46, y: -0.2, z: -0.24 };
+      break;
+    }
+
+    case 'hit_recoil': {
+      // Immediate sharp snap back of head & torso
+      const snap = p < 0.24 ? easeOutCubic(p / 0.24) : 1 - easeInOutQuad((p - 0.24) / 0.76);
+      pose.torsoY = -0.05 * snap;
+      pose.torsoPitch = -0.32 * snap;
+      pose.torsoYaw = -0.18 + 0.28 * snap;
+      pose.torsoRoll = -0.14 * snap;
+      pose.headPitch = -0.46 * snap;
+      pose.headYaw = 0.28 * snap;
+      pose.leftShoulder = { x: -0.45 + 0.2 * snap, y: 0.1, z: -0.58 * snap - 0.18 };
+      pose.leftElbow = { x: -0.9 + 0.4 * snap, y: 0.1, z: 0.1 };
+      pose.rightShoulder = { x: -0.45 + 0.2 * snap, y: -0.1, z: 0.58 * snap + 0.18 };
+      pose.rightElbow = { x: -0.9 + 0.4 * snap, y: -0.1, z: -0.1 };
+      break;
+    }
+
+    case 'knockdown': {
+      // Clean staged fall onto the canvas mat (stagger -> drop -> bounce settle)
+      let fall = 0;
+      if (p < 0.26) {
+        fall = (p / 0.26) * 0.18;
+      } else if (p < 0.74) {
+        const dropT = (p - 0.26) / 0.48;
+        fall = 0.18 + dropT * dropT * 0.82;
+      } else {
+        const bounceT = (p - 0.74) / 0.26;
+        fall = 1 - Math.sin(bounceT * Math.PI) * 0.08 * (1 - bounceT);
+      }
+      pose.fallProgress = fall;
+      pose.torsoY = -0.72 * fall;
+      pose.torsoPitch = -1.48 * fall;
+      pose.torsoRoll = 0.12 * fall;
+      pose.headPitch = -0.28 * fall;
+      pose.leftShoulder = { x: -0.3 + 0.25 * fall, y: 0.2, z: -0.25 - 0.85 * fall };
+      pose.leftElbow = { x: -0.5 * (1 - fall * 0.7), y: 0, z: 0 };
+      pose.rightShoulder = { x: -0.3 + 0.25 * fall, y: -0.2, z: 0.25 + 0.85 * fall };
+      pose.rightElbow = { x: -0.5 * (1 - fall * 0.7), y: 0, z: 0 };
+      break;
+    }
+
+    case 'idle':
+    default:
+      break;
+  }
+
+  return pose;
+}
+
+interface FighterAnimTrack {
+  action: BoxingAnimAction;
+  elapsed: number;
+  duration: number;
+  dodgeDir: number;
+  lastPose: BoxingPose;
+}
+
+interface FighterGloveRig {
+  corner: BoxingCorner;
+  root: THREE.Group;
+  hipGroup: THREE.Group;
+  torsoPivot: THREE.Group;
+  leftShoulderPivot: THREE.Group;
+  leftElbowPivot: THREE.Group;
+  rightShoulderPivot: THREE.Group;
+  rightElbowPivot: THREE.Group;
+  guardShield: THREE.Mesh;
+  guardMat: THREE.MeshBasicMaterial;
+}
+
 function emptyBagState(): BoxingBagState {
   return {
     hits: 0,
@@ -272,6 +549,7 @@ export class BoxingController {
 
   // Swinging punching bag rig replacing static Venue_Boxing bag while mounted
   private bagPivot: THREE.Group | null = null;
+  private bagPivotWorld = new THREE.Vector3();
   private staticBagRef: THREE.Object3D | null = null;
   private bagAngleX = 0;
   private bagAngleZ = 0;
@@ -281,6 +559,12 @@ export class BoxingController {
   private bagBounceVelY = 0;
   private bagFlashTimer = 0;
   private bagMat: THREE.MeshStandardMaterial | null = null;
+
+  // Articulated boxing glove/forearm rigs & animation state tracks (real players only, ZERO AI bots)
+  private fighterRigs: [FighterGloveRig, FighterGloveRig];
+  private animTracks: [FighterAnimTrack, FighterAnimTrack];
+  private animClockSec = 0;
+  private nextDodgeDir = 1;
 
   // Juice timers
   private hitStopTimer = 0;
@@ -365,38 +649,189 @@ export class BoxingController {
       guardActive: false,
     };
 
+    this.animTracks = [
+      { action: 'idle', elapsed: 0, duration: 0, dodgeDir: 1, lastPose: computeBoxingPose('idle', 0) },
+      { action: 'idle', elapsed: 0, duration: 0, dodgeDir: -1, lastPose: computeBoxingPose('idle', 0) },
+    ];
+    this.fighterRigs = [
+      this.createFighterGloveRig('red'),
+      this.createFighterGloveRig('blue'),
+    ];
+
     this.mountSwingingPunchingBag();
     this.bindNetwork();
     this.bindKeyboard();
   }
 
+  private createFighterGloveRig(corner: BoxingCorner): FighterGloveRig {
+    const gloveHex = corner === 'red' ? '#C24136' : '#3E6E96';
+    const leatherMat = new THREE.MeshStandardMaterial({
+      color: gloveHex,
+      roughness: 0.42,
+      metalness: 0.08,
+    });
+    const sleeveMat = new THREE.MeshStandardMaterial({
+      color: '#1C2128',
+      roughness: 0.72,
+      metalness: 0.1,
+    });
+    const tapeMat = new THREE.MeshStandardMaterial({
+      color: '#F4EFE6',
+      roughness: 0.78,
+    });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: '#D4A259',
+      metalness: 0.82,
+      roughness: 0.28,
+    });
+    const guardMat = new THREE.MeshBasicMaterial({
+      color: '#D4A259',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    const upperArmGeo = new THREE.CapsuleGeometry(0.068, 0.22, 6, 10);
+    const forearmGeo = new THREE.CapsuleGeometry(0.062, 0.22, 6, 10);
+    const wristGeo = new THREE.CylinderGeometry(0.072, 0.068, 0.08, 12);
+    const cuffGeo = new THREE.CylinderGeometry(0.078, 0.078, 0.03, 12);
+    const gloveBodyGeo = new THREE.SphereGeometry(0.14, 14, 12);
+    const thumbGeo = new THREE.CapsuleGeometry(0.044, 0.08, 5, 8);
+    const guardArcGeo = new THREE.CylinderGeometry(0.42, 0.38, 0.68, 16, 1, true, -0.75, 1.5);
+
+    this.disposedMats.push(leatherMat, sleeveMat, tapeMat, brassMat, guardMat);
+    this.disposedGeos.push(upperArmGeo, forearmGeo, wristGeo, cuffGeo, gloveBodyGeo, thumbGeo, guardArcGeo);
+
+    const buildArm = (side: -1 | 1): { shoulder: THREE.Group; elbow: THREE.Group } => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.37, 0.74, 0.02);
+
+      const upper = new THREE.Mesh(upperArmGeo, sleeveMat);
+      upper.position.set(0, -0.14, 0);
+      upper.castShadow = true;
+      shoulder.add(upper);
+
+      const elbow = new THREE.Group();
+      elbow.position.set(0, -0.28, 0);
+      shoulder.add(elbow);
+
+      const forearm = new THREE.Mesh(forearmGeo, sleeveMat);
+      forearm.position.set(0, -0.14, 0);
+      forearm.castShadow = true;
+      elbow.add(forearm);
+
+      const wrist = new THREE.Mesh(wristGeo, tapeMat);
+      wrist.position.set(0, -0.26, 0);
+      elbow.add(wrist);
+
+      const cuff = new THREE.Mesh(cuffGeo, brassMat);
+      cuff.position.set(0, -0.22, 0);
+      elbow.add(cuff);
+
+      const glove = new THREE.Mesh(gloveBodyGeo, leatherMat);
+      glove.scale.set(0.95, 1.12, 1.05);
+      glove.position.set(0, -0.37, 0.02);
+      glove.castShadow = true;
+      elbow.add(glove);
+
+      const thumb = new THREE.Mesh(thumbGeo, leatherMat);
+      thumb.position.set(-side * 0.11, -0.34, 0.06);
+      thumb.rotation.set(0.35, 0, side * 0.42);
+      elbow.add(thumb);
+
+      return { shoulder, elbow };
+    };
+
+    const root = new THREE.Group();
+    root.name = `BoxingFighterRig_${corner}`;
+    root.visible = false;
+
+    const hipGroup = new THREE.Group();
+    hipGroup.position.y = 0.02;
+    root.add(hipGroup);
+
+    const torsoPivot = new THREE.Group();
+    hipGroup.add(torsoPivot);
+
+    const leftArm = buildArm(-1);
+    const rightArm = buildArm(1);
+    torsoPivot.add(leftArm.shoulder, rightArm.shoulder);
+
+    const guardShield = new THREE.Mesh(guardArcGeo, guardMat);
+    guardShield.position.set(0, 0.96, 0.14);
+    torsoPivot.add(guardShield);
+
+    this.fxGroup.add(root);
+    return {
+      corner,
+      root,
+      hipGroup,
+      torsoPivot,
+      leftShoulderPivot: leftArm.shoulder,
+      leftElbowPivot: leftArm.elbow,
+      rightShoulderPivot: rightArm.shoulder,
+      rightElbowPivot: rightArm.elbow,
+      guardShield,
+      guardMat,
+    };
+  }
+
   private mountSwingingPunchingBag(): void {
     const venueBoxing = this.scene.getObjectByName('Venue_Boxing');
-    // Hide static heavy bag cylinder inside Venue_Boxing so our physics bag animates cleanly
-    if (venueBoxing) {
-      venueBoxing.traverse((obj) => {
-        if (
-          obj instanceof THREE.Mesh &&
-          obj.geometry instanceof THREE.CylinderGeometry &&
-          obj.position.x > 0.25 &&
-          obj.position.y > 1.5 &&
-          obj.position.y < 2.0
-        ) {
-          this.staticBagRef = obj;
-          obj.visible = false;
-        }
-      });
-    }
-
-    const pivotWorld = ringLocalToWorld(
+    let pivotWorld = ringLocalToWorld(
       BOXING_BAG_PIVOT_LOCAL.x,
       BOXING_BAG_PIVOT_LOCAL.y,
       BOXING_BAG_PIVOT_LOCAL.z
     );
 
+    // Find ONLY the actual heavyBag cylinder inside bagFrame (NOT the corner posts, which have radius 0.18!)
+    if (venueBoxing) {
+      venueBoxing.updateMatrixWorld(true);
+      venueBoxing.traverse((obj) => {
+        if (
+          !this.staticBagRef &&
+          obj instanceof THREE.Mesh &&
+          obj.geometry instanceof THREE.CylinderGeometry &&
+          obj.parent &&
+          obj.parent !== venueBoxing &&
+          obj.geometry.parameters.radiusTop >= 0.25 &&
+          obj.position.y > 1.3 &&
+          obj.position.y < 2.2
+        ) {
+          this.staticBagRef = obj;
+          obj.visible = false;
+
+          // Compute exact hanger bottom from overhead steel bfArm beam inside the same bagFrame group
+          let hangerLocalY = BOXING_BAG_PIVOT_LOCAL.y;
+          for (const sibling of obj.parent.children) {
+            if (
+              sibling instanceof THREE.Mesh &&
+              sibling.geometry instanceof THREE.BoxGeometry &&
+              sibling.position.y > 2.4
+            ) {
+              hangerLocalY = sibling.position.y - sibling.geometry.parameters.height * 0.5;
+              break;
+            }
+          }
+          const exactWorld = obj.parent.localToWorld(
+            new THREE.Vector3(obj.position.x, hangerLocalY, obj.position.z)
+          );
+          pivotWorld = { x: exactWorld.x, y: exactWorld.y, z: exactWorld.z };
+
+          const centerWorld = obj.parent.localToWorld(
+            new THREE.Vector3(obj.position.x, obj.position.y, obj.position.z)
+          );
+          this.bagWorldCenter = { x: centerWorld.x, y: centerWorld.y, z: centerWorld.z };
+        }
+      });
+    }
+
+    this.bagPivotWorld.set(pivotWorld.x, pivotWorld.y, pivotWorld.z);
+
     const pivot = new THREE.Group();
     pivot.name = 'BoxingSwingingBagPivot';
-    pivot.position.set(pivotWorld.x, pivotWorld.y, pivotWorld.z);
+    pivot.position.copy(this.bagPivotWorld);
     pivot.rotation.order = 'YXZ';
     pivot.rotation.y = BOXING_RING_ROTATION_Y;
 
@@ -611,6 +1046,12 @@ export class BoxingController {
     if (this.guardHeld === active) return;
     this.guardHeld = active;
     this.state.guardActive = active;
+    const mySlot = this.getMyAnimSlot();
+    if (active) {
+      this.setSlotAnim(mySlot, 'guard', 0, 1);
+    } else if (this.animTracks[mySlot].action === 'guard') {
+      this.setSlotAnim(mySlot, 'idle', 0, 1);
+    }
     this.dirty = true;
     if (this.state.activeMode === 'ring' && this.state.phase === 'fighting') {
       this.network?.send({
@@ -630,6 +1071,7 @@ export class BoxingController {
     // Punching the bag in bag mode (or if near bag outside active fight)
     if (this.state.activeMode === 'bag' || (this.state.bagNear && this.state.phase !== 'fighting')) {
       this.localAttackCd[punch] = spec.cooldownSec;
+      this.setSlotAnim(this.getMyAnimSlot(), punch, BOXING_ANIM_DURATIONS[punch], 1);
       this.performLocalBagHit(punch);
       this.network?.send({
         type: 'game_action',
@@ -645,6 +1087,7 @@ export class BoxingController {
     this.localAttackCd[punch] = spec.cooldownSec;
     this.guardHeld = false;
     this.state.guardActive = false;
+    this.setSlotAnim(this.getMyAnimSlot(), punch, BOXING_ANIM_DURATIONS[punch], 1);
 
     this.network?.send({
       type: 'game_action',
@@ -660,9 +1103,12 @@ export class BoxingController {
     if (this.localAttackCd.dodge > 0.02) return;
 
     const dir = this.readMoveInputVector();
+    const leanDir = Math.abs(dir.x) > 0.15 ? Math.sign(dir.x) : this.nextDodgeDir;
+    this.nextDodgeDir = -leanDir;
     this.localAttackCd.dodge = BOXING_DODGE_COOLDOWN_SEC;
     this.guardHeld = false;
     this.state.guardActive = false;
+    this.setSlotAnim(this.getMyAnimSlot(), 'dodge', BOXING_ANIM_DURATIONS.dodge, leanDir);
 
     this.network?.send({
       type: 'game_action',
@@ -676,6 +1122,39 @@ export class BoxingController {
     });
     this.triggerMicroShake(0.06, 0.14);
     this.dirty = true;
+  }
+
+  public getLocalAnimAction(): BoxingAnimAction {
+    return this.animTracks[this.getMyAnimSlot()].action;
+  }
+
+  public getFighterAnimAction(playerId: string): BoxingAnimAction {
+    const slot = this.findSlotForPlayer(playerId);
+    return slot !== null ? this.animTracks[slot].action : 'idle';
+  }
+
+  public getFighterPose(playerId: string): BoxingPose | null {
+    const slot = this.findSlotForPlayer(playerId);
+    return slot !== null ? { ...this.animTracks[slot].lastPose } : null;
+  }
+
+  private getMyAnimSlot(): 0 | 1 {
+    return this.state.mySeatIndex === 1 ? 1 : 0;
+  }
+
+  private findSlotForPlayer(playerId: string | undefined): 0 | 1 | null {
+    if (!playerId) return null;
+    if (this.state.fighters[0]?.playerId === playerId) return 0;
+    if (this.state.fighters[1]?.playerId === playerId) return 1;
+    return null;
+  }
+
+  private setSlotAnim(slot: 0 | 1, action: BoxingAnimAction, duration: number, dodgeDir = 1): void {
+    const track = this.animTracks[slot];
+    track.action = action;
+    track.elapsed = 0;
+    track.duration = duration;
+    track.dodgeDir = dodgeDir;
   }
 
   public triggerRecover(): void {
@@ -846,6 +1325,14 @@ export class BoxingController {
       case 'punch_hit': {
         this.soundEngine?.playPunchHit();
         const heavy = ev.punch === 'uppercut' || ev.punch === 'cross' || Boolean(ev.critical);
+        const actorSlot = this.findSlotForPlayer(ev.actorId);
+        const targetSlot = this.findSlotForPlayer(ev.targetId);
+        if (actorSlot !== null && ev.punch && actorSlot !== this.getMyAnimSlot()) {
+          this.setSlotAnim(actorSlot, ev.punch, BOXING_ANIM_DURATIONS[ev.punch], 1);
+        }
+        if (targetSlot !== null) {
+          this.setSlotAnim(targetSlot, 'hit_recoil', BOXING_ANIM_DURATIONS.hit_recoil, 1);
+        }
         this.triggerHitStop(ev.hitStopSec ?? (heavy ? 0.085 : 0.045));
         this.triggerMicroShake(heavy ? 0.16 : 0.075, heavy ? 0.24 : 0.14);
         this.spawnStarBurst(worldImpact, heavy ? 16 : 8, ev.critical ? '#f4efe6' : '#d4a259', heavy);
@@ -854,7 +1341,11 @@ export class BoxingController {
         this.setCallout(ev.messageTr, ev.critical ? 'ember' : 'brass', 1.15);
         break;
       }
-      case 'punch_blocked':
+      case 'punch_blocked': {
+        const actorSlot = this.findSlotForPlayer(ev.actorId);
+        if (actorSlot !== null && ev.punch && actorSlot !== this.getMyAnimSlot()) {
+          this.setSlotAnim(actorSlot, ev.punch, BOXING_ANIM_DURATIONS[ev.punch], 1);
+        }
         this.soundEngine?.playPunchHit();
         this.triggerHitStop(0.03);
         this.triggerMicroShake(0.045, 0.1);
@@ -862,7 +1353,12 @@ export class BoxingController {
         this.setFlash('block', 0.12);
         this.setCallout('BLOK!', 'frost', 0.75);
         break;
-      case 'guard_break':
+      }
+      case 'guard_break': {
+        const targetSlot = this.findSlotForPlayer(ev.targetId);
+        if (targetSlot !== null) {
+          this.setSlotAnim(targetSlot, 'hit_recoil', 0.55, 1);
+        }
         this.soundEngine?.playPunchHit();
         this.triggerHitStop(0.11);
         this.triggerMicroShake(0.19, 0.26);
@@ -870,13 +1366,24 @@ export class BoxingController {
         this.setFlash('hurt', 0.28);
         this.setCallout('GARD KIRILDI!', 'ember', 1.3);
         break;
-      case 'punch_dodged':
+      }
+      case 'punch_dodged': {
+        const targetSlot = this.findSlotForPlayer(ev.targetId);
+        if (targetSlot !== null && targetSlot !== this.getMyAnimSlot()) {
+          this.setSlotAnim(targetSlot, 'dodge', BOXING_ANIM_DURATIONS.dodge, this.nextDodgeDir);
+          this.nextDodgeDir = -this.nextDodgeDir;
+        }
         this.setFlash('dodge', 0.12);
         if (ev.targetId) {
           this.setCallout('KAÇINMA!', 'pine', 0.8);
         }
         break;
-      case 'knockdown':
+      }
+      case 'knockdown': {
+        const targetSlot = this.findSlotForPlayer(ev.targetId);
+        if (targetSlot !== null) {
+          this.setSlotAnim(targetSlot, 'knockdown', 0.95, 1);
+        }
         this.soundEngine?.playPunchHit();
         this.soundEngine?.playBoxingBell();
         this.triggerHitStop(0.18);
@@ -885,10 +1392,16 @@ export class BoxingController {
         this.setFlash('ko', 0.35);
         this.setCallout(ev.messageTr, 'ember', 2.0);
         break;
-      case 'recovered':
+      }
+      case 'recovered': {
+        const targetSlot = this.findSlotForPlayer(ev.targetId);
+        if (targetSlot !== null) {
+          this.setSlotAnim(targetSlot, 'idle', 0, 1);
+        }
         this.soundEngine?.playTargetDing();
         this.setCallout(ev.messageTr, 'pine', 1.6);
         break;
+      }
       case 'round_end':
       case 'ko':
       case 'tko':
@@ -1180,6 +1693,7 @@ export class BoxingController {
     }
 
     // Punching bag damped 2D pendulum physics + vertical bounce
+    // Asymmetric clamp on bagAngleZ prevents bag from swinging into vertical steel post at local -X
     if (this.bagPivot) {
       const stiffness = 24;
       const damping = 3.2;
@@ -1187,21 +1701,128 @@ export class BoxingController {
       const accZ = -stiffness * this.bagAngleZ - damping * this.bagVelZ;
       this.bagVelX += accX * simDt;
       this.bagVelZ += accZ * simDt;
-      this.bagAngleX = clamp(this.bagAngleX + this.bagVelX * simDt, -0.78, 0.78);
-      this.bagAngleZ = clamp(this.bagAngleZ + this.bagVelZ * simDt, -0.78, 0.78);
+      this.bagAngleX = clamp(this.bagAngleX + this.bagVelX * simDt, -0.68, 0.68);
+      this.bagAngleZ = clamp(this.bagAngleZ + this.bagVelZ * simDt, -0.32, 0.72);
 
       const vAcc = -48 * this.bagBounceY - 7.5 * this.bagBounceVelY;
       this.bagBounceVelY += vAcc * simDt;
-      this.bagBounceY = clamp(this.bagBounceY + this.bagBounceVelY * simDt, -0.08, 0.24);
+      this.bagBounceY = clamp(this.bagBounceY + this.bagBounceVelY * simDt, -0.06, 0.22);
 
       this.bagPivot.rotation.x = this.bagAngleX;
       this.bagPivot.rotation.z = this.bagAngleZ;
-      this.bagPivot.position.y = BOXING_RING_CENTER.y + BOXING_BAG_PIVOT_LOCAL.y + this.bagBounceY;
+      this.bagPivot.position.set(
+        this.bagPivotWorld.x,
+        this.bagPivotWorld.y + this.bagBounceY,
+        this.bagPivotWorld.z
+      );
 
       if (this.bagFlashTimer > 0 && this.bagMat) {
         this.bagFlashTimer = Math.max(0, this.bagFlashTimer - rawDt);
         this.bagMat.emissiveIntensity = 0.08 + (this.bagFlashTimer / 0.14) * 0.95;
       }
+    }
+
+    // Articulated boxing glove/arm/torso animation rig updates (real fighters + solo bag training)
+    this.animClockSec += rawDt;
+    const damp = Math.min(1, rawDt * 20);
+    for (let slot = 0; slot < 2; slot++) {
+      const rig = this.fighterRigs[slot];
+      const track = this.animTracks[slot];
+      const fighter = this.state.fighters[slot];
+      const isMe = this.state.mySeatIndex === slot;
+
+      const showInRing = this.state.activeMode === 'ring' && Boolean(fighter);
+      const showAtBag = this.state.activeMode === 'bag' && slot === 0;
+      rig.root.visible = showInRing || showAtBag;
+
+      if (!rig.root.visible) continue;
+
+      if (showInRing && fighter) {
+        // Reconcile persistent states from server snapshots
+        if (fighter.knockedDown && track.action !== 'knockdown') {
+          this.setSlotAnim(slot as 0 | 1, 'knockdown', 0.95, 1);
+        } else if (!fighter.knockedDown && track.action === 'knockdown') {
+          this.setSlotAnim(slot as 0 | 1, 'idle', 0, 1);
+        } else if (
+          (isMe ? this.guardHeld : fighter.guarding) &&
+          track.action === 'idle'
+        ) {
+          this.setSlotAnim(slot as 0 | 1, 'guard', 0, 1);
+        } else if (
+          !(isMe ? this.guardHeld : fighter.guarding) &&
+          track.action === 'guard'
+        ) {
+          this.setSlotAnim(slot as 0 | 1, 'idle', 0, 1);
+        }
+
+        const fx = isMe ? this.localX : fighter.x;
+        const fz = isMe ? this.localZ : fighter.z;
+        const fRot = isMe ? this.localRotY : fighter.rotationY;
+        const worldPos = ringLocalToWorld(fx, BOXING_RING_MAT_Y, fz);
+        rig.root.position.set(worldPos.x, worldPos.y, worldPos.z);
+        rig.root.rotation.y = fRot + BOXING_RING_ROTATION_Y;
+      } else if (showAtBag) {
+        // Anchor local solo bag-training glove rig directly facing the hanging heavy bag
+        const standWorld = ringLocalToWorld(
+          BOXING_BAG_CENTER_LOCAL.x - 0.85,
+          0,
+          BOXING_BAG_CENTER_LOCAL.z + 0.55
+        );
+        const standY = Math.max(0, this.bagPivotWorld.y - 2.86);
+        rig.root.position.set(standWorld.x, standY, standWorld.z);
+        rig.root.rotation.y = Math.atan2(
+          this.bagWorldCenter.x - standWorld.x,
+          this.bagWorldCenter.z - standWorld.z
+        );
+      }
+
+      // Advance active animation track
+      let progress = 0;
+      if (track.action === 'knockdown') {
+        track.elapsed = Math.min(track.duration || 0.95, track.elapsed + simDt);
+        progress = track.elapsed / (track.duration || 0.95);
+      } else if (track.duration > 0) {
+        track.elapsed += simDt;
+        if (track.elapsed >= track.duration) {
+          const keepGuard =
+            showInRing && fighter && (isMe ? this.guardHeld : fighter.guarding);
+          track.action = keepGuard ? 'guard' : 'idle';
+          track.elapsed = 0;
+          track.duration = 0;
+        } else {
+          progress = track.elapsed / track.duration;
+        }
+      }
+
+      const pose = computeBoxingPose(
+        track.action,
+        progress,
+        track.dodgeDir,
+        this.animClockSec + slot * 1.4
+      );
+      track.lastPose = pose;
+
+      rig.hipGroup.position.y += (pose.torsoY - rig.hipGroup.position.y) * damp;
+      rig.torsoPivot.rotation.x += (pose.torsoPitch - rig.torsoPivot.rotation.x) * damp;
+      rig.torsoPivot.rotation.y += (pose.torsoYaw - rig.torsoPivot.rotation.y) * damp;
+      rig.torsoPivot.rotation.z += (pose.torsoRoll - rig.torsoPivot.rotation.z) * damp;
+
+      rig.leftShoulderPivot.rotation.x += (pose.leftShoulder.x - rig.leftShoulderPivot.rotation.x) * damp;
+      rig.leftShoulderPivot.rotation.y += (pose.leftShoulder.y - rig.leftShoulderPivot.rotation.y) * damp;
+      rig.leftShoulderPivot.rotation.z += (pose.leftShoulder.z - rig.leftShoulderPivot.rotation.z) * damp;
+      rig.leftElbowPivot.rotation.x += (pose.leftElbow.x - rig.leftElbowPivot.rotation.x) * damp;
+      rig.leftElbowPivot.rotation.y += (pose.leftElbow.y - rig.leftElbowPivot.rotation.y) * damp;
+      rig.leftElbowPivot.rotation.z += (pose.leftElbow.z - rig.leftElbowPivot.rotation.z) * damp;
+
+      rig.rightShoulderPivot.rotation.x += (pose.rightShoulder.x - rig.rightShoulderPivot.rotation.x) * damp;
+      rig.rightShoulderPivot.rotation.y += (pose.rightShoulder.y - rig.rightShoulderPivot.rotation.y) * damp;
+      rig.rightShoulderPivot.rotation.z += (pose.rightShoulder.z - rig.rightShoulderPivot.rotation.z) * damp;
+      rig.rightElbowPivot.rotation.x += (pose.rightElbow.x - rig.rightElbowPivot.rotation.x) * damp;
+      rig.rightElbowPivot.rotation.y += (pose.rightElbow.y - rig.rightElbowPivot.rotation.y) * damp;
+      rig.rightElbowPivot.rotation.z += (pose.rightElbow.z - rig.rightElbowPivot.rotation.z) * damp;
+
+      rig.guardMat.opacity += (pose.guardShieldOpacity - rig.guardMat.opacity) * damp;
+      rig.guardShield.visible = rig.guardMat.opacity > 0.02;
     }
 
     // Solo bag combo countdown decay
@@ -1320,6 +1941,9 @@ export class BoxingController {
     if (this.staticBagRef) {
       this.staticBagRef.visible = true;
       this.staticBagRef = null;
+    }
+    for (const rig of this.fighterRigs) {
+      this.fxGroup.remove(rig.root);
     }
 
     for (const p of this.particles) {

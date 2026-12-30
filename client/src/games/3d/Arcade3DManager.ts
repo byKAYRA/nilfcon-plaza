@@ -81,8 +81,10 @@ const AH_SURFACE_Y = 0.86;
 
 const FB_W = 920;
 const FB_H = 560;
+const FB_GOAL_H_SERVER = 236; // matches ArcadeServer.ts FB_GOAL_HEIGHT
 const FB_TABLE_L = 1.92; // X meters (team 0 left -> team 1 right)
 const FB_TABLE_W = 1.18; // Z meters
+const FB_GOAL_W_3D = (FB_GOAL_H_SERVER / FB_H) * FB_TABLE_W; // ~0.497m
 const FB_SURFACE_Y = 0.85;
 
 // Editorial Craft Palette
@@ -224,6 +226,15 @@ function makeScoreTexture(title: string, leftScore: number, rightScore: number, 
   return tex;
 }
 
+interface GoalSpark {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  vel: THREE.Vector3;
+  age: number;
+  life: number;
+  active: boolean;
+}
+
 interface RodVisual {
   rodIndex: number;
   team: 0 | 1;
@@ -279,6 +290,7 @@ export class Arcade3DManager {
   private ahMallet1!: THREE.Group;
   private ahGoalGlow0!: THREE.MeshStandardMaterial;
   private ahGoalGlow1!: THREE.MeshStandardMaterial;
+  private ahScoreBox!: THREE.Mesh;
   private ahScoreMat!: THREE.MeshStandardMaterial;
   private ahScoreTex: THREE.CanvasTexture | null = null;
   private ahScoreKey = '';
@@ -286,17 +298,29 @@ export class Arcade3DManager {
   private ahMallet0Target = new THREE.Vector3(0, AH_SURFACE_Y + 0.02, 0.7);
   private ahMallet1Target = new THREE.Vector3(0, AH_SURFACE_Y + 0.02, -0.7);
   private ahGoalFlash = 0;
+  private ahGoalFlashSide: 0 | 1 = 1;
+  private ahScorePop = 0;
+  private prevAhScores: [number, number] = [0, 0];
 
   // Foosball animated parts
   private fbBallMesh!: THREE.Mesh;
   private fbRods: RodVisual[] = [];
   private fbGoalGlow0!: THREE.MeshStandardMaterial;
   private fbGoalGlow1!: THREE.MeshStandardMaterial;
+  private fbScoreBox!: THREE.Mesh;
   private fbScoreMat!: THREE.MeshStandardMaterial;
   private fbScoreTex: THREE.CanvasTexture | null = null;
   private fbScoreKey = '';
   private fbBallTarget = new THREE.Vector3(0, FB_SURFACE_Y + 0.03, 0);
   private fbGoalFlash = 0;
+  private fbGoalFlashTeam: 0 | 1 = 1;
+  private fbScorePop = 0;
+  private prevFbScores: [number, number] = [0, 0];
+
+  // Shared 3D golden goal celebration spark pool
+  private readonly goalSparks: GoalSpark[] = [];
+  private goalSparkGeo!: THREE.BufferGeometry;
+  private clockSec = 0;
 
   // Session state
   private activeGame: ArcadeGameType | null = null;
@@ -307,6 +331,8 @@ export class Arcade3DManager {
   private lastAhSeq = -1;
   private lastFbSeq = -1;
   private lastMoveSendMs = 0;
+  private lastLocalAhInputMs = 0;
+  private lastLocalFbInputMs = 0;
   private localAhTargetX = AH_W / 2;
   private localAhTargetY = AH_H - 120;
   private localFbNormOffset = 0;
@@ -333,7 +359,7 @@ export class Arcade3DManager {
         label: '3D Hava Hokeyi',
         subtitle: '60Hz Buz Yüzeyi · 1v1 / Pratik',
         position: ahPos.clone(),
-        seatPosition: new THREE.Vector3(ahPos.x, 0, ahPos.z + 1.45),
+        seatPosition: new THREE.Vector3(ahPos.x, 0, ahPos.z + 1.42),
         rotationY: Math.PI,
         radius: 2.3,
       },
@@ -344,11 +370,28 @@ export class Arcade3DManager {
         label: '3D Langırt Masası',
         subtitle: '8 Çelik Çubuk · Hızlı Şut',
         position: fbPos.clone(),
-        seatPosition: new THREE.Vector3(fbPos.x, 0, fbPos.z + 1.38),
-        rotationY: 0,
+        seatPosition: new THREE.Vector3(fbPos.x, 0, fbPos.z + 1.18),
+        rotationY: Math.PI,
         radius: 2.3,
       }
     );
+
+    // Build reusable golden 3D spark particle pool for goal celebrations
+    this.goalSparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.036, 0));
+    for (let i = 0; i < 64; i++) {
+      const mat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: i % 3 === 0 ? '#F4EFE6' : '#FFD27A',
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        })
+      );
+      const mesh = new THREE.Mesh(this.goalSparkGeo, mat);
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.goalSparks.push({ mesh, mat, vel: new THREE.Vector3(), age: 0, life: 1.0, active: false });
+    }
 
     this.buildAirHockeyTable(ahPos);
     this.buildFoosballTable(fbPos);
@@ -488,12 +531,12 @@ export class Arcade3DManager {
         roughness: 0.3,
       })
     );
-    const scoreBox = new THREE.Mesh(
+    this.ahScoreBox = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(0.92, 0.3, 0.08)),
       [charcoalMat, charcoalMat, charcoalMat, charcoalMat, this.ahScoreMat, this.ahScoreMat]
     );
-    scoreBox.position.set(0, AH_SURFACE_Y + 0.94, -0.35);
-    this.ahGroup.add(scoreBox);
+    this.ahScoreBox.position.set(0, AH_SURFACE_Y + 0.94, -0.35);
+    this.ahGroup.add(this.ahScoreBox);
 
     // Puck with brass glow rim
     this.ahPuckMesh = new THREE.Mesh(
@@ -617,12 +660,12 @@ export class Arcade3DManager {
       this.fbGroup.add(sw);
     }
 
-    const endWallSeg = (FB_TABLE_W - 0.39) / 2;
+    const endWallSeg = (FB_TABLE_W - FB_GOAL_W_3D) / 2;
     const endWallGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 0.16, endWallSeg));
     for (const ex of [-(FB_TABLE_L / 2 + 0.03), FB_TABLE_L / 2 + 0.03]) {
       for (const side of [-1, 1]) {
         const ew = new THREE.Mesh(endWallGeo, woodMat);
-        ew.position.set(ex, FB_SURFACE_Y + 0.075, side * (0.195 + endWallSeg / 2));
+        ew.position.set(ex, FB_SURFACE_Y + 0.075, side * (FB_GOAL_W_3D / 2 + endWallSeg / 2));
         this.fbGroup.add(ew);
       }
     }
@@ -643,11 +686,11 @@ export class Arcade3DManager {
         roughness: 0.25,
       })
     );
-    const goalBarGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 0.04, 0.39));
+    const goalBarGeo = this.trackGeo(new THREE.BoxGeometry(0.065, 0.05, FB_GOAL_W_3D));
     const fg0 = new THREE.Mesh(goalBarGeo, this.fbGoalGlow0);
-    fg0.position.set(-(FB_TABLE_L / 2 + 0.02), FB_SURFACE_Y + 0.02, 0);
+    fg0.position.set(-(FB_TABLE_L / 2 + 0.02), FB_SURFACE_Y + 0.025, 0);
     const fg1 = new THREE.Mesh(goalBarGeo, this.fbGoalGlow1);
-    fg1.position.set(FB_TABLE_L / 2 + 0.02, FB_SURFACE_Y + 0.02, 0);
+    fg1.position.set(FB_TABLE_L / 2 + 0.02, FB_SURFACE_Y + 0.025, 0);
     this.fbGroup.add(fg0, fg1);
 
     // Floating 3D Scoreboard above far side
@@ -664,12 +707,12 @@ export class Arcade3DManager {
     const scoreStand = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.75, 8)), charcoalMat);
     scoreStand.position.set(0, FB_SURFACE_Y + 0.37, -(FB_TABLE_W / 2 + 0.08));
     this.fbGroup.add(scoreStand);
-    const scorePanel = new THREE.Mesh(
+    this.fbScoreBox = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(0.88, 0.28, 0.07)),
       [charcoalMat, charcoalMat, charcoalMat, charcoalMat, this.fbScoreMat, this.fbScoreMat]
     );
-    scorePanel.position.set(0, FB_SURFACE_Y + 0.76, -(FB_TABLE_W / 2 + 0.08));
-    this.fbGroup.add(scorePanel);
+    this.fbScoreBox.position.set(0, FB_SURFACE_Y + 0.76, -(FB_TABLE_W / 2 + 0.08));
+    this.fbGroup.add(this.fbScoreBox);
 
     // 8 Fast Responsive Steel Rods with Pine (team 0) & Crimson (team 1) Players
     const rodGeo = this.trackGeo(new THREE.CylinderGeometry(0.011, 0.011, FB_TABLE_W + 0.56, 10));
@@ -783,12 +826,48 @@ export class Arcade3DManager {
 
   public getSeatTransform(): { position: THREE.Vector3; rotationY: number } | null {
     if (!this.activeGame) return null;
-    const anchor = this.anchors.find((a) => a.gameType === this.activeGame);
-    if (!anchor) return null;
-    return {
-      position: anchor.seatPosition.clone(),
-      rotationY: anchor.rotationY,
-    };
+    if (this.activeGame === 'airhockey') {
+      const p = this.ahGroup.position;
+      const mySeat = this.ahState?.mySeat ?? 0;
+      const sideZ = mySeat === 0 ? 1.42 : -1.42;
+      const seatPos = new THREE.Vector3(p.x, 0, p.z + sideZ);
+      const rotY = Math.atan2(p.x - seatPos.x, p.z - seatPos.z);
+      return { position: seatPos, rotationY: rotY };
+    }
+    const p = this.fbGroup.position;
+    const myTeam = this.fbState?.myTeam ?? 0;
+    // Team 0 stands squarely centered on +Z side (behind pine rod handles); Team 1 on -Z side
+    const sideZ = myTeam === 0 ? 1.18 : -1.18;
+    const seatPos = new THREE.Vector3(p.x, 0, p.z + sideZ);
+    const rotY = Math.atan2(p.x - seatPos.x, p.z - seatPos.z);
+    return { position: seatPos, rotationY: rotY };
+  }
+
+  private spawnGoalCelebration(worldPos: THREE.Vector3, count = 26): void {
+    let spawned = 0;
+    for (const s of this.goalSparks) {
+      if (s.active) continue;
+      s.active = true;
+      s.age = 0;
+      s.life = 0.75 + Math.random() * 0.55;
+      s.mesh.position.set(
+        worldPos.x + (Math.random() - 0.5) * 0.42,
+        worldPos.y + 0.06,
+        worldPos.z + (Math.random() - 0.5) * 0.24
+      );
+      s.mesh.visible = true;
+      const sc = 0.8 + Math.random() * 0.9;
+      s.mesh.scale.setScalar(sc);
+      s.mat.color.set(spawned % 4 === 0 ? '#F4EFE6' : spawned % 2 === 0 ? '#FFD27A' : '#D4A259');
+      s.mat.opacity = 1;
+      s.vel.set(
+        (Math.random() - 0.5) * 2.2,
+        2.6 + Math.random() * 2.8,
+        (Math.random() - 0.5) * 2.2
+      );
+      spawned += 1;
+      if (spawned >= count) break;
+    }
   }
 
   public getStatusText(): string {
@@ -814,29 +893,42 @@ export class Arcade3DManager {
     if (gameType === 'airhockey') {
       const s = state as unknown as AirHockeyServerState;
       this.ahState = s;
+      const nowMs = performance.now();
+      const mySeat = s.mySeat ?? 0;
 
-      if (s.puck) {
-        const lx = ((s.puck.x / AH_W) - 0.5) * AH_TABLE_W;
-        const lz = ((s.puck.y / AH_H) - 0.5) * AH_TABLE_L;
+      if (s.puck && Number.isFinite(s.puck.x) && Number.isFinite(s.puck.y)) {
+        const lx = THREE.MathUtils.clamp(((s.puck.x / AH_W) - 0.5) * AH_TABLE_W, -AH_TABLE_W / 2, AH_TABLE_W / 2);
+        const lz = THREE.MathUtils.clamp(((s.puck.y / AH_H) - 0.5) * AH_TABLE_L, -AH_TABLE_L / 2, AH_TABLE_L / 2);
         this.ahPuckTarget.set(lx, AH_SURFACE_Y + 0.012, lz);
       }
-      if (s.paddles && s.paddles[0]) {
-        const lx = ((s.paddles[0].x / AH_W) - 0.5) * AH_TABLE_W;
-        const lz = ((s.paddles[0].y / AH_H) - 0.5) * AH_TABLE_L;
+      if (s.paddles && s.paddles[0] && (mySeat !== 0 || nowMs - this.lastLocalAhInputMs > 160)) {
+        const lx = THREE.MathUtils.clamp(((s.paddles[0].x / AH_W) - 0.5) * AH_TABLE_W, -AH_TABLE_W / 2 + 0.08, AH_TABLE_W / 2 - 0.08);
+        const lz = THREE.MathUtils.clamp(((s.paddles[0].y / AH_H) - 0.5) * AH_TABLE_L, 0.075, AH_TABLE_L / 2 - 0.08);
         this.ahMallet0Target.set(lx, AH_SURFACE_Y + 0.01, lz);
       }
-      if (s.paddles && s.paddles[1]) {
-        const lx = ((s.paddles[1].x / AH_W) - 0.5) * AH_TABLE_W;
-        const lz = ((s.paddles[1].y / AH_H) - 0.5) * AH_TABLE_L;
+      if (s.paddles && s.paddles[1] && (mySeat !== 1 || nowMs - this.lastLocalAhInputMs > 160)) {
+        const lx = THREE.MathUtils.clamp(((s.paddles[1].x / AH_W) - 0.5) * AH_TABLE_W, -AH_TABLE_W / 2 + 0.08, AH_TABLE_W / 2 - 0.08);
+        const lz = THREE.MathUtils.clamp(((s.paddles[1].y / AH_H) - 0.5) * AH_TABLE_L, -AH_TABLE_L / 2 + 0.08, -0.075);
         this.ahMallet1Target.set(lx, AH_SURFACE_Y + 0.01, lz);
       }
 
-      if (typeof s.eventSeq === 'number' && s.eventSeq !== this.lastAhSeq) {
-        this.lastAhSeq = s.eventSeq;
-        if (s.lastEvent?.kind === 'goal') this.ahGoalFlash = 1.0;
+      const sc: [number, number] = s.scores ?? [0, 0];
+      const isFirstSnap = this.lastAhSeq === -1;
+      const scoredBy0 = !isFirstSnap && sc[0] > this.prevAhScores[0];
+      const scoredBy1 = !isFirstSnap && sc[1] > this.prevAhScores[1];
+      const goalEvent = !isFirstSnap && typeof s.eventSeq === 'number' && s.eventSeq !== this.lastAhSeq && s.lastEvent?.kind === 'goal';
+      if (typeof s.eventSeq === 'number') this.lastAhSeq = s.eventSeq;
+      if (scoredBy0 || scoredBy1 || goalEvent) {
+        const scorer: 0 | 1 = scoredBy0 ? 0 : scoredBy1 ? 1 : 0;
+        this.ahGoalFlash = 1.6;
+        this.ahGoalFlashSide = scorer === 0 ? 1 : 0;
+        this.ahScorePop = 1.0;
+        const p = this.ahGroup.position;
+        const gz = this.ahGoalFlashSide === 0 ? AH_TABLE_L / 2 : -AH_TABLE_L / 2;
+        this.spawnGoalCelebration(new THREE.Vector3(p.x, p.y + AH_SURFACE_Y + 0.04, p.z + gz), 28);
       }
+      this.prevAhScores = [sc[0], sc[1]];
 
-      const sc = s.scores ?? [0, 0];
       const sub =
         s.mode === 'solo_practice'
           ? `PRATİK · ${s.practiceHits ?? 0} İSABET`
@@ -855,10 +947,12 @@ export class Arcade3DManager {
     // Foosball
     const s = state as unknown as FoosballServerState;
     this.fbState = s;
+    const nowMs = performance.now();
+    const myTeam = s.myTeam ?? 0;
 
-    if (s.ball) {
-      const lx = ((s.ball.x / FB_W) - 0.5) * FB_TABLE_L;
-      const lz = ((s.ball.y / FB_H) - 0.5) * FB_TABLE_W;
+    if (s.ball && Number.isFinite(s.ball.x) && Number.isFinite(s.ball.y)) {
+      const lx = THREE.MathUtils.clamp(((s.ball.x / FB_W) - 0.5) * FB_TABLE_L, -FB_TABLE_L / 2, FB_TABLE_L / 2);
+      const lz = THREE.MathUtils.clamp(((s.ball.y / FB_H) - 0.5) * FB_TABLE_W, -FB_TABLE_W / 2, FB_TABLE_W / 2);
       this.fbBallTarget.set(lx, FB_SURFACE_Y + 0.028, lz);
     }
 
@@ -866,19 +960,34 @@ export class Arcade3DManager {
       for (const sr of s.rods) {
         const rv = this.fbRods.find((r) => r.rodIndex === sr.rodIndex);
         if (!rv) continue;
-        rv.targetZ = (sr.offsetY / FB_H) * FB_TABLE_W;
+        // Prevent server latency jitter from fighting local player's direct 1:1 rod slide
+        if (rv.team !== myTeam || nowMs - this.lastLocalFbInputMs > 180) {
+          const clampedOff = THREE.MathUtils.clamp(sr.offsetY, -rv.maxOffsetServer, rv.maxOffsetServer);
+          rv.targetZ = (clampedOff / FB_H) * FB_TABLE_W;
+        }
         if (rv.kickTimer <= 0) {
-          rv.spinAngle = sr.spinAngle;
+          rv.spinAngle = THREE.MathUtils.clamp(sr.spinAngle, -1.5, 1.5);
         }
       }
     }
 
-    if (typeof s.eventSeq === 'number' && s.eventSeq !== this.lastFbSeq) {
-      this.lastFbSeq = s.eventSeq;
-      if (s.lastEvent?.kind === 'goal') this.fbGoalFlash = 1.0;
+    const sc: [number, number] = s.scores ?? [0, 0];
+    const isFirstSnap = this.lastFbSeq === -1;
+    const scoredBy0 = !isFirstSnap && sc[0] > this.prevFbScores[0];
+    const scoredBy1 = !isFirstSnap && sc[1] > this.prevFbScores[1];
+    const goalEvent = !isFirstSnap && typeof s.eventSeq === 'number' && s.eventSeq !== this.lastFbSeq && s.lastEvent?.kind === 'goal';
+    if (typeof s.eventSeq === 'number') this.lastFbSeq = s.eventSeq;
+    if (scoredBy0 || scoredBy1 || goalEvent) {
+      const scorer: 0 | 1 = scoredBy0 ? 0 : scoredBy1 ? 1 : (s.lastEvent?.team === 1 ? 1 : 0);
+      this.fbGoalFlash = 1.6;
+      this.fbGoalFlashTeam = scorer === 0 ? 1 : 0;
+      this.fbScorePop = 1.0;
+      const p = this.fbGroup.position;
+      const gx = this.fbGoalFlashTeam === 0 ? -FB_TABLE_L / 2 : FB_TABLE_L / 2;
+      this.spawnGoalCelebration(new THREE.Vector3(p.x + gx, p.y + FB_SURFACE_Y + 0.06, p.z), 28);
     }
+    this.prevFbScores = [sc[0], sc[1]];
 
-    const sc = s.scores ?? [0, 0];
     const sub =
       s.mode === 'solo_practice'
         ? `PRATİK · ${s.practiceHits ?? 0} ŞUT`
@@ -937,21 +1046,30 @@ export class Arcade3DManager {
 
       const localX = this.hitPoint.x - this.ahGroup.position.x;
       const localZ = this.hitPoint.z - this.ahGroup.position.z;
-      const sx = THREE.MathUtils.clamp((localX / AH_TABLE_W + 0.5) * AH_W, 38, AH_W - 38);
-      const sy = THREE.MathUtils.clamp((localZ / AH_TABLE_L + 0.5) * AH_H, 38, AH_H - 38);
+      if (!Number.isFinite(localX) || !Number.isFinite(localZ)) return;
+
+      const mySeat = this.ahState?.mySeat ?? 0;
+      const minSx = 38;
+      const maxSx = AH_W - 38;
+      const minSy = mySeat === 0 ? AH_H / 2 + 34 : 38;
+      const maxSy = mySeat === 0 ? AH_H - 38 : AH_H / 2 - 34;
+
+      const sx = THREE.MathUtils.clamp((localX / AH_TABLE_W + 0.5) * AH_W, minSx, maxSx);
+      const sy = THREE.MathUtils.clamp((localZ / AH_TABLE_L + 0.5) * AH_H, minSy, maxSy);
+      // Deadzone dampening so micro cursor wobble doesn't cause jitter
+      if (Math.hypot(sx - this.localAhTargetX, sy - this.localAhTargetY) < 1.5) return;
 
       this.localAhTargetX = sx;
       this.localAhTargetY = sy;
+      this.lastLocalAhInputMs = now;
 
-      // Instant responsive local mallet feel while sending throttled authoritative move
-      const mySeat = this.ahState?.mySeat ?? 0;
+      // Instant responsive local mallet feel strictly clamped to player's half
+      const clampedX = THREE.MathUtils.clamp(localX, -AH_TABLE_W / 2 + 0.08, AH_TABLE_W / 2 - 0.08);
       if (mySeat === 0) {
-        const clampedZ = THREE.MathUtils.clamp(localZ, 0.08, AH_TABLE_L / 2 - 0.09);
-        const clampedX = THREE.MathUtils.clamp(localX, -AH_TABLE_W / 2 + 0.09, AH_TABLE_W / 2 - 0.09);
+        const clampedZ = THREE.MathUtils.clamp(localZ, 0.075, AH_TABLE_L / 2 - 0.08);
         this.ahMallet0Target.set(clampedX, AH_SURFACE_Y + 0.01, clampedZ);
       } else {
-        const clampedZ = THREE.MathUtils.clamp(localZ, -AH_TABLE_L / 2 + 0.09, -0.08);
-        const clampedX = THREE.MathUtils.clamp(localX, -AH_TABLE_W / 2 + 0.09, AH_TABLE_W / 2 - 0.09);
+        const clampedZ = THREE.MathUtils.clamp(localZ, -AH_TABLE_L / 2 + 0.08, -0.075);
         this.ahMallet1Target.set(clampedX, AH_SURFACE_Y + 0.01, clampedZ);
       }
 
@@ -966,12 +1084,15 @@ export class Arcade3DManager {
       return;
     }
 
-    // Foosball smooth rod sliding along table width
+    // Foosball smooth 1:1 clamped rod sliding along table width with deadzone dampening
     this.hitPlane.constant = -(FB_SURFACE_Y + 0.115);
     if (!this.raycaster.ray.intersectPlane(this.hitPlane, this.hitPoint)) return;
     const localZ = this.hitPoint.z - this.fbGroup.position.z;
-    const norm = THREE.MathUtils.clamp(localZ / (FB_TABLE_W * 0.4), -1, 1);
+    if (!Number.isFinite(localZ)) return;
+    const norm = THREE.MathUtils.clamp(localZ / (FB_TABLE_W * 0.36), -1, 1);
+    if (Math.abs(norm - this.localFbNormOffset) < 0.012) return;
     this.localFbNormOffset = norm;
+    this.lastLocalFbInputMs = now;
 
     const myTeam = this.fbState?.myTeam ?? 0;
     for (const rv of this.fbRods) {
@@ -980,7 +1101,7 @@ export class Arcade3DManager {
       }
     }
 
-    if (now - this.lastMoveSendMs >= 22) {
+    if (now - this.lastMoveSendMs >= 20) {
       this.lastMoveSendMs = now;
       this.callbacks.onGameAction?.('foosball', this.activeTableId ?? 'foosball-1', {
         type: 'slide',
@@ -1017,38 +1138,104 @@ export class Arcade3DManager {
 
   public update(dtRaw: number, camera?: THREE.Camera): void {
     const dt = Math.min(0.05, Math.max(0.001, dtRaw));
+    this.clockSec += dt;
 
     // Smooth 60Hz interpolation for Air Hockey puck & mallets
     const ahAlpha = Math.min(1, dt * 18);
     this.ahPuckMesh.position.lerp(this.ahPuckTarget, ahAlpha);
-    this.ahMallet0.position.lerp(this.ahMallet0Target, Math.min(1, dt * 26));
-    this.ahMallet1.position.lerp(this.ahMallet1Target, Math.min(1, dt * 26));
+    this.ahMallet0.position.lerp(this.ahMallet0Target, Math.min(1, dt * 28));
+    this.ahMallet1.position.lerp(this.ahMallet1Target, Math.min(1, dt * 28));
 
+    // Air Hockey LED goal strip strobe burst + bouncy scoreboard pop
     if (this.ahGoalFlash > 0) {
-      this.ahGoalFlash = Math.max(0, this.ahGoalFlash - dt * 1.4);
-      this.ahGoalGlow0.emissiveIntensity = 0.9 + this.ahGoalFlash * 2.4;
-      this.ahGoalGlow1.emissiveIntensity = 0.9 + this.ahGoalFlash * 2.4;
+      this.ahGoalFlash = Math.max(0, this.ahGoalFlash - dt * 1.15);
+      const strobe = 0.5 + 0.5 * Math.sin(this.clockSec * 36);
+      const intensity = 0.9 + this.ahGoalFlash * (1.8 + strobe * 2.2);
+      if (this.ahGoalFlashSide === 0) {
+        this.ahGoalGlow0.emissiveIntensity = intensity;
+        this.ahGoalGlow0.emissive.set(strobe > 0.5 ? '#FFD27A' : '#3F8C71');
+        this.ahGoalGlow1.emissiveIntensity = 0.9 + this.ahGoalFlash * 0.6;
+      } else {
+        this.ahGoalGlow1.emissiveIntensity = intensity;
+        this.ahGoalGlow1.emissive.set(strobe > 0.5 ? '#FFD27A' : '#D95348');
+        this.ahGoalGlow0.emissiveIntensity = 0.9 + this.ahGoalFlash * 0.6;
+      }
+      if (this.ahGoalFlash === 0) {
+        this.ahGoalGlow0.emissive.set('#3F8C71');
+        this.ahGoalGlow0.emissiveIntensity = 0.9;
+        this.ahGoalGlow1.emissive.set('#D95348');
+        this.ahGoalGlow1.emissiveIntensity = 0.9;
+      }
+    }
+    if (this.ahScorePop > 0) {
+      this.ahScorePop = Math.max(0, this.ahScorePop - dt * 1.6);
+      const pop = 1 + Math.sin(this.ahScorePop * Math.PI * 3.5) * 0.22 * this.ahScorePop;
+      this.ahScoreBox.scale.set(pop, pop, 1);
+    } else if (this.ahScoreBox.scale.x !== 1) {
+      this.ahScoreBox.scale.set(1, 1, 1);
     }
 
     // Smooth 60Hz interpolation for Foosball ball & fast 8-rod spin kicks
     this.fbBallMesh.position.lerp(this.fbBallTarget, Math.min(1, dt * 20));
-    const rodSlideAlpha = Math.min(1, dt * 28);
+    const rodSlideAlpha = Math.min(1, dt * 30);
     for (const rv of this.fbRods) {
+      const maxWorldZ = (rv.maxOffsetServer / FB_H) * FB_TABLE_W;
+      rv.targetZ = THREE.MathUtils.clamp(rv.targetZ, -maxWorldZ, maxWorldZ);
       rv.currentZ = THREE.MathUtils.lerp(rv.currentZ, rv.targetZ, rodSlideAlpha);
       rv.group.position.z = rv.currentZ;
       if (rv.kickTimer > 0) {
         rv.kickTimer = Math.max(0, rv.kickTimer - dt);
         const dir = rv.team === 0 ? 1 : -1;
-        rv.group.rotation.z = Math.sin((rv.kickTimer / 0.2) * Math.PI) * 1.35 * dir;
+        rv.group.rotation.z = Math.sin((rv.kickTimer / 0.2) * Math.PI) * 1.25 * dir;
       } else {
-        rv.group.rotation.z = THREE.MathUtils.lerp(rv.group.rotation.z, rv.spinAngle * 0.2, Math.min(1, dt * 16));
+        rv.group.rotation.z = THREE.MathUtils.lerp(rv.group.rotation.z, rv.spinAngle * 0.16, Math.min(1, dt * 18));
       }
     }
 
+    // Foosball LED goal strip strobe burst + bouncy scoreboard pop
     if (this.fbGoalFlash > 0) {
-      this.fbGoalFlash = Math.max(0, this.fbGoalFlash - dt * 1.4);
-      this.fbGoalGlow0.emissiveIntensity = 0.75 + this.fbGoalFlash * 2.2;
-      this.fbGoalGlow1.emissiveIntensity = 0.75 + this.fbGoalFlash * 2.2;
+      this.fbGoalFlash = Math.max(0, this.fbGoalFlash - dt * 1.15);
+      const strobe = 0.5 + 0.5 * Math.sin(this.clockSec * 36);
+      const intensity = 0.75 + this.fbGoalFlash * (1.8 + strobe * 2.2);
+      if (this.fbGoalFlashTeam === 0) {
+        this.fbGoalGlow0.emissiveIntensity = intensity;
+        this.fbGoalGlow0.emissive.set(strobe > 0.5 ? '#FFD27A' : '#3F8C71');
+        this.fbGoalGlow1.emissiveIntensity = 0.75 + this.fbGoalFlash * 0.6;
+      } else {
+        this.fbGoalGlow1.emissiveIntensity = intensity;
+        this.fbGoalGlow1.emissive.set(strobe > 0.5 ? '#FFD27A' : '#D95348');
+        this.fbGoalGlow0.emissiveIntensity = 0.75 + this.fbGoalFlash * 0.6;
+      }
+      if (this.fbGoalFlash === 0) {
+        this.fbGoalGlow0.emissive.set('#3F8C71');
+        this.fbGoalGlow0.emissiveIntensity = 0.75;
+        this.fbGoalGlow1.emissive.set('#D95348');
+        this.fbGoalGlow1.emissiveIntensity = 0.75;
+      }
+    }
+    if (this.fbScorePop > 0) {
+      this.fbScorePop = Math.max(0, this.fbScorePop - dt * 1.6);
+      const pop = 1 + Math.sin(this.fbScorePop * Math.PI * 3.5) * 0.22 * this.fbScorePop;
+      this.fbScoreBox.scale.set(pop, pop, 1);
+    } else if (this.fbScoreBox.scale.x !== 1) {
+      this.fbScoreBox.scale.set(1, 1, 1);
+    }
+
+    // Update rising golden 3D celebration spark particles
+    for (const s of this.goalSparks) {
+      if (!s.active) continue;
+      s.age += dt;
+      if (s.age >= s.life) {
+        s.active = false;
+        s.mesh.visible = false;
+        continue;
+      }
+      const k = s.age / s.life;
+      s.vel.y -= 5.8 * dt;
+      s.mesh.position.addScaledVector(s.vel, dt);
+      s.mesh.rotation.x += dt * 7;
+      s.mesh.rotation.y += dt * 9;
+      s.mat.opacity = 1 - k * k;
     }
 
     if (!this.activeGame || !camera) return;

@@ -268,7 +268,20 @@ export class ChibiAvatarMesh {
     this.rightHandSocket.add(this.handkerchiefPivot);
 
     // Pre-warm core item meshes so even the very first switch takes 0ms with zero stutter
-    for (const coreId of ['el_feneri', 'el_kamerasi', 'maytap', 'cay', 'cekirdek', 'salep', 'mini_fisek', 'konfeti']) {
+    for (const coreId of [
+      'el_feneri',
+      'el_kamerasi',
+      'maytap',
+      'cay',
+      'cekirdek',
+      'salep',
+      'mini_fisek',
+      'konfeti',
+      'megafon',
+      'gitar',
+      'darbuka',
+      'kartopu_paketi',
+    ]) {
       this.getOrCreateItemMesh(coreId).visible = false;
     }
 
@@ -607,7 +620,16 @@ export class ChibiAvatarMesh {
   }
 
   public setDjMode(active: boolean): void {
+    const wasDj = this.djMode || this.animState === 'dj';
     this.djMode = active;
+    if (!active) {
+      if (this.animState === 'dj') {
+        this.animState = 'idle';
+      }
+      if (wasDj) {
+        this.resetPoseToRest();
+      }
+    }
     this.updateAttachmentVisibility();
   }
 
@@ -617,8 +639,45 @@ export class ChibiAvatarMesh {
   }
 
   public setDanceStyle(dance: DanceType | null): void {
+    const hadDance =
+      this.danceStyle !== null ||
+      this.animState === 'emote_dance' ||
+      this.animState === 'emote_halay' ||
+      this.animState === 'emote_clap';
     this.danceStyle = dance;
+    if (dance === null) {
+      if (
+        this.animState === 'emote_dance' ||
+        this.animState === 'emote_halay' ||
+        this.animState === 'emote_clap'
+      ) {
+        this.animState = 'idle';
+      }
+      if (hadDance) {
+        this.resetPoseToRest();
+      }
+    }
     this.updateAttachmentVisibility();
+  }
+
+  private resetPoseToRest(): void {
+    this.rootBob.position.set(0, 0, 0);
+    this.bodyPivot.position.set(0, 0, 0);
+    this.bodyPivot.rotation.set(0, 0, 0);
+    this.headPivot.position.set(0, 0.84, 0);
+    this.headPivot.rotation.set(0, 0, 0);
+    this.leftArmPivot.position.set(-0.34, 0.72, 0);
+    this.leftArmPivot.rotation.set(0.06, 0, -0.14);
+    this.rightArmPivot.position.set(0.34, 0.72, 0);
+    this.rightArmPivot.rotation.set(
+      this.equippedItemId ? -0.58 : 0.06,
+      0,
+      this.equippedItemId ? 0.08 : 0.14
+    );
+    this.leftLegPivot.position.set(-0.14, 0.34, 0);
+    this.leftLegPivot.rotation.set(0, 0, 0);
+    this.rightLegPivot.position.set(0.14, 0.34, 0);
+    this.rightLegPivot.rotation.set(0, 0, 0);
   }
 
   private updateAttachmentVisibility(): void {
@@ -658,6 +717,16 @@ export class ChibiAvatarMesh {
     const socket = hand === 'right' ? this.rightHandSocket : this.leftHandSocket;
     this.group.updateMatrixWorld(true);
     return socket.getWorldPosition(out);
+  }
+
+  public getRightHandWorldTransform(
+    targetPos?: THREE.Vector3,
+    targetQuat?: THREE.Quaternion
+  ): { position: THREE.Vector3; quaternion: THREE.Quaternion } {
+    this.group.updateMatrixWorld(true);
+    const position = this.rightHandSocket.getWorldPosition(targetPos ?? new THREE.Vector3());
+    const quaternion = this.rightHandSocket.getWorldQuaternion(targetQuat ?? new THREE.Quaternion());
+    return { position, quaternion };
   }
 
   private clearGroup(grp: THREE.Group): void {
@@ -1935,10 +2004,10 @@ export class ChibiAvatarMesh {
       }
       case 'cekirdek': {
         const cone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.26, 12), makeStd('#E2D1B3', 0.9));
-        cone.rotation.x = Math.PI * 0.9;
-        cone.position.set(0.02, 0.04, 0.1);
+        cone.rotation.x = Math.PI * 1.1;
+        cone.position.set(0.02, 0.04, 0.12);
         const seeds = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 8), makeStd('#3A312C', 0.85));
-        seeds.position.set(0.02, 0.13, 0.06);
+        seeds.position.set(0.02, 0.13, 0.14);
         seeds.scale.set(1.0, 0.65, 1.0);
         itemRoot.add(cone, seeds);
         break;

@@ -78,6 +78,128 @@ const PALETTE = {
   crimson: '#C24136',
 } as const;
 
+const SHOOTING_ROUND_SEC = 45;
+const SHOOTING_LB_KEY = 'nilfcon_shooting_leaderboard_v1';
+const ARC_SEGMENTS = 24;
+
+interface LeaderboardEntry {
+  score: number;
+  date: string;
+}
+
+function loadShootingLeaderboard(): LeaderboardEntry[] {
+  try {
+    const raw = window.localStorage.getItem(SHOOTING_LB_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (e): e is LeaderboardEntry =>
+          typeof e === 'object' &&
+          e !== null &&
+          typeof (e as LeaderboardEntry).score === 'number' &&
+          Number.isFinite((e as LeaderboardEntry).score) &&
+          typeof (e as LeaderboardEntry).date === 'string'
+      )
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+function saveShootingLeaderboard(entries: LeaderboardEntry[]): void {
+  try {
+    window.localStorage.setItem(SHOOTING_LB_KEY, JSON.stringify(entries.slice(0, 5)));
+  } catch {
+    // Ignore storage quota/privacy mode failures cleanly
+  }
+}
+
+function makeLeaderboardTexture(entries: LeaderboardEntry[]): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 320;
+  c.height = 420;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#2B1F16';
+  ctx.fillRect(0, 0, 320, 420);
+  ctx.fillStyle = PALETTE.slate;
+  ctx.fillRect(14, 14, 292, 392);
+  ctx.strokeStyle = PALETTE.brass;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(14, 14, 292, 392);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = PALETTE.brass;
+  ctx.font = 'bold 26px "Georgia", serif';
+  ctx.fillText('EN İYİ 5 SKOR', 160, 52);
+
+  ctx.strokeStyle = 'rgba(212, 162, 89, 0.5)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(34, 78);
+  ctx.lineTo(286, 78);
+  ctx.stroke();
+
+  if (entries.length === 0) {
+    ctx.fillStyle = 'rgba(244, 239, 230, 0.68)';
+    ctx.font = '600 18px "Segoe UI", sans-serif';
+    ctx.fillText('Henüz kayıt yok', 160, 210);
+    ctx.font = '16px "Segoe UI", sans-serif';
+    ctx.fillText('İlk turu oyna!', 160, 242);
+  } else {
+    entries.slice(0, 5).forEach((entry, idx) => {
+      const y = 122 + idx * 54;
+      ctx.fillStyle = idx === 0 ? 'rgba(212, 162, 89, 0.18)' : 'rgba(20, 23, 28, 0.45)';
+      ctx.fillRect(28, y - 20, 264, 40);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = idx === 0 ? '#FFD27A' : PALETTE.brass;
+      ctx.font = 'bold 22px "Georgia", serif';
+      ctx.fillText(`${idx + 1}.`, 42, y + 1);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = PALETTE.ivory;
+      ctx.font = 'bold 24px "Segoe UI", sans-serif';
+      ctx.fillText(`${entry.score} p`, 160, y + 1);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(244, 239, 230, 0.62)';
+      ctx.font = '14px "Segoe UI", sans-serif';
+      ctx.fillText(entry.date, 278, y + 2);
+    });
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function makeStartPadTexture(label: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 80;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = PALETTE.pine;
+  ctx.fillRect(0, 0, 256, 80);
+  ctx.strokeStyle = PALETTE.brass;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, 248, 72);
+  ctx.fillStyle = PALETTE.ivory;
+  ctx.font = 'bold 30px "Georgia", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 128, 42);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function makeBoothSignTexture(title: string, line2: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -129,15 +251,42 @@ export class Fairground3DManager {
 
   private shootSignMat!: THREE.MeshStandardMaterial;
   private shootSignTex: THREE.CanvasTexture | null = null;
+  private shootLbMat!: THREE.MeshStandardMaterial;
+  private shootLbTex: THREE.CanvasTexture | null = null;
+  private shootStartHitMesh!: THREE.Mesh;
+  private shootStartMat!: THREE.MeshStandardMaterial;
+  private shootStartTex: THREE.CanvasTexture | null = null;
   private tossSignMat!: THREE.MeshStandardMaterial;
   private tossSignTex: THREE.CanvasTexture | null = null;
 
+  // Shooting gallery 45-second timed round & persisted leaderboard
   private shootScore = 0;
   private shootTickets = 0;
   private shootStreak = 0;
+  private shootRoundState: 'idle' | 'active' | 'ended' = 'idle';
+  private shootTimeLeft = SHOOTING_ROUND_SEC;
+  private lastShootSecondShown = -1;
+  private shootLeaderboard: LeaderboardEntry[] = [];
+
+  // Ring toss state & drag-and-release parabolic preview ribbon
   private tossScore = 0;
   private tossTickets = 0;
   private tossRingCount = 0;
+  private isDraggingRing = false;
+  private dragStartNdc = new THREE.Vector2();
+  private aimEndLocal = new THREE.Vector3(0, 1.08, 0.05);
+  private aimArcHeight = 0.88;
+  private aimLockedBottle: GlassBottle | null = null;
+  private heldRingMesh!: THREE.Mesh;
+  private arcRibbonMesh!: THREE.Mesh;
+  private arcRibbonGeo!: THREE.BufferGeometry;
+  private arcRibbonMat!: THREE.MeshBasicMaterial;
+  private aimTargetRing!: THREE.Mesh;
+  private aimTargetMat!: THREE.MeshBasicMaterial;
+  private activeCamera: THREE.Camera | null = null;
+  private boundCanvas: HTMLCanvasElement | null = null;
+  private windowListenersAttached = false;
+  private readonly tossStartLocal = new THREE.Vector3(0, 1.38, 1.95);
 
   private activeBooth: FairgroundBoothType | null = null;
   private statusText = '';
@@ -147,7 +296,7 @@ export class Fairground3DManager {
   private camLook = new THREE.Vector3();
   private camInitialized = false;
 
-  private readonly bottleHitPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.08);
+  private readonly bottleHitPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.16);
   private readonly hitPoint = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, callbacks: Fairground3DCallbacks = {}) {
@@ -198,6 +347,7 @@ export class Fairground3DManager {
       this.sparks.push({ mesh, mat, vel: new THREE.Vector3(), age: 0, life: 0.4, active: false });
     }
 
+    this.shootLeaderboard = loadShootingLeaderboard();
     this.buildShootingBooth(shootPos);
     this.buildRingTossBooth(tossPos);
 
@@ -314,7 +464,7 @@ export class Fairground3DManager {
     this.shootingGroup.add(railLow, railHigh);
 
     // Score marquee header
-    this.shootSignTex = makeBoothSignTexture('HEDEF ATIŞI', 'PUAN: 0 · BİLET: 0');
+    this.shootSignTex = makeBoothSignTexture('HEDEF ATIŞI', `45 SN · EN İYİ: ${this.shootLeaderboard[0]?.score ?? 0}`);
     this.shootSignMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: this.shootSignTex,
@@ -330,6 +480,57 @@ export class Fairground3DManager {
     );
     signBoard.position.set(0, 2.48, -0.62);
     this.shootingGroup.add(signBoard);
+
+    // 3D Wooden Leaderboard board mounted prominently on the booth's right side
+    this.shootLbTex = makeLeaderboardTexture(this.shootLeaderboard);
+    this.shootLbMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: this.shootLbTex,
+        emissiveMap: this.shootLbTex,
+        emissive: new THREE.Color('#F4EFE6'),
+        emissiveIntensity: 0.22,
+        roughness: 0.45,
+      })
+    );
+    const lbFrame = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.96, 1.24, 0.08)),
+      [darkWoodMat, darkWoodMat, darkWoodMat, darkWoodMat, this.shootLbMat, darkWoodMat]
+    );
+    lbFrame.position.set(1.92, 1.66, 0.48);
+    lbFrame.rotation.y = -0.42;
+    lbFrame.castShadow = true;
+    this.shootingGroup.add(lbFrame);
+
+    // Clickable brass "BAŞLA" pad on the shooting counter edge
+    this.shootStartTex = makeStartPadTexture('BAŞLA · 45s');
+    this.shootStartMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: this.shootStartTex,
+        emissiveMap: this.shootStartTex,
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.45,
+        roughness: 0.3,
+      })
+    );
+    const startPad = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.56, 0.06, 0.22)),
+      brassMat
+    );
+    startPad.position.set(-1.18, 1.03, 1.18);
+    this.shootingGroup.add(startPad);
+    const startTop = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(0.52, 0.18)),
+      this.shootStartMat
+    );
+    startTop.rotation.x = -Math.PI / 2;
+    startTop.position.set(-1.18, 1.062, 1.18);
+    this.shootingGroup.add(startTop);
+    this.shootStartHitMesh = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.68, 0.22, 0.34)),
+      this.trackMat(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }))
+    );
+    this.shootStartHitMesh.position.set(-1.18, 1.1, 1.18);
+    this.shootingGroup.add(this.shootStartHitMesh);
 
     // Animated moving targets: ducks (row 0), snowflakes (row 1), golden NilfCon stars (bonus!)
     const configs: Array<{ kind: 'duck' | 'snowflake' | 'star'; row: number; baseX: number; speed: number; phase: number; pts: number; tickets: number }> = [
@@ -531,6 +732,57 @@ export class Fairground3DManager {
       this.ringTossGroup.add(r);
     }
 
+    // Held brass ring preview shown while dragging to aim
+    this.heldRingMesh = new THREE.Mesh(decRingGeo, brassMat);
+    this.heldRingMesh.position.copy(this.tossStartLocal);
+    this.heldRingMesh.visible = false;
+    this.ringTossGroup.add(this.heldRingMesh);
+
+    // Live 3D parabolic arc preview ribbon aiming straight at the glass bottles
+    const posArr = new Float32Array((ARC_SEGMENTS + 1) * 2 * 3);
+    const indices: number[] = [];
+    for (let i = 0; i < ARC_SEGMENTS; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+    this.arcRibbonGeo = this.trackGeo(new THREE.BufferGeometry());
+    this.arcRibbonGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    this.arcRibbonGeo.setIndex(indices);
+    this.arcRibbonMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: PALETTE.brass,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.arcRibbonMesh = new THREE.Mesh(this.arcRibbonGeo, this.arcRibbonMat);
+    this.arcRibbonMesh.visible = false;
+    this.arcRibbonMesh.frustumCulled = false;
+    this.ringTossGroup.add(this.arcRibbonMesh);
+
+    // Glowing landing target indicator ring on counter
+    this.aimTargetMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#FFD27A',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.aimTargetRing = new THREE.Mesh(
+      this.trackGeo(new THREE.RingGeometry(0.11, 0.16, 28)),
+      this.aimTargetMat
+    );
+    this.aimTargetRing.rotation.x = -Math.PI / 2;
+    this.aimTargetRing.visible = false;
+    this.ringTossGroup.add(this.aimTargetRing);
+
     this.group.add(this.ringTossGroup);
   }
 
@@ -544,17 +796,79 @@ export class Fairground3DManager {
     }));
   }
 
+  // Window pointer listeners so drag-and-release Ring Toss works seamlessly even without WorldOrchestrator forwarding move/up
+  private readonly onWindowPointerMove = (e: PointerEvent): void => {
+    if (this.activeBooth !== 'ringtoss' || !this.isDraggingRing || !this.activeCamera) return;
+    const ndc = this.eventToNdc(e);
+    this.handlePointerMove(ndc.x, ndc.y, this.activeCamera);
+  };
+
+  private readonly onWindowPointerUp = (e: PointerEvent): void => {
+    if (this.activeBooth !== 'ringtoss' || !this.isDraggingRing || !this.activeCamera) return;
+    const ndc = this.eventToNdc(e);
+    this.handlePointerUp(ndc.x, ndc.y, this.activeCamera);
+  };
+
+  private eventToNdc(e: PointerEvent): { x: number; y: number } {
+    const rect = this.boundCanvas?.getBoundingClientRect();
+    const w = rect ? Math.max(1, rect.width) : Math.max(1, window.innerWidth);
+    const h = rect ? Math.max(1, rect.height) : Math.max(1, window.innerHeight);
+    const left = rect ? rect.left : 0;
+    const top = rect ? rect.top : 0;
+    return {
+      x: ((e.clientX - left) / w) * 2 - 1,
+      y: -((e.clientY - top) / h) * 2 + 1,
+    };
+  }
+
+  private attachWindowListeners(): void {
+    if (this.windowListenersAttached) return;
+    this.boundCanvas = document.querySelector('canvas');
+    window.addEventListener('pointermove', this.onWindowPointerMove);
+    window.addEventListener('pointerup', this.onWindowPointerUp);
+    this.windowListenersAttached = true;
+  }
+
+  private detachWindowListeners(): void {
+    if (!this.windowListenersAttached) return;
+    window.removeEventListener('pointermove', this.onWindowPointerMove);
+    window.removeEventListener('pointerup', this.onWindowPointerUp);
+    this.windowListenersAttached = false;
+    this.boundCanvas = null;
+  }
+
   public enterBooth(boothType: FairgroundBoothType): void {
     this.activeBooth = boothType;
     this.camInitialized = false;
-    this.setStatus(
-      boothType === 'shooting'
-        ? `Hedef Atışı · Hareketli hedeflere tıkla! Puan: ${this.shootScore} · Bilet: ${this.shootTickets}`
-        : `Halka Atma · Cam şişelere tıklayarak pirinç halka fırlat! Puan: ${this.tossScore} · Bilet: ${this.tossTickets}`
-    );
+    this.isDraggingRing = false;
+    this.hideAimPreview();
+
+    if (boothType === 'shooting') {
+      this.detachWindowListeners();
+      this.refreshBoothSign('shooting');
+      this.refreshLeaderboardTexture();
+      const best = this.shootLeaderboard[0]?.score ?? 0;
+      if (this.shootRoundState === 'active') {
+        this.setStatus(
+          `Hedef Atışı · ${Math.ceil(this.shootTimeLeft)}s · Puan: ${this.shootScore} · Seri: ${this.shootStreak}`
+        );
+      } else {
+        this.setStatus(
+          `Hedef Atışı · 45 sn tur! BAŞLA'ya tıkla veya ilk hedefi vur · Rekor: ${best}`
+        );
+      }
+    } else {
+      this.attachWindowListeners();
+      this.setStatus(
+        `Halka Atma · Basılı tut → sürükleyerek nişan al → bırakıp fırlat! Puan: ${this.tossScore} · Bilet: ${this.tossTickets}`
+      );
+    }
   }
 
   public leaveBooth(): void {
+    this.detachWindowListeners();
+    this.isDraggingRing = false;
+    this.hideAimPreview();
     this.activeBooth = null;
     this.camInitialized = false;
     this.setStatus('');
@@ -573,12 +887,62 @@ export class Fairground3DManager {
     this.callbacks.onStatusChange?.(text);
   }
 
+  private startShootingRound(): void {
+    this.shootScore = 0;
+    this.shootTickets = 0;
+    this.shootStreak = 0;
+    this.shootTimeLeft = SHOOTING_ROUND_SEC;
+    this.lastShootSecondShown = SHOOTING_ROUND_SEC;
+    this.shootRoundState = 'active';
+    for (const t of this.targets) {
+      t.alive = true;
+      t.respawnTimer = 0;
+      t.tiltAngle = 0;
+    }
+    this.refreshBoothSign('shooting');
+    this.setStatus(`Hedef Atışı · ${SHOOTING_ROUND_SEC}s · Puan: 0 · Seri: 0`);
+  }
+
+  private finishShootingRound(): void {
+    this.shootRoundState = 'ended';
+    this.shootTimeLeft = 0;
+    const now = new Date();
+    const dd = String(now.getDate()).padStart(2, '0');
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    if (this.shootScore > 0) {
+      this.shootLeaderboard.push({ score: this.shootScore, date: `${dd}.${mm}` });
+      this.shootLeaderboard.sort((a, b) => b.score - a.score);
+      this.shootLeaderboard = this.shootLeaderboard.slice(0, 5);
+      saveShootingLeaderboard(this.shootLeaderboard);
+      this.refreshLeaderboardTexture();
+    }
+    const best = this.shootLeaderboard[0]?.score ?? this.shootScore;
+    this.refreshBoothSign('shooting');
+    this.setStatus(
+      `Süre Doldu! Skor: ${this.shootScore} · Bilet: ${this.shootTickets} · En İyi: ${best} (BAŞLA ile tekrar!)`
+    );
+  }
+
+  private refreshLeaderboardTexture(): void {
+    if (!this.shootLbMat) return;
+    const next = makeLeaderboardTexture(this.shootLeaderboard);
+    this.shootLbMat.map = next;
+    this.shootLbMat.emissiveMap = next;
+    this.shootLbMat.needsUpdate = true;
+    this.shootLbTex?.dispose();
+    this.shootLbTex = next;
+  }
+
   private refreshBoothSign(booth: FairgroundBoothType): void {
     if (booth === 'shooting') {
-      const next = makeBoothSignTexture(
-        'HEDEF ATIŞI',
-        `PUAN: ${this.shootScore} · BİLET: ${this.shootTickets}`
-      );
+      const sec = Math.max(0, Math.ceil(this.shootTimeLeft));
+      const line2 =
+        this.shootRoundState === 'active'
+          ? `${sec}s · PUAN: ${this.shootScore} · BİLET: ${this.shootTickets}`
+          : this.shootRoundState === 'ended'
+            ? `SÜRE BİTTİ · ${this.shootScore} PUAN`
+            : `45 SN TUR · REKOR: ${this.shootLeaderboard[0]?.score ?? 0}`;
+      const next = makeBoothSignTexture('HEDEF ATIŞI', line2);
       this.shootSignMat.map = next;
       this.shootSignMat.emissiveMap = next;
       this.shootSignMat.needsUpdate = true;
@@ -597,12 +961,98 @@ export class Fairground3DManager {
     }
   }
 
+  private hideAimPreview(): void {
+    if (this.heldRingMesh) this.heldRingMesh.visible = false;
+    if (this.arcRibbonMesh) this.arcRibbonMesh.visible = false;
+    if (this.aimTargetRing) this.aimTargetRing.visible = false;
+    this.aimLockedBottle = null;
+  }
+
+  private updateRingAimFromRay(ndcX: number, ndcY: number, camera: THREE.Camera): void {
+    this.pointerVec.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this.pointerVec, camera);
+
+    // Check bottle intersection first for magnetic, satisfying aim lock
+    const bottleMeshes = this.bottles.map((b) => b.hitMesh);
+    const hits = this.raycaster.intersectObjects(bottleMeshes, false);
+
+    let locked: GlassBottle | null = null;
+    if (hits.length > 0) {
+      locked = this.bottles.find((b) => b.hitMesh === hits[0].object) ?? null;
+    }
+
+    if (locked) {
+      this.aimEndLocal.set(locked.localPos.x, 1.16, locked.localPos.z);
+    } else if (this.raycaster.ray.intersectPlane(this.bottleHitPlane, this.hitPoint)) {
+      const lx = THREE.MathUtils.clamp(this.hitPoint.x - this.ringTossGroup.position.x, -1.3, 1.3);
+      const lz = THREE.MathUtils.clamp(this.hitPoint.z - this.ringTossGroup.position.z, -0.72, 0.72);
+      this.aimEndLocal.set(lx, 1.055, lz);
+      // Softly magnetize to nearest glowing bottle within 0.24m
+      let bestDist = 0.24;
+      for (const b of this.bottles) {
+        const d = Math.hypot(b.localPos.x - lx, b.localPos.z - lz);
+        if (d < bestDist) {
+          bestDist = d;
+          locked = b;
+        }
+      }
+      if (locked) {
+        this.aimEndLocal.set(locked.localPos.x, 1.16, locked.localPos.z);
+      }
+    }
+
+    this.aimLockedBottle = locked;
+
+    // Power/arc lift subtly modulated by drag delta Y
+    const dragPull = THREE.MathUtils.clamp((this.dragStartNdc.y - ndcY) * 0.65, -0.18, 0.42);
+    const dist = this.tossStartLocal.distanceTo(this.aimEndLocal);
+    this.aimArcHeight = THREE.MathUtils.clamp(0.55 + dist * 0.19 + dragPull, 0.52, 1.35);
+
+    this.updateArcPreviewGeometry();
+  }
+
+  private updateArcPreviewGeometry(): void {
+    const posAttr = this.arcRibbonGeo.getAttribute('position') as THREE.BufferAttribute;
+    const halfWidth = 0.036;
+    const pt = new THREE.Vector3();
+    for (let i = 0; i <= ARC_SEGMENTS; i++) {
+      const u = i / ARC_SEGMENTS;
+      pt.lerpVectors(this.tossStartLocal, this.aimEndLocal, u);
+      pt.y += 4 * this.aimArcHeight * u * (1 - u);
+      const vIdx = i * 2;
+      const w = halfWidth * (1 - 0.35 * u);
+      posAttr.setXYZ(vIdx, pt.x - w, pt.y, pt.z);
+      posAttr.setXYZ(vIdx + 1, pt.x + w, pt.y, pt.z);
+    }
+    posAttr.needsUpdate = true;
+
+    const lockedColor = this.aimLockedBottle ? '#FFD27A' : '#D4A259';
+    this.arcRibbonMat.color.set(lockedColor);
+    this.arcRibbonMat.opacity = this.aimLockedBottle ? 0.88 : 0.62;
+    this.arcRibbonMesh.visible = true;
+
+    this.heldRingMesh.position.copy(this.tossStartLocal);
+    this.heldRingMesh.visible = true;
+
+    this.aimTargetRing.position.set(this.aimEndLocal.x, this.aimEndLocal.y + 0.02, this.aimEndLocal.z);
+    this.aimTargetMat.color.set(this.aimLockedBottle ? '#52D19C' : '#FFD27A');
+    this.aimTargetRing.visible = true;
+  }
+
   public handlePointerDown(ndcX: number, ndcY: number, camera: THREE.Camera): boolean {
     if (!this.activeBooth) return false;
+    this.activeCamera = camera;
     this.pointerVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerVec, camera);
 
     if (this.activeBooth === 'shooting') {
+      // Check clickable BAŞLA · 45s brass button
+      const startHits = this.raycaster.intersectObject(this.shootStartHitMesh, false);
+      if (startHits.length > 0) {
+        this.startShootingRound();
+        return true;
+      }
+
       const activeHitMeshes = this.targets.filter((t) => t.alive).map((t) => t.hitMesh);
       const hits = this.raycaster.intersectObjects(activeHitMeshes, false);
       if (hits.length === 0) {
@@ -612,8 +1062,13 @@ export class Fairground3DManager {
       const target = this.targets.find((t) => t.hitMesh === hits[0].object);
       if (!target || !target.alive) return false;
 
+      // Auto-start 45s timed round on first target hit!
+      if (this.shootRoundState !== 'active') {
+        this.startShootingRound();
+      }
+
       target.alive = false;
-      target.respawnTimer = target.kind === 'star' ? 3.8 : 2.6;
+      target.respawnTimer = target.kind === 'star' ? 3.2 : 2.1;
       this.shootStreak += 1;
       const bonus = this.shootStreak >= 3 ? 1 : 0;
       const earnedTickets = target.tickets + bonus;
@@ -626,48 +1081,52 @@ export class Fairground3DManager {
       this.awardTickets(earnedTickets, 'shooting');
       this.refreshBoothSign('shooting');
       this.setStatus(
-        `İsabet! +${target.points} puan (+${earnedTickets} bilet) · Seri: ${this.shootStreak}`
+        `İsabet! +${target.points}p · ${Math.ceil(this.shootTimeLeft)}s · Puan: ${this.shootScore} · Seri: ${this.shootStreak}`
       );
       return true;
     }
 
-    // Ring Toss: toss parabolic 3D brass ring toward clicked bottle or table point
-    const bottleMeshes = this.bottles.map((b) => b.hitMesh);
-    const hits = this.raycaster.intersectObjects(bottleMeshes, false);
-    let targetBottle: GlassBottle | null = null;
-    const endLocal = new THREE.Vector3(0, 1.06, 0);
-
-    if (hits.length > 0) {
-      targetBottle = this.bottles.find((b) => b.hitMesh === hits[0].object) ?? null;
-      if (targetBottle) {
-        // Skill chance slightly favors direct hits on closer bottles
-        const accuracy = Math.max(0.45, 0.85 - (0.45 - targetBottle.localPos.z) * 0.25);
-        const landed = Math.random() < accuracy;
-        if (landed) {
-          endLocal.set(targetBottle.localPos.x, 1.15, targetBottle.localPos.z);
-        } else {
-          endLocal.set(
-            targetBottle.localPos.x + (Math.random() > 0.5 ? 0.22 : -0.22),
-            1.045,
-            targetBottle.localPos.z + (Math.random() - 0.5) * 0.22
-          );
-          targetBottle.wobble = 0.7;
-          targetBottle = null;
-        }
-      }
-    } else if (this.raycaster.ray.intersectPlane(this.bottleHitPlane, this.hitPoint)) {
-      endLocal.set(
-        THREE.MathUtils.clamp(this.hitPoint.x - this.ringTossGroup.position.x, -1.35, 1.35),
-        1.045,
-        THREE.MathUtils.clamp(this.hitPoint.z - this.ringTossGroup.position.z, -0.75, 0.75)
-      );
-    }
-
-    this.spawnRingToss(endLocal, targetBottle);
+    // Ring Toss: start tactile hold -> drag to aim/power -> release to toss!
+    this.isDraggingRing = true;
+    this.dragStartNdc.set(ndcX, ndcY);
+    this.updateRingAimFromRay(ndcX, ndcY, camera);
+    this.setStatus(
+      this.aimLockedBottle
+        ? 'Kilitlendi! Bırak ve pirinç halkayı fırlat!'
+        : 'Sürükleyerek cam şişeye nişan al, bırakıp fırlat!'
+    );
     return true;
   }
 
-  private spawnRingToss(endLocal: THREE.Vector3, landedBottle: GlassBottle | null): void {
+  public handlePointerMove(ndcX: number, ndcY: number, camera: THREE.Camera): void {
+    if (this.activeBooth !== 'ringtoss' || !this.isDraggingRing) return;
+    this.activeCamera = camera;
+    this.updateRingAimFromRay(ndcX, ndcY, camera);
+  }
+
+  public handlePointerUp(ndcX: number, ndcY: number, camera: THREE.Camera): void {
+    if (this.activeBooth !== 'ringtoss' || !this.isDraggingRing) return;
+    this.activeCamera = camera;
+    this.updateRingAimFromRay(ndcX, ndcY, camera);
+    this.isDraggingRing = false;
+
+    const endLocal = this.aimEndLocal.clone();
+    const landedBottle = this.aimLockedBottle;
+    const arcHeight = this.aimArcHeight;
+    this.hideAimPreview();
+
+    if (landedBottle) {
+      this.spawnRingToss(
+        new THREE.Vector3(landedBottle.localPos.x, 1.15, landedBottle.localPos.z),
+        landedBottle,
+        arcHeight
+      );
+    } else {
+      this.spawnRingToss(endLocal, null, arcHeight);
+    }
+  }
+
+  private spawnRingToss(endLocal: THREE.Vector3, landedBottle: GlassBottle | null, arcHeight = 0.92): void {
     const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.115, 0.018, 8, 20));
     ringGeo.rotateX(Math.PI / 2);
     const ringMat = this.trackMat(
@@ -678,7 +1137,7 @@ export class Fairground3DManager {
       })
     );
     const mesh = new THREE.Mesh(ringGeo, ringMat);
-    const startLocal = new THREE.Vector3(0, 1.38, 1.95);
+    const startLocal = this.tossStartLocal.clone();
     mesh.position.copy(startLocal);
     mesh.castShadow = true;
     this.ringTossGroup.add(mesh);
@@ -688,8 +1147,8 @@ export class Fairground3DManager {
       startPos: startLocal,
       endPos: endLocal.clone(),
       elapsed: 0,
-      duration: 0.58,
-      arcHeight: 0.92,
+      duration: 0.56,
+      arcHeight,
       landedBottle,
       done: false,
       stayTimer: landedBottle ? 4.5 : 1.6,
@@ -699,6 +1158,36 @@ export class Fairground3DManager {
   public update(dtRaw: number, camera?: THREE.Camera): void {
     const dt = Math.min(0.05, Math.max(0.001, dtRaw));
     this.clockSec += dt;
+    if (camera) this.activeCamera = camera;
+
+    // 45-second timed shooting gallery countdown
+    if (this.shootRoundState === 'active') {
+      this.shootTimeLeft = Math.max(0, this.shootTimeLeft - dt);
+      const secNow = Math.ceil(this.shootTimeLeft);
+      if (this.shootTimeLeft <= 0) {
+        this.finishShootingRound();
+      } else if (secNow !== this.lastShootSecondShown) {
+        this.lastShootSecondShown = secNow;
+        this.refreshBoothSign('shooting');
+        if (this.activeBooth === 'shooting') {
+          this.setStatus(
+            `Hedef Atışı · ${secNow}s · Puan: ${this.shootScore} · Seri: ${this.shootStreak}`
+          );
+        }
+      }
+    }
+
+    // Gentle pulse on BAŞLA pad when idle/ended
+    if (this.shootStartMat) {
+      this.shootStartMat.emissiveIntensity =
+        this.shootRoundState === 'active' ? 0.18 : 0.45 + 0.35 * Math.sin(this.clockSec * 4.5);
+    }
+
+    // Pulse landing target ring while dragging Ring Toss
+    if (this.isDraggingRing && this.aimTargetRing?.visible) {
+      const s = 1 + 0.12 * Math.sin(this.clockSec * 9);
+      this.aimTargetRing.scale.setScalar(s);
+    }
 
     // Update animated shooting gallery targets
     for (const t of this.targets) {
@@ -788,8 +1277,8 @@ export class Fairground3DManager {
     const targetLook = new THREE.Vector3();
     if (this.activeBooth === 'shooting') {
       const p = this.shootingGroup.position;
-      targetPos.set(p.x, p.y + 1.62, p.z + 2.65);
-      targetLook.set(p.x, p.y + 1.56, p.z - 0.5);
+      targetPos.set(p.x + 0.18, p.y + 1.66, p.z + 2.88);
+      targetLook.set(p.x + 0.22, p.y + 1.56, p.z - 0.45);
     } else {
       const p = this.ringTossGroup.position;
       targetPos.set(p.x, p.y + 2.08, p.z + 2.85);
@@ -811,7 +1300,10 @@ export class Fairground3DManager {
   }
 
   public dispose(): void {
+    this.detachWindowListeners();
     this.shootSignTex?.dispose();
+    this.shootLbTex?.dispose();
+    this.shootStartTex?.dispose();
     this.tossSignTex?.dispose();
     for (const r of this.activeRings) {
       this.ringTossGroup.remove(r.mesh);

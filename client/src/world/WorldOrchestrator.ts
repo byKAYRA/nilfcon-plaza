@@ -307,6 +307,25 @@ export class WorldOrchestrator {
           });
         },
         onTakeoverRequest: () => this.requestDjTakeover(),
+        onCycleTrack: () => {
+          const tracks = ['nilfcon_synthwave', 'winter_lofi', 'bosphorus_disco', 'midnight_techno'];
+          const dj = useGameStore.getState().djState;
+          const idx = (tracks.indexOf(dj.trackId) + 1) % tracks.length;
+          this.ensureDjOrWarn(() => {
+            this.network.send({ type: 'dj_update', patch: { mode: 'preset', trackId: tracks[idx], isPlaying: true } });
+          });
+        },
+        onLowPassCycle: (hz) => {
+          this.ensureDjOrWarn(() => {
+            this.network.send({ type: 'dj_update', patch: { lowPassHz: hz } });
+          });
+        },
+        onHighPassCycle: (hz) => {
+          this.ensureDjOrWarn(() => {
+            this.network.send({ type: 'dj_update', patch: { highPassHz: hz } });
+          });
+        },
+        onReleaseBooth: () => this.leaveActiveMode(),
       },
       this.sound
     );
@@ -1026,7 +1045,8 @@ export class WorldOrchestrator {
     } else {
       this.cameraStudio.setMode(mode, tripodId ?? store.activeTripodId ?? undefined);
     }
-    this.localAvatar.group.visible = mode !== 'handheld_pov' && store.active3DGame !== 'gokart';
+    this.localAvatar.group.visible =
+      mode !== 'handheld_pov' && mode !== 'first_person' && store.active3DGame !== 'gokart';
     if (mode === 'handheld_pov' || mode === 'handheld_vlog') {
       this.localAvatar.setEquippedItem('el_kamerasi');
     }
@@ -1149,12 +1169,24 @@ export class WorldOrchestrator {
         const dataUrl = this.cameraStudio.captureGroupPhoto(photoPlayers, snap.turkeyClockText);
         if (dataUrl) {
           store.setLastGroupPhotoUrl(dataUrl);
-          // Pin thumbnail to the 3D Memory Photo Board!
-          this.network.send({
-            type: 'memory_photo_pin',
-            dataUrl: dataUrl.slice(0, 410_000),
-            caption: `NilfCon • ${snap.turkeyClockText}`,
-          });
+          // Re-encode clean 320x200 JPEG thumbnail (never slice raw PNG base64!)
+          const img = new Image();
+          img.onload = () => {
+            const c = document.createElement('canvas');
+            c.width = 320;
+            c.height = 200;
+            const ctx = c.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, c.width, c.height);
+              const thumb = c.toDataURL('image/jpeg', 0.82);
+              this.network.send({
+                type: 'memory_photo_pin',
+                dataUrl: thumb,
+                caption: `NilfCon • ${snap.turkeyClockText}`,
+              });
+            }
+          };
+          img.src = dataUrl;
           this.recordPassport('photo');
           store.showToast('Toplu Fotoğraf indirildi ve 3D Anı Panosuna asıldı!', 4000);
         }
@@ -1225,6 +1257,31 @@ export class WorldOrchestrator {
     this.network.send({ type: 'game_action', gameType, tableId, payload });
   }
 
+  private findBest3DAnchor(): string | null {
+    const camDir = new THREE.Vector3();
+    this.engine.camera.getWorldDirection(camDir);
+    let bestId: string | null = null;
+    let bestScore = Infinity;
+
+    for (const a of this.currentAnchors) {
+      const dx = a.position.x - this.playerPos.x;
+      const dz = a.position.z - this.playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      const maxR = a.id.startsWith('kart_car_') ? 5.8 : 4.8;
+      if (dist > maxR) continue;
+      // Favor anchor player is actually looking at
+      const toX = dx / Math.max(0.01, dist);
+      const toZ = dz / Math.max(0.01, dist);
+      const dot = camDir.x * toX + camDir.z * toZ;
+      const score = dist - dot * 1.4;
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = a.id;
+      }
+    }
+    return bestId;
+  }
+
   public interact(): void {
     this.sound.unlock();
     if (this.activeTableKind) {
@@ -1235,8 +1292,9 @@ export class WorldOrchestrator {
       this.sittingBenchId = null;
       return;
     }
-    if (this.closestAnchorId) {
-      this.interactByAnchorId(this.closestAnchorId);
+    const targetId = this.closestAnchorId ?? this.findBest3DAnchor();
+    if (targetId) {
+      this.interactByAnchorId(targetId);
       return;
     }
     if (this.activeScooterId) {
@@ -1249,7 +1307,18 @@ export class WorldOrchestrator {
   private interactByAnchorId(id: string): void {
     const store = useGameStore.getState();
     this.sound.unlock();
-    if (document.pointerLockElement) document.exitPointerLock();
+
+    // Only exit Pointer Lock when entering a cursor-based 3D table/booth/DJ desk or modal!
+    const needsCursor =
+      id.startsWith('kahve_') ||
+      id.startsWith('arcade_') ||
+      id.startsWith('fair_') ||
+      id === 'dj_deck' ||
+      id === 'wish_lantern' ||
+      id === 'scoreboard';
+    if (needsCursor && document.pointerLockElement) {
+      document.exitPointerLock();
+    }
 
     if (id.startsWith('kart_car_')) {
       this.enter3DGame('gokart', true);
@@ -1362,12 +1431,20 @@ export class WorldOrchestrator {
     }
     if (prop.kind === 'firepit') {
       this.props.triggerFireWarmBurst(prop.id);
+      const seat = this.props.getFirepitSeat(prop.id);
+      if (seat) {
+        this.playerPos.set(seat.position.x, seat.position.y - 0.04, seat.position.z);
+        this.playerRotY = seat.rotationY;
+        this.sittingBenchId = prop.id;
+        this.animState = 'sit';
+      } else {
+        this.triggerTimedAnim('emote_cheer', 2.0);
+      }
       this.frozenUntilMs = 0;
       this.localAvatar.setFrozen(false);
-      this.triggerTimedAnim('emote_cheer', 2.0);
       this.sound.playSparkler();
       this.recordPassport('firepit');
-      store.showToast('Ateş başında ısındın! Donma etkisi kalktı.');
+      store.showToast('Ateş başına oturdun, için ısınıyor!');
       return;
     }
     if (prop.itemId) {
@@ -1458,6 +1535,12 @@ export class WorldOrchestrator {
       this.fairground3D.leaveBooth();
     } else if (this.activeTableKind === 'dj_deck') {
       this.network.send({ type: 'dj_release' });
+      // Immediately clear DJ & dance animations so walking never stays stuck dancing!
+      this.isDjActiveLocal = false;
+      this.activeDance = null;
+      this.animState = 'idle';
+      this.localAvatar.setDjMode(false);
+      this.localAvatar.setDanceStyle(null);
     }
     this.activeTableKind = null;
     this.activeTableGameType = null;
@@ -1733,6 +1816,10 @@ export class WorldOrchestrator {
       store.setDirectorOpen(!store.directorOpen);
     } else if (code === 'KeyP') {
       this.triggerGroupPhoto();
+    } else if (code === 'KeyV' && !e.repeat) {
+      const next: CameraMode = store.cameraMode === 'first_person' ? 'third_person' : 'first_person';
+      this.setCameraMode(next);
+      store.showToast(next === 'first_person' ? 'Birinci Şahıs (FPS) Kamera' : 'Üçüncü Şahıs Kamera');
     } else if (code === 'KeyB' && !e.repeat) {
       if (document.pointerLockElement) document.exitPointerLock();
       window.dispatchEvent(new CustomEvent('nilfcon:open-emotes'));
@@ -1771,14 +1858,26 @@ export class WorldOrchestrator {
       return;
     }
 
-    // Clicking on the 3D DJ deck even while walking near it triggers it directly!
-    if (owner === 'world' && this.djDeck.handlePointerDown(ndc.x, ndc.y, this.engine.camera)) {
+    // FPS Snowball Arena: Left-Click charges & releases snowball (no button needed!)
+    if (owner === 'snowball' && e.button === 0) {
+      if (!detectIsMobile() && document.pointerLockElement !== this.engine.getCanvas()) {
+        this.engine.getCanvas().requestPointerLock?.();
+      }
+      this.snowball?.startCharge();
       return;
     }
 
-    // Request Pointer Lock on desktop left-click in world mode
-    if (owner === 'world' && e.button === 0 && e.pointerType === 'mouse' && !detectIsMobile()) {
-      if (document.pointerLockElement !== this.engine.getCanvas()) {
+    // Left-click in world mode: direct DJ deck click OR interact with highlighted 3D object OR lock mouse
+    if (owner === 'world' && e.button === 0) {
+      if (this.djDeck.handlePointerDown(ndc.x, ndc.y, this.engine.camera)) {
+        return;
+      }
+      const targetId = this.closestAnchorId ?? this.findBest3DAnchor();
+      if (this.pointerLocked && targetId) {
+        this.interactByAnchorId(targetId);
+        return;
+      }
+      if (e.pointerType === 'mouse' && !detectIsMobile() && document.pointerLockElement !== this.engine.getCanvas()) {
         this.engine.getCanvas().requestPointerLock?.();
       }
     }
@@ -1796,6 +1895,13 @@ export class WorldOrchestrator {
       const ny = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
       if (this.activeTableKind === 'kahvehane') this.kahvehane3D.handlePointerMove(nx, ny, this.engine.camera);
       if (this.activeTableKind === 'arcade') this.arcade3D.handlePointerMove(nx, ny, this.engine.camera);
+      return;
+    }
+    if (owner === 'fairground') {
+      const rect = this.engine.getCanvas().getBoundingClientRect();
+      const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      const ny = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      this.fairground3D.handlePointerMove(nx, ny, this.engine.camera);
       return;
     }
     if (owner === 'dj_deck') {
@@ -1828,7 +1934,11 @@ export class WorldOrchestrator {
     const nx = ((cx - rect.left) / Math.max(1, rect.width)) * 2 - 1;
     const ny = -((cy - rect.top) / Math.max(1, rect.height)) * 2 + 1;
     this.kahvehane3D.handlePointerUp(nx, ny, this.engine.camera);
+    this.fairground3D.handlePointerUp(nx, ny, this.engine.camera);
     this.djDeck.handlePointerUp();
+    if (this.getInputOwner() === 'snowball') {
+      this.snowball?.releaseCharge();
+    }
   }
 
   private handleWheel(e: WheelEvent): void {
@@ -1958,7 +2068,8 @@ export class WorldOrchestrator {
         this.localAvatar.update(dt, nowPerf * 0.001, 0);
         this.localNametag.update(dt);
       } else {
-        this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov';
+        const isFP = store.cameraMode === 'first_person' || store.cameraMode === 'handheld_pov' || active3D === 'snowball';
+        this.localAvatar.group.visible = !isFP;
         this.updateLocalPlayer(dt, nowPerf, serverNowMs);
         if (active3D === 'snowball' && this.snowball) {
           this.snowball.update(
@@ -1966,7 +2077,8 @@ export class WorldOrchestrator {
             serverNowMs,
             { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
             this.lookYaw,
-            Math.max(-0.2, 0.28 - this.lookPitch * 0.65)
+            Math.max(-0.25, 0.28 - this.lookPitch * 0.65),
+            this.engine.camera
           );
           if (emitHud) {
             const sbSnap = this.snowball.getHudSnapshot();
@@ -1975,10 +2087,20 @@ export class WorldOrchestrator {
         }
       }
 
-      // Camera positioning
-      const camMode = store.cameraMode;
+      // Camera positioning (Snowball forces FPS view automatically!)
+      const camMode = active3D === 'snowball' ? 'first_person' : store.cameraMode;
       if (camMode === 'third_person' && active3D === 'gokart' && this.goKart) {
         this.goKart.updateCamera(this.engine.camera, dt);
+      } else if (camMode === 'first_person') {
+        this.cameraStudio.setMode('first_person');
+        this.cameraStudio.update(
+          dt,
+          this.elapsedTime,
+          { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+          this.playerRotY,
+          this.lookYaw,
+          this.lookPitch
+        );
       } else if (camMode === 'third_person') {
         const shake = active3D === 'boxing' && this.boxing ? this.boxing.getCameraShakeOffset() : null;
         const targetX = this.playerPos.x + (shake ? shake.x : 0);
@@ -2010,7 +2132,7 @@ export class WorldOrchestrator {
       if (showLabels) {
         const rect = this.engine.getCanvas().getBoundingClientRect();
         this.labels.update(this.engine.camera, this.playerPos, rect.width, rect.height);
-        this.closestAnchorId = this.labels.getClosestId();
+        this.closestAnchorId = this.findBest3DAnchor() ?? this.labels.getClosestId();
       }
     }
 

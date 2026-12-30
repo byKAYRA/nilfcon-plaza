@@ -34,7 +34,7 @@ export type QualityPreset = 'ultra' | 'high' | 'balanced' | 'performance';
 
 export type LensFilter = 'natural' | 'cinema' | 'vhs' | 'night';
 
-export type CameraMode = 'third_person' | 'handheld_pov' | 'handheld_vlog' | 'tripod_fixed';
+export type CameraMode = 'third_person' | 'first_person' | 'handheld_pov' | 'handheld_vlog' | 'tripod_fixed';
 
 export type PetType = 'none' | 'tekir' | 'sarman' | 'golden' | 'husky' | 'fox' | 'penguin';
 

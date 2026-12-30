@@ -38,6 +38,10 @@ export interface GroupPhotoOptions {
 
 const MAX_TRIPOD_CAMERAS = 6;
 const DEFAULT_BASE_FOV = 54;
+const FIRST_PERSON_FOV = 64;
+const FIRST_PERSON_EYE_HEIGHT = 1.54;
+const FIRST_PERSON_FORWARD_OFFSET = 0.54;
+const FIRST_PERSON_NEAR = 0.08;
 
 const MIME_CANDIDATES: ReadonlyArray<Omit<MimeSupportInfo, 'supported'>> = [
   { mimeType: 'video/mp4;codecs=avc1,mp4a.40.2', extension: '.mp4', label: 'MP4 (H.264)' },
@@ -241,6 +245,11 @@ export class CameraStudioSystem {
   private stopResolver: ((clip: RecordedClip | null) => void) | null = null;
 
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly baseNear: number;
+  private readonly prevPlayerPos = new THREE.Vector3();
+  private hasPrevPlayerPos = false;
+  private walkBobPhase = 0;
+  private walkBobAmount = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -253,6 +262,7 @@ export class CameraStudioSystem {
     this.getCanvas = getCanvas;
     this.getAudioStream = getAudioStream;
     this.mimeInfo = detectMimeSupport();
+    this.baseNear = mainCamera.near;
   }
 
   syncCameras(cameras: PlacedCamera[]): void {
@@ -308,11 +318,36 @@ export class CameraStudioSystem {
       if (!this.activeTripodId) {
         this.mode = 'third_person';
       }
-    } else if (mode === 'third_person') {
-      if (Math.abs(this.mainCamera.fov - DEFAULT_BASE_FOV) > 0.01) {
-        this.mainCamera.fov = DEFAULT_BASE_FOV;
-        this.mainCamera.updateProjectionMatrix();
+    }
+
+    let projDirty = false;
+    if (this.mode === 'first_person') {
+      this.hasPrevPlayerPos = false;
+      this.walkBobAmount = 0;
+      const targetNear = Math.min(this.baseNear, FIRST_PERSON_NEAR);
+      if (Math.abs(this.mainCamera.near - targetNear) > 0.001) {
+        this.mainCamera.near = targetNear;
+        projDirty = true;
       }
+      const targetFov = this.zoomFov === 50 ? FIRST_PERSON_FOV : this.zoomFov;
+      if (Math.abs(this.mainCamera.fov - targetFov) > 0.01) {
+        this.mainCamera.fov = targetFov;
+        projDirty = true;
+      }
+    } else {
+      this.hasPrevPlayerPos = false;
+      if (Math.abs(this.mainCamera.near - this.baseNear) > 0.001) {
+        this.mainCamera.near = this.baseNear;
+        projDirty = true;
+      }
+      if (this.mode === 'third_person' && Math.abs(this.mainCamera.fov - DEFAULT_BASE_FOV) > 0.01) {
+        this.mainCamera.fov = DEFAULT_BASE_FOV;
+        projDirty = true;
+      }
+    }
+
+    if (projDirty) {
+      this.mainCamera.updateProjectionMatrix();
     }
   }
 
@@ -377,6 +412,48 @@ export class CameraStudioSystem {
 
     const clampedDt = Math.min(Math.max(dt, 0), 0.1);
     const fovLerp = 1 - Math.exp(-10 * clampedDt);
+
+    if (this.mode === 'first_person') {
+      let horizSpeed = 0;
+      if (this.hasPrevPlayerPos && clampedDt > 0.0001) {
+        const dx = playerPos.x - this.prevPlayerPos.x;
+        const dz = playerPos.z - this.prevPlayerPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 2.5) {
+          horizSpeed = Math.min(12, dist / clampedDt);
+        }
+      }
+      this.prevPlayerPos.set(playerPos.x, playerPos.y, playerPos.z);
+      this.hasPrevPlayerPos = true;
+
+      const targetBobAmp = Math.min(1, horizSpeed / 4.2);
+      const bobLerp = 1 - Math.exp(-10 * clampedDt);
+      this.walkBobAmount += (targetBobAmp - this.walkBobAmount) * bobLerp;
+      this.walkBobPhase += clampedDt * (horizSpeed > 0.18 ? 9.4 : 1.8);
+
+      const walkBobY = Math.sin(this.walkBobPhase) * 0.036 * this.walkBobAmount;
+      const idleBreathY = Math.sin(time * 2.0) * 0.008 * (1 - this.walkBobAmount);
+      const bobY = walkBobY + idleBreathY;
+      const swayX = Math.cos(this.walkBobPhase * 0.5) * 0.016 * this.walkBobAmount;
+      const roll = Math.cos(this.walkBobPhase * 0.5) * 0.0045 * this.walkBobAmount;
+
+      const sinY = Math.sin(lookYaw);
+      const cosY = Math.cos(lookYaw);
+      this.mainCamera.position.set(
+        playerPos.x + sinY * FIRST_PERSON_FORWARD_OFFSET - cosY * swayX,
+        playerPos.y + FIRST_PERSON_EYE_HEIGHT + bobY,
+        playerPos.z + cosY * FIRST_PERSON_FORWARD_OFFSET + sinY * swayX
+      );
+      this.euler.set(-lookPitch, lookYaw + Math.PI, roll, 'YXZ');
+      this.mainCamera.quaternion.setFromEuler(this.euler);
+
+      const targetFov = this.zoomFov === 50 ? FIRST_PERSON_FOV : this.zoomFov;
+      if (Math.abs(this.mainCamera.fov - targetFov) > 0.01) {
+        this.mainCamera.fov += (targetFov - this.mainCamera.fov) * fovLerp;
+        this.mainCamera.updateProjectionMatrix();
+      }
+      return;
+    }
 
     if (this.mode === 'handheld_pov') {
       // Organic breathing/walking sway for realistic handheld camcorder feel.

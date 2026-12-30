@@ -116,19 +116,20 @@ export interface AirHockeyState {
 
 export const FB_WIDTH = 920;
 export const FB_HEIGHT = 560;
-export const FB_GOAL_HEIGHT = 188;
+export const FB_GOAL_HEIGHT = 236;
 export const FB_BALL_RADIUS = 13;
 export const FB_WIN_SCORE = 5;
 export const FB_PRACTICE_WALL_X = FB_WIDTH - 34;
 export const FB_TARGET_HALF_H = 74;
 
-const FB_MAX_BALL_SPEED = 1450;
-const FB_FRICTION_PER_SEC = 0.36;
-const FB_WALL_RESTITUTION = 0.86;
+const FB_MAX_BALL_SPEED = 1420;
+const FB_FRICTION_PER_SEC = 0.32;
+const FB_WALL_RESTITUTION = 0.80;
 const FB_GOAL_PAUSE_SEC = 1.25;
 const FB_FIGURE_HALF_W = 9;
 const FB_FIGURE_HALF_H = 19;
-const FB_SLIDE_SPEED = 1640; // 2.4x faster, super snappy rod response!
+const FB_SLIDE_SPEED = 1640; // snappy, zero-lag rod response
+const FB_ROD_DEADZONE = 0.8; // dampens micro pointer jitter
 const FB_SPIN_DURATION = 0.18;
 
 export type FoosballRodRole = 'gk' | 'def' | 'mid' | 'fwd';
@@ -807,8 +808,11 @@ export class ArcadeServer implements IGameModule {
       }
       const targetRods = resolveOwnedRods(payload.rodIndex ?? payload.rodGroup);
       for (const rod of targetRods) {
-        const val = normalized ? rawOffset * rod.maxOffset : rawOffset;
-        rod.targetOffsetY = clamp(val, -rod.maxOffset, rod.maxOffset);
+        const val = normalized ? clamp(rawOffset, -1, 1) * rod.maxOffset : rawOffset;
+        const clampedVal = clamp(val, -rod.maxOffset, rod.maxOffset);
+        if (Math.abs(clampedVal - rod.targetOffsetY) >= FB_ROD_DEADZONE) {
+          rod.targetOffsetY = clampedVal;
+        }
       }
       return { ok: true };
     }
@@ -1005,25 +1009,55 @@ export class ArcadeServer implements IGameModule {
   // ─── AIR HOCKEY PHYSICS ──────────────────────────────────────────────────
 
   private stepAirHockey(table: AirHockeyTable, dt: number): void {
-    // Smoothly track paddles to their targets (no AI paddle — only real player seats!)
+    // Sanitize puck against any NaN/Infinity velocity or position
+    const r = AH_PUCK_RADIUS;
+    if (
+      !Number.isFinite(table.puck.x) ||
+      !Number.isFinite(table.puck.y) ||
+      !Number.isFinite(table.puck.vx) ||
+      !Number.isFinite(table.puck.vy)
+    ) {
+      table.puck.x = AH_WIDTH / 2;
+      table.puck.y = AH_HEIGHT / 2;
+      table.puck.vx = 0;
+      table.puck.vy = 0;
+    }
+
+    // Smoothly track paddles to their targets with strict player-half clamping & deadzone
     const activePaddleCount = table.mode === 'solo_practice' ? 1 : 2;
+    const minPX = AH_MALLET_RADIUS + 4;
+    const maxPX = AH_WIDTH - AH_MALLET_RADIUS - 4;
     for (let i = 0; i < activePaddleCount; i++) {
       const p = table.paddles[i];
+      const minPY = i === 0 ? AH_HEIGHT / 2 + AH_MALLET_RADIUS : AH_MALLET_RADIUS + 4;
+      const maxPY = i === 0 ? AH_HEIGHT - AH_MALLET_RADIUS - 4 : AH_HEIGHT / 2 - AH_MALLET_RADIUS;
+
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+        p.x = AH_WIDTH / 2;
+        p.y = i === 0 ? AH_HEIGHT - 120 : 120;
+        p.vx = 0;
+        p.vy = 0;
+      }
+      p.targetX = clamp(p.targetX, minPX, maxPX);
+      p.targetY = clamp(p.targetY, minPY, maxPY);
+
       const dx = p.targetX - p.x;
       const dy = p.targetY - p.y;
       const dist = Math.hypot(dx, dy);
       const maxStep = AH_MAX_MALLET_SPEED * dt;
-      if (dist > 0.001) {
+      if (dist > 0.65) {
         const move = Math.min(dist, maxStep);
         const nx = (dx / dist) * move;
         const ny = (dy / dist) * move;
-        p.vx = nx / dt;
-        p.vy = ny / dt;
-        p.x += nx;
-        p.y += ny;
+        p.vx = clamp(nx / dt, -AH_MAX_MALLET_SPEED, AH_MAX_MALLET_SPEED);
+        p.vy = clamp(ny / dt, -AH_MAX_MALLET_SPEED, AH_MAX_MALLET_SPEED);
+        p.x = clamp(p.x + nx, minPX, maxPX);
+        p.y = clamp(p.y + ny, minPY, maxPY);
       } else {
-        p.vx *= 0.5;
-        p.vy *= 0.5;
+        p.x = p.targetX;
+        p.y = p.targetY;
+        p.vx = 0;
+        p.vy = 0;
       }
     }
 
@@ -1046,9 +1080,25 @@ export class ArcadeServer implements IGameModule {
     puck.vx *= drag;
     puck.vy *= drag;
 
-    const r = AH_PUCK_RADIUS;
     const goalMinX = (AH_WIDTH - AH_GOAL_WIDTH) / 2;
     const goalMaxX = (AH_WIDTH + AH_GOAL_WIDTH) / 2;
+
+    // Rounded corner kick-out bumpers so the puck never sticks in corners
+    const ahCorner = 48;
+    const minCornerY = table.mode === 'solo_practice' ? AH_PRACTICE_WALL_Y : 0;
+    if (puck.x < ahCorner && puck.y < minCornerY + ahCorner && puck.x + (puck.y - minCornerY) < ahCorner) {
+      puck.vx = Math.max(puck.vx, 120);
+      puck.vy = Math.max(puck.vy, 120);
+    } else if (puck.x > AH_WIDTH - ahCorner && puck.y < minCornerY + ahCorner && (AH_WIDTH - puck.x) + (puck.y - minCornerY) < ahCorner) {
+      puck.vx = Math.min(puck.vx, -120);
+      puck.vy = Math.max(puck.vy, 120);
+    } else if (puck.x < ahCorner && puck.y > AH_HEIGHT - ahCorner && puck.x + (AH_HEIGHT - puck.y) < ahCorner) {
+      puck.vx = Math.max(puck.vx, 120);
+      puck.vy = Math.min(puck.vy, -120);
+    } else if (puck.x > AH_WIDTH - ahCorner && puck.y > AH_HEIGHT - ahCorner && (AH_WIDTH - puck.x) + (AH_HEIGHT - puck.y) < ahCorner) {
+      puck.vx = Math.min(puck.vx, -120);
+      puck.vy = Math.min(puck.vy, -120);
+    }
 
     // Side walls
     if (puck.x - r < 0) {
@@ -1155,7 +1205,25 @@ export class ArcadeServer implements IGameModule {
       }
     }
 
-    // Clamp max puck speed
+    // Re-clamp puck strictly inside side walls so mallet overlap can never push puck out of bounds
+    if (puck.x < r) {
+      puck.x = r;
+      if (puck.vx < 0) puck.vx = Math.abs(puck.vx) * 0.7;
+    } else if (puck.x > AH_WIDTH - r) {
+      puck.x = AH_WIDTH - r;
+      if (puck.vx > 0) puck.vx = -Math.abs(puck.vx) * 0.7;
+    }
+    const minYBound = table.mode === 'solo_practice' ? AH_PRACTICE_WALL_Y + r : r;
+    const inGoalX = puck.x > goalMinX + r * 0.25 && puck.x < goalMaxX - r * 0.25;
+    if (!inGoalX) {
+      puck.y = clamp(puck.y, minYBound, AH_HEIGHT - r);
+    }
+
+    // Clamp max puck speed & guard NaN
+    if (!Number.isFinite(puck.vx) || !Number.isFinite(puck.vy)) {
+      puck.vx = 0;
+      puck.vy = 0;
+    }
     const speed = Math.hypot(puck.vx, puck.vy);
     if (speed > AH_MAX_PUCK_SPEED) {
       const scale = AH_MAX_PUCK_SPEED / speed;
@@ -1197,30 +1265,45 @@ export class ArcadeServer implements IGameModule {
   // ─── FOOSBALL PHYSICS ────────────────────────────────────────────────────
 
   private stepFoosball(table: FoosballTable, dt: number): void {
-    // Advance rods (lateral slide + spin kick animation)
+    // Advance rods with direct 1:1 clamped mapping & deadzone dampening (zero jitter/flipping)
     for (const rod of table.rods) {
       if (!rod.active) continue;
 
+      rod.targetOffsetY = clamp(rod.targetOffsetY, -rod.maxOffset, rod.maxOffset);
       const diff = rod.targetOffsetY - rod.offsetY;
       const maxStep = FB_SLIDE_SPEED * dt;
-      if (Math.abs(diff) > 0.01) {
+      if (Math.abs(diff) > FB_ROD_DEADZONE) {
         const move = clamp(diff, -maxStep, maxStep);
-        rod.vy = move / dt;
-        rod.offsetY += move;
+        rod.vy = clamp(move / dt, -FB_SLIDE_SPEED, FB_SLIDE_SPEED);
+        rod.offsetY = clamp(rod.offsetY + move, -rod.maxOffset, rod.maxOffset);
       } else {
+        rod.offsetY = rod.targetOffsetY;
         rod.vy = 0;
       }
 
       if (rod.kickTimer > 0) {
         rod.kickTimer = Math.max(0, rod.kickTimer - dt);
-        rod.spinAngle += rod.spinVel * dt;
+        rod.spinAngle = clamp(rod.spinAngle + rod.spinVel * dt, -Math.PI * 1.15, Math.PI * 1.15);
         if (rod.kickTimer === 0) {
           rod.spinVel = 0;
           rod.spinAngle = 0;
         }
       } else {
-        rod.spinAngle *= 0.82;
+        rod.spinAngle = Math.abs(rod.spinAngle) < 0.01 ? 0 : rod.spinAngle * 0.8;
       }
+    }
+
+    // Guard ball against NaN/Infinity
+    if (
+      !Number.isFinite(table.ball.x) ||
+      !Number.isFinite(table.ball.y) ||
+      !Number.isFinite(table.ball.vx) ||
+      !Number.isFinite(table.ball.vy)
+    ) {
+      table.ball.x = FB_WIDTH / 2;
+      table.ball.y = FB_HEIGHT / 2;
+      table.ball.vx = 0;
+      table.ball.vy = 0;
     }
 
     if (table.goalPauseSec > 0) {
@@ -1383,7 +1466,11 @@ export class ArcadeServer implements IGameModule {
       }
     }
 
-    // Speed clamp
+    // Speed clamp & NaN safety
+    if (!Number.isFinite(ball.vx) || !Number.isFinite(ball.vy)) {
+      ball.vx = 0;
+      ball.vy = 0;
+    }
     const speed = Math.hypot(ball.vx, ball.vy);
     if (speed > FB_MAX_BALL_SPEED) {
       const s = FB_MAX_BALL_SPEED / speed;

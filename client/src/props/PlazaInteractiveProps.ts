@@ -38,6 +38,11 @@ export interface WorldAnchor {
   kind: string;
 }
 
+interface FirePitSeatRecord {
+  position: Vec3;
+  rotationY: number;
+}
+
 interface FirePitRecord {
   id: string;
   position: Vec3;
@@ -48,6 +53,8 @@ interface FirePitRecord {
   warmRingMat: THREE.MeshBasicMaterial;
   warmBurstTimer: number;
   warmBurstDuration: number;
+  seats: FirePitSeatRecord[];
+  nextSeatIndex: number;
 }
 
 export class PlazaInteractiveProps {
@@ -432,19 +439,66 @@ export class PlazaInteractiveProps {
         });
       }
 
-      // 4 cozy log stools around fire pit
-      for (let s = 0; s < 4; s++) {
-        const ang = (s / 4) * Math.PI * 2 + Math.PI * 0.25;
-        const sx = Math.cos(ang) * 2.35;
-        const sz = Math.sin(ang) * 2.35;
-        const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.42, 10), logMat);
-        stool.position.set(sx, 0.21, sz);
-        stool.castShadow = true;
-        stool.receiveShadow = true;
-        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.305, 0.305, 0.04, 10), stoolWoodMat);
-        top.position.set(sx, 0.425, sz);
-        top.receiveShadow = true;
-        pit.add(stool, top);
+      // 3 cozy wooden fireside sitting stools placed around each firepit facing inward
+      const stoolRadius = 2.28;
+      const seatColors = ['#C24136', '#2D5447', '#D4A259'];
+      const brassBandMat = PBRTextureFactory.createMaterial('brass', 1, 1, {
+        metalness: 0.78,
+        roughness: 0.32,
+      });
+      const seats: FirePitSeatRecord[] = [];
+      for (let s = 0; s < 3; s++) {
+        const ang = Math.PI * 0.18 + (s / 3) * Math.PI * 2;
+        const sx = Math.cos(ang) * stoolRadius;
+        const sz = Math.sin(ang) * stoolRadius;
+        const worldX = loc.x + sx;
+        const worldZ = loc.z + sz;
+        const seatRotY = Math.atan2(loc.x - worldX, loc.z - worldZ);
+
+        const stoolGroup = new THREE.Group();
+        stoolGroup.position.set(sx, 0, sz);
+        stoolGroup.rotation.y = Math.atan2(-sx, -sz);
+
+        const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.35, 0.38, 12), logMat);
+        stump.position.y = 0.19;
+        stump.castShadow = true;
+        stump.receiveShadow = true;
+
+        const brassBand = new THREE.Mesh(new THREE.TorusGeometry(0.335, 0.014, 8, 18), brassBandMat);
+        brassBand.rotation.x = Math.PI / 2;
+        brassBand.position.y = 0.28;
+
+        const woodCap = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.34, 0.06, 14), stoolWoodMat);
+        woodCap.position.y = 0.41;
+        woodCap.castShadow = true;
+        woodCap.receiveShadow = true;
+
+        const cushionMat = new THREE.MeshStandardMaterial({
+          color: seatColors[s % seatColors.length],
+          roughness: 0.88,
+          metalness: 0.02,
+        });
+        const cushion = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.325, 0.04, 14), cushionMat);
+        cushion.position.y = 0.46;
+        cushion.castShadow = true;
+        cushion.receiveShadow = true;
+
+        stoolGroup.add(stump, brassBand, woodCap, cushion);
+        pit.add(stoolGroup);
+
+        this.collision.addCircle({
+          id: `prop_firepit_${idx}_stool_${s}`,
+          x: worldX,
+          z: worldZ,
+          radius: 0.36,
+          maxY: 0.5,
+          walkable: true,
+        });
+
+        seats.push({
+          position: { x: worldX, y: 0.48, z: worldZ },
+          rotationY: seatRotY,
+        });
       }
 
       // Expanding warm pulse ring shown during triggerFireWarmBurst()
@@ -483,6 +537,8 @@ export class PlazaInteractiveProps {
         warmRingMat,
         warmBurstTimer: 0,
         warmBurstDuration: 1.35,
+        seats,
+        nextSeatIndex: 0,
       });
     });
   }
@@ -799,6 +855,14 @@ export class PlazaInteractiveProps {
     const b = this.benches.find((entry) => entry.id === id);
     if (!b) return null;
     return { position: { ...b.seatPosition }, rotationY: b.rotationY };
+  }
+
+  public getFirepitSeat(id: string): { position: Vec3; rotationY: number } | null {
+    const fp = this.firePits.find((entry) => entry.id === id);
+    if (!fp || fp.seats.length === 0) return null;
+    const seat = fp.seats[fp.nextSeatIndex % fp.seats.length];
+    fp.nextSeatIndex = (fp.nextSeatIndex + 1) % fp.seats.length;
+    return { position: { ...seat.position }, rotationY: seat.rotationY };
   }
 
   public getInteractables(pos: Vec3): PlazaInteractable[] {

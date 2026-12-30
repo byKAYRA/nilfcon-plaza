@@ -28,11 +28,11 @@ export const GOKART_TOTAL_LAPS = 3;
 export const GOKART_CHECKPOINT_COUNT = 6;
 export const GOKART_SEAT_GRACE_MS = 90_000;
 export const GOKART_LIGHTS_INTERVAL_MS = 900;
-export const GOKART_MIN_CHECKPOINT_MS = 1_200;
-export const GOKART_MIN_LAP_MS = 7_500;
-export const GOKART_CHECKPOINT_TOLERANCE_M = 15.0;
-export const GOKART_TRACK_CENTER = { x: -46, y: 0, z: 38 } as const;
-export const GOKART_TRACK_HALF_WIDTH = 3.55;
+export const GOKART_MIN_CHECKPOINT_MS = 900;
+export const GOKART_MIN_LAP_MS = 6_500;
+export const GOKART_CHECKPOINT_TOLERANCE_M = 24.0;
+export const GOKART_TRACK_CENTER = { x: -88, y: 0, z: 72 } as const;
+export const GOKART_TRACK_HALF_WIDTH = 5.1;
 export const GOKART_MAX_LEADERBOARD = 12;
 
 export const GOKART_LIVERY_COLORS: readonly string[] = [
@@ -117,43 +117,175 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-/**
- * Parametric centerline point matching client/src/world/VenueArchitectures.ts exactly.
- */
-function sampleTrackPoint(t: number): { x: number; z: number } {
-  const rx = 19.6 + Math.sin(t * 2) * 1.4;
-  const rz = 13.6 + Math.cos(t * 2) * 1.1;
-  const chicane = Math.sin(t * 4) * 0.95;
-  return {
-    x: GOKART_TRACK_CENTER.x + Math.cos(t) * rx,
-    z: GOKART_TRACK_CENTER.z + Math.sin(t) * (rz + chicane * 0.45),
-  };
+interface TrackPt {
+  x: number;
+  z: number;
 }
 
+/**
+ * Pure-TS centripetal Catmull-Rom closed loop + 6 Laplacian smoothing passes,
+ * matching client/src/world/VenueArchitectures.ts getGoKartTrackPoints(192) identically.
+ */
+function buildTrackSamples(sampleCount = 192): {
+  pts: TrackPt[];
+  cumArc: number[];
+  totalLen: number;
+} {
+  const cx = GOKART_TRACK_CENTER.x;
+  const cz = GOKART_TRACK_CENTER.z;
+  const ctrl: TrackPt[] = [
+    [0, -34],
+    [22, -34],
+    [44, -34],
+    [57, -23],
+    [54, -6],
+    [39, -2],
+    [32, 9],
+    [45, 19],
+    [56, 30],
+    [51, 45],
+    [30, 52],
+    [0, 52],
+    [-30, 52],
+    [-51, 43],
+    [-55, 24],
+    [-43, 10],
+    [-54, -7],
+    [-53, -24],
+    [-40, -34],
+    [-20, -34],
+  ].map(([dx, dz]) => ({ x: cx + dx, z: cz + dz }));
+
+  const nCtrl = ctrl.length;
+  const knotEps = 1e-4;
+  const evalSegment = (i: number, u: number): TrackPt => {
+    const p0 = ctrl[(i - 1 + nCtrl) % nCtrl];
+    const p1 = ctrl[i % nCtrl];
+    const p2 = ctrl[(i + 1) % nCtrl];
+    const p3 = ctrl[(i + 2) % nCtrl];
+
+    const dt0 = Math.max(knotEps, Math.sqrt(Math.hypot(p1.x - p0.x, p1.z - p0.z)));
+    const dt1 = Math.max(knotEps, Math.sqrt(Math.hypot(p2.x - p1.x, p2.z - p1.z)));
+    const dt2 = Math.max(knotEps, Math.sqrt(Math.hypot(p3.x - p2.x, p3.z - p2.z)));
+
+    const t0 = 0;
+    const t1 = t0 + dt0;
+    const t2 = t1 + dt1;
+    const t3 = t2 + dt2;
+    const t = t1 + u * (t2 - t1);
+
+    const lerp = (a: TrackPt, b: TrackPt, ta: number, tb: number): TrackPt => {
+      const denom = tb - ta || 1;
+      const w1 = (tb - t) / denom;
+      const w2 = (t - ta) / denom;
+      return { x: a.x * w1 + b.x * w2, z: a.z * w1 + b.z * w2 };
+    };
+
+    const a1 = lerp(p0, p1, t0, t1);
+    const a2 = lerp(p1, p2, t1, t2);
+    const a3 = lerp(p2, p3, t2, t3);
+    const b1 = lerp(a1, a2, t0, t2);
+    const b2 = lerp(a2, a3, t1, t3);
+    return lerp(b1, b2, t1, t2);
+  };
+
+  // Oversample then arc-length resample identically to THREE.CatmullRomCurve3.getSpacedPoints
+  const oversample = nCtrl * 32;
+  const raw: TrackPt[] = [];
+  const rawArc: number[] = [0];
+  let rawLen = 0;
+  for (let s = 0; s < oversample; s++) {
+    const f = (s / oversample) * nCtrl;
+    const seg = Math.floor(f);
+    const p = evalSegment(seg, f - seg);
+    if (s > 0) {
+      rawLen += Math.hypot(p.x - raw[s - 1].x, p.z - raw[s - 1].z);
+      rawArc.push(rawLen);
+    }
+    raw.push(p);
+  }
+  const closeLen = Math.hypot(raw[0].x - raw[oversample - 1].x, raw[0].z - raw[oversample - 1].z);
+  rawLen += closeLen;
+
+  let dense: TrackPt[] = [];
+  let ri = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const target = (i / sampleCount) * rawLen;
+    while (ri < oversample - 1 && rawArc[ri + 1] < target) ri++;
+    const a = raw[ri];
+    const b = raw[(ri + 1) % oversample];
+    const ta = rawArc[ri];
+    const tb = ri < oversample - 1 ? rawArc[ri + 1] : rawLen;
+    const frac = tb - ta > 1e-6 ? (target - ta) / (tb - ta) : 0;
+    dense.push({ x: a.x + (b.x - a.x) * frac, z: a.z + (b.z - a.z) * frac });
+  }
+
+  for (let pass = 0; pass < 6; pass++) {
+    dense = dense.map((p, i) => {
+      const prev = dense[(i - 1 + sampleCount) % sampleCount];
+      const next = dense[(i + 1) % sampleCount];
+      return {
+        x: prev.x * 0.25 + p.x * 0.5 + next.x * 0.25,
+        z: prev.z * 0.25 + p.z * 0.5 + next.z * 0.25,
+      };
+    });
+  }
+
+  const cumArc: number[] = [0];
+  let totalLen = 0;
+  for (let i = 1; i < sampleCount; i++) {
+    totalLen += Math.hypot(dense[i].x - dense[i - 1].x, dense[i].z - dense[i - 1].z);
+    cumArc.push(totalLen);
+  }
+  totalLen += Math.hypot(dense[0].x - dense[sampleCount - 1].x, dense[0].z - dense[sampleCount - 1].z);
+  return { pts: dense, cumArc, totalLen };
+}
+
+const F1_TRACK = buildTrackSamples(192);
+
 function buildCheckpointGates(): GoKartCheckpointGate[] {
+  const { pts, cumArc, totalLen } = F1_TRACK;
+  const n = pts.length;
   const gates: GoKartCheckpointGate[] = [];
-  const eps = 0.01;
   for (let i = 0; i < GOKART_CHECKPOINT_COUNT; i++) {
-    const t = (i / GOKART_CHECKPOINT_COUNT) * Math.PI * 2;
-    const p = sampleTrackPoint(t);
-    const prev = sampleTrackPoint(t - eps);
-    const next = sampleTrackPoint(t + eps);
-    const tx = next.x - prev.x;
-    const tz = next.z - prev.z;
-    const yaw = Math.atan2(tx, tz);
+    const targetArc = (i / GOKART_CHECKPOINT_COUNT) * totalLen;
+    let si = 0;
+    for (let j = 0; j < n; j++) {
+      if (cumArc[j] >= targetArc) {
+        si = j;
+        break;
+      }
+    }
+    const p = pts[si];
+    const prev = pts[(si - 1 + n) % n];
+    const next = pts[(si + 1) % n];
+    const yaw = Math.atan2(next.x - prev.x, next.z - prev.z);
     gates.push({ index: i, x: p.x, z: p.z, yaw });
   }
   return gates;
 }
 
 function getGridSpawn(seatIndex: number): { x: number; y: number; z: number; yaw: number } {
-  // Two-by-two staggered F1 grid slightly behind start line (t = 0).
+  const { pts, cumArc, totalLen } = F1_TRACK;
+  const n = pts.length;
+  // Two-by-two staggered F1 grid behind start/finish gantry by arc length
   const row = Math.floor(seatIndex / 2);
   const col = seatIndex % 2 === 0 ? -1 : 1;
-  const tBehind = -0.045 - row * 0.055;
-  const p = sampleTrackPoint(tBehind);
-  const prev = sampleTrackPoint(tBehind - 0.01);
-  const next = sampleTrackPoint(tBehind + 0.01);
+  const metersBehindStart = 3.6 + row * 3.8;
+  const targetArc = ((totalLen - metersBehindStart) % totalLen + totalLen) % totalLen;
+
+  let si = 0;
+  let bestDiff = Infinity;
+  for (let i = 0; i < n; i++) {
+    const d = Math.abs(cumArc[i] - targetArc);
+    if (d < bestDiff) {
+      bestDiff = d;
+      si = i;
+    }
+  }
+  const p = pts[si];
+  const prev = pts[(si - 1 + n) % n];
+  const next = pts[(si + 1) % n];
   const tx = next.x - prev.x;
   const tz = next.z - prev.z;
   const len = Math.hypot(tx, tz) || 1;
@@ -161,7 +293,7 @@ function getGridSpawn(seatIndex: number): { x: number; y: number; z: number; yaw
   const nz = tz / len;
   const perpX = -nz;
   const perpZ = nx;
-  const lateral = col * 1.45;
+  const lateral = col * 1.9;
   return {
     x: p.x + perpX * lateral,
     y: 0.09,
@@ -533,8 +665,8 @@ export class GoKartServer implements IGameModule {
         const y = Number(payload.y);
         const z = Number(payload.z);
         if (Number.isFinite(x) && Number.isFinite(z)) {
-          racer.x = clamp(x, GOKART_TRACK_CENTER.x - 32, GOKART_TRACK_CENTER.x + 32);
-          racer.z = clamp(z, GOKART_TRACK_CENTER.z - 26, GOKART_TRACK_CENTER.z + 26);
+          racer.x = clamp(x, GOKART_TRACK_CENTER.x - 70, GOKART_TRACK_CENTER.x + 70);
+          racer.z = clamp(z, GOKART_TRACK_CENTER.z - 64, GOKART_TRACK_CENTER.z + 64);
         }
         if (Number.isFinite(y)) racer.y = clamp(y, -1, 4);
         if (Number.isFinite(Number(payload.yaw))) racer.yaw = Number(payload.yaw);
@@ -565,11 +697,19 @@ export class GoKartServer implements IGameModule {
           return { ok: false, error: 'Geçersiz kontrol noktası.' };
         }
 
-        // Strict ordering validation prevents skipping or reversing laps
-        if (cpIndex !== racer.nextCheckpoint) {
+        // Generous ordering validation: exact expected checkpoint OR adjacent catch-up within valid lap progress
+        // (prevents false rejections due to latency/packet drop while still blocking reverse/lap-skip exploits!)
+        const expected = racer.nextCheckpoint;
+        const isExpected = cpIndex === expected;
+        const isNextAdjacent =
+          expected !== 0 && cpIndex === (expected + 1) % GOKART_CHECKPOINT_COUNT;
+        const isFinishCatchup =
+          cpIndex === 0 &&
+          racer.checkpointsPassedInLap >= GOKART_CHECKPOINT_COUNT - 1;
+        if (!isExpected && !isNextAdjacent && !isFinishCatchup) {
           return {
             ok: false,
-            error: `Sıra dışı kontrol noktası. Beklenen: ${racer.nextCheckpoint}, Gelen: ${cpIndex}`,
+            error: `Sıra dışı kontrol noktası. Beklenen: ${expected}, Gelen: ${cpIndex}`,
           };
         }
 
@@ -579,7 +719,7 @@ export class GoKartServer implements IGameModule {
           return { ok: false, error: 'Kontrol noktası çok hızlı geçildi.' };
         }
 
-        // Spatial proximity check (if position provided)
+        // Generous spatial proximity check (if position provided)
         const px = typeof payload.x === 'number' ? payload.x : racer.x;
         const pz = typeof payload.z === 'number' ? payload.z : racer.z;
         const gate = this.checkpoints[cpIndex];
@@ -591,11 +731,12 @@ export class GoKartServer implements IGameModule {
           };
         }
 
+        const advanceCount = isNextAdjacent ? 2 : 1;
         racer.lastCheckpointAtMs = nowMs;
-        racer.totalCheckpointsPassed += 1;
+        racer.totalCheckpointsPassed += advanceCount;
 
         if (cpIndex === 0) {
-          // Crossed start/finish line after hitting all 5 intermediate checkpoints!
+          // Crossed start/finish line after completing the lap checkpoints!
           const lapStart = racer.lapStartMs || table.raceStartMs;
           const lapTimeMs = nowMs - lapStart;
           if (lapTimeMs < GOKART_MIN_LAP_MS) {
@@ -650,7 +791,7 @@ export class GoKartServer implements IGameModule {
             racer.progress = 0;
           }
         } else {
-          racer.checkpointsPassedInLap += 1;
+          racer.checkpointsPassedInLap += advanceCount;
           racer.nextCheckpoint = (cpIndex + 1) % GOKART_CHECKPOINT_COUNT;
           racer.progress = cpIndex / GOKART_CHECKPOINT_COUNT;
         }

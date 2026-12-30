@@ -7,6 +7,8 @@ export const SNOWBALL_MAX_SPEED = 27;
 export const SNOWBALL_UPWARD_ARC = 0.24;
 export const SNOWBALL_CHARGE_TIME_SEC = 0.95;
 export const SNOWBALL_COOLDOWN_MS = 650;
+export const SNOWBALL_DODGE_DURATION_MS = 460;
+export const SNOWBALL_DODGE_COOLDOWN_MS = 900;
 export const SNOWBALL_ARC_SEGMENTS = 28;
 export const SNOWBALL_ARENA_CENTER: Vec3 = VENUES.snowball.center;
 
@@ -101,11 +103,17 @@ export interface SnowballHudSnapshot {
   practiceScore: number;
   practiceHits: number;
   isInsideArena: boolean;
+  isDodging?: boolean;
+  isCrouchShield?: boolean;
+  dodgeCooldownRatio?: number; // 0..1 (1 = ready)
+  hitMarkerActive?: boolean;
+  hitMarkerGolden?: boolean;
 }
 
 export interface SnowballControllerCallbacks {
   onThrow?: (payload: SnowballThrowPayload) => void;
   onTargetHit?: (targetId: string, point: Vec3, isGolden: boolean, points: number) => void;
+  onDodge?: () => void;
   onSplatSound?: () => void;
   onTargetSound?: (isGolden: boolean) => void;
 }
@@ -236,6 +244,22 @@ export class SnowballController {
   private localPracticeScore = 0;
   private localPracticeHits = 0;
   private isInsideArena = false;
+  private isDodging = false;
+  private isCrouchShield = false;
+  private dodgeEndsAtMs = 0;
+  private lastDodgeMs = 0;
+  private hitMarkerUntilMs = 0;
+  private hitMarkerGolden = false;
+  private cameraRef: THREE.Camera | null = null;
+  private readonly tmpForward = new THREE.Vector3();
+  private readonly tmpRight = new THREE.Vector3();
+  private readonly tmpUp = new THREE.Vector3();
+  private readonly tmpCamPos = new THREE.Vector3();
+  private lastPlayerPos = new THREE.Vector3(
+    SNOWBALL_ARENA_CENTER.x,
+    SNOWBALL_ARENA_CENTER.y,
+    SNOWBALL_ARENA_CENTER.z
+  );
   private lastOrigin = new THREE.Vector3(
     SNOWBALL_ARENA_CENTER.x,
     SNOWBALL_ARENA_CENTER.y + 1.35,
@@ -504,11 +528,35 @@ export class SnowballController {
     });
   }
 
+  public setCamera(camera: THREE.Camera | null): void {
+    this.cameraRef = camera;
+  }
+
   public startCharge(): void {
     const nowMs = Date.now();
     if (nowMs - this.lastThrowMs < SNOWBALL_COOLDOWN_MS) return;
     this.isCharging = true;
     this.charge = Math.max(0.08, this.charge);
+  }
+
+  public startDodge(): boolean {
+    const nowMs = Date.now();
+    this.isCrouchShield = true;
+    if (nowMs - this.lastDodgeMs < SNOWBALL_DODGE_COOLDOWN_MS) return false;
+    this.lastDodgeMs = nowMs;
+    this.dodgeEndsAtMs = nowMs + SNOWBALL_DODGE_DURATION_MS;
+    this.isDodging = true;
+    this.spawnSnowBurst(
+      { x: this.lastPlayerPos.x, y: Math.max(0.18, this.lastPlayerPos.y + 0.18), z: this.lastPlayerPos.z },
+      12,
+      false
+    );
+    this.callbacks.onDodge?.();
+    return true;
+  }
+
+  public endDodge(): void {
+    this.isCrouchShield = false;
   }
 
   public releaseCharge(): SnowballThrowPayload | null {
@@ -647,6 +695,10 @@ export class SnowballController {
         } else if (ev.type === 'target_hit') {
           this.spawnSnowBurst(ev.position, ev.isGolden ? 24 : 16, Boolean(ev.isGolden));
           this.callbacks.onTargetSound?.(Boolean(ev.isGolden));
+          if (ev.actorId && ev.actorId === state.myPlayerId) {
+            this.hitMarkerUntilMs = Date.now() + 260;
+            this.hitMarkerGolden = Boolean(ev.isGolden);
+          }
         }
       }
     }
@@ -714,28 +766,57 @@ export class SnowballController {
     nowMs: number,
     playerPos: Vec3,
     playerYaw: number,
-    cameraPitch = 0.14
+    cameraPitch = 0.14,
+    camera?: THREE.Camera
   ): void {
     if (this.disposed) return;
     const dt = Math.min(0.05, Math.max(0.001, dtSec));
+    const clockMs = Date.now();
+
+    if (camera) this.cameraRef = camera;
+    this.lastPlayerPos.set(playerPos.x, playerPos.y, playerPos.z);
+
+    if (this.isDodging && clockMs >= this.dodgeEndsAtMs) {
+      this.isDodging = false;
+    }
 
     const dxArena = playerPos.x - SNOWBALL_ARENA_CENTER.x;
     const dzArena = playerPos.z - SNOWBALL_ARENA_CENTER.z;
-    this.isInsideArena = Math.hypot(dxArena, dzArena) <= VENUES.snowball.radius + 5;
+    this.isInsideArena = Math.hypot(dxArena, dzArena) <= VENUES.snowball.radius + 4;
 
-    // Update throw origin & direction
-    const clampedPitch = Math.max(-0.25, Math.min(0.65, cameraPitch));
-    const cosPitch = Math.cos(clampedPitch);
-    this.lastDir.set(
-      Math.sin(playerYaw) * cosPitch,
-      Math.sin(clampedPitch) + 0.06,
-      Math.cos(playerYaw) * cosPitch
-    );
-    this.lastOrigin.set(
-      playerPos.x + Math.sin(playerYaw) * 0.45,
-      playerPos.y + 1.38,
-      playerPos.z + Math.cos(playerYaw) * 0.45
-    );
+    // Update FPS throw origin & direction directly along active camera forward ray when available
+    if (this.cameraRef) {
+      this.cameraRef.updateMatrixWorld();
+      this.cameraRef.getWorldPosition(this.tmpCamPos);
+      this.cameraRef.getWorldDirection(this.tmpForward);
+      if (this.tmpForward.lengthSq() > 1e-6) {
+        this.tmpForward.normalize();
+        this.tmpUp.set(0, 1, 0);
+        this.tmpRight.crossVectors(this.tmpForward, this.tmpUp);
+        if (this.tmpRight.lengthSq() > 1e-6) this.tmpRight.normalize();
+        else this.tmpRight.set(1, 0, 0);
+        this.lastDir.copy(this.tmpForward);
+        this.lastOrigin
+          .copy(this.tmpCamPos)
+          .addScaledVector(this.tmpForward, 0.72)
+          .addScaledVector(this.tmpRight, 0.22)
+          .addScaledVector(this.tmpUp, this.isCrouchShield ? -0.34 : -0.14);
+      }
+    } else {
+      const clampedPitch = Math.max(-0.28, Math.min(0.68, cameraPitch));
+      const cosPitch = Math.cos(clampedPitch);
+      this.lastDir.set(
+        Math.sin(playerYaw) * cosPitch,
+        Math.sin(clampedPitch) + 0.04,
+        Math.cos(playerYaw) * cosPitch
+      );
+      this.lastDir.normalize();
+      this.lastOrigin.set(
+        playerPos.x + Math.sin(playerYaw) * 0.48,
+        playerPos.y + (this.isCrouchShield ? 1.05 : 1.44),
+        playerPos.z + Math.cos(playerYaw) * 0.48
+      );
+    }
 
     // Charge ramp & arc preview
     if (this.isCharging) {
@@ -812,6 +893,8 @@ export class SnowballController {
           rig.knockedUntilMs = nowMs + 1400;
           this.localPracticeHits += 1;
           this.localPracticeScore += rig.spec.points;
+          this.hitMarkerUntilMs = Date.now() + 260;
+          this.hitMarkerGolden = rig.spec.isGolden;
           this.spawnSnowBurst(
             { x: targetCenter.x, y: targetCenter.y, z: targetCenter.z },
             rig.spec.isGolden ? 24 : 16,
@@ -868,7 +951,9 @@ export class SnowballController {
   }
 
   public getHudSnapshot(): SnowballHudSnapshot {
-    const elapsed = Date.now() - this.lastThrowMs;
+    const nowMs = Date.now();
+    const elapsed = nowMs - this.lastThrowMs;
+    const dodgeElapsed = nowMs - this.lastDodgeMs;
     return {
       charge: this.charge,
       isCharging: this.isCharging,
@@ -876,6 +961,11 @@ export class SnowballController {
       practiceScore: this.localPracticeScore,
       practiceHits: this.localPracticeHits,
       isInsideArena: this.isInsideArena,
+      isDodging: this.isDodging,
+      isCrouchShield: this.isCrouchShield,
+      dodgeCooldownRatio: Math.max(0, Math.min(1, dodgeElapsed / SNOWBALL_DODGE_COOLDOWN_MS)),
+      hitMarkerActive: nowMs < this.hitMarkerUntilMs,
+      hitMarkerGolden: this.hitMarkerGolden,
     };
   }
 

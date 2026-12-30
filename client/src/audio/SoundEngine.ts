@@ -102,6 +102,7 @@ export class SoundEngine {
   private djDeckAGain: GainNode | null = null;
   private djDeckBGain: GainNode | null = null;
   private djVolumeGain: GainNode | null = null;
+  private djPadGain: GainNode | null = null;
   private djLowPass: BiquadFilterNode | null = null;
   private djHighPass: BiquadFilterNode | null = null;
   private djSpatialGain: GainNode | null = null;
@@ -132,9 +133,36 @@ export class SoundEngine {
         // Ignore autoplay rejection until next gesture
       }
     }
-    if (this.ctx && this.schedulerTimer === null) {
+    if (this.ctx && this.shouldRunDjSynth()) {
+      this.startScheduler();
+    }
+  }
+
+  private shouldRunDjSynth(): boolean {
+    return this.djState.isPlaying && this.djState.mode !== 'youtube';
+  }
+
+  private startScheduler(): void {
+    if (this.disposed || !this.ctx || this.schedulerTimer !== null) return;
+    this.nextStepTime = this.ctx.currentTime + 0.05;
+    this.schedulerTimer = window.setInterval(() => this.scheduleDjSteps(), 35);
+  }
+
+  private stopScheduler(): void {
+    if (this.schedulerTimer !== null) {
+      window.clearInterval(this.schedulerTimer);
+      this.schedulerTimer = null;
+    }
+    if (this.ctx) {
       this.nextStepTime = this.ctx.currentTime + 0.05;
-      this.schedulerTimer = window.setInterval(() => this.scheduleDjSteps(), 35);
+    }
+  }
+
+  private syncSchedulerState(): void {
+    if (this.ctx && this.shouldRunDjSynth()) {
+      this.startScheduler();
+    } else {
+      this.stopScheduler();
     }
   }
 
@@ -168,9 +196,12 @@ export class SoundEngine {
     sfxGain.connect(masterGain);
 
     // DJ chain: DeckA + DeckB -> Volume -> LP -> HP -> Spatial -> Analyser -> Master
+    // One-shot FX pads bypass synth volume gate via djPadGain so pads work in YouTube mode & when paused.
     const djDeckAGain = ctx.createGain();
     const djDeckBGain = ctx.createGain();
     const djVolumeGain = ctx.createGain();
+    const djPadGain = ctx.createGain();
+    djPadGain.gain.value = 0.65;
     const djLowPass = ctx.createBiquadFilter();
     djLowPass.type = 'lowpass';
     djLowPass.Q.value = 1.2;
@@ -189,6 +220,7 @@ export class SoundEngine {
     djVolumeGain.connect(djLowPass);
     djLowPass.connect(djHighPass);
     djHighPass.connect(djSpatialGain);
+    djPadGain.connect(djSpatialGain);
     djSpatialGain.connect(djAnalyser);
     djAnalyser.connect(masterGain);
 
@@ -199,6 +231,7 @@ export class SoundEngine {
     this.djDeckAGain = djDeckAGain;
     this.djDeckBGain = djDeckBGain;
     this.djVolumeGain = djVolumeGain;
+    this.djPadGain = djPadGain;
     this.djLowPass = djLowPass;
     this.djHighPass = djHighPass;
     this.djSpatialGain = djSpatialGain;
@@ -265,6 +298,7 @@ export class SoundEngine {
     this.djState = { ...state };
     if (!this.ctx) return;
     this.applyDjParamsImmediate();
+    this.syncSchedulerState();
   }
 
   private applyDjParamsImmediate(): void {
@@ -272,19 +306,38 @@ export class SoundEngine {
       return;
     }
     const now = this.ctx.currentTime;
+    const synthActive = this.shouldRunDjSynth();
+
+    // Update FX pad bus so manual one-shot pad hits stay responsive in YouTube mode & when paused
+    if (this.djPadGain) {
+      const padVol = Math.max(0.35, Math.min(1, Number.isFinite(this.djState.volume) ? this.djState.volume : 0.65)) * 0.72;
+      this.djPadGain.gain.setTargetAtTime(padVol, now, 0.04);
+    }
+
+    if (!synthActive) {
+      // Hard-silence procedural synth immediately when in YouTube mode or paused
+      this.djVolumeGain.gain.cancelScheduledValues(now);
+      this.djVolumeGain.gain.setValueAtTime(0, now);
+      this.djDeckAGain.gain.cancelScheduledValues(now);
+      this.djDeckAGain.gain.setValueAtTime(0, now);
+      this.djDeckBGain.gain.cancelScheduledValues(now);
+      this.djDeckBGain.gain.setValueAtTime(0, now);
+      return;
+    }
+
     const cf = Math.max(-1, Math.min(1, this.djState.crossfader));
     // Smooth equal-power-ish blend between Deck A (core groove) and Deck B (chords/lead)
     const deckA = cf <= 0 ? 1 : Math.max(0.2, 1 - cf * 0.8);
     const deckB = cf >= 0 ? 1 : Math.max(0.2, 1 + cf * 0.8);
     this.djDeckAGain.gain.setTargetAtTime(deckA, now, 0.05);
     this.djDeckBGain.gain.setTargetAtTime(deckB, now, 0.05);
-    this.djVolumeGain.gain.setTargetAtTime(this.djState.isPlaying ? this.djState.volume * 0.6 : 0, now, 0.06);
+    this.djVolumeGain.gain.setTargetAtTime(this.djState.volume * 0.6, now, 0.06);
     this.djLowPass.frequency.setTargetAtTime(Math.max(250, Math.min(18000, this.djState.lowPassHz)), now, 0.06);
     this.djHighPass.frequency.setTargetAtTime(Math.max(20, Math.min(2500, this.djState.highPassHz)), now, 0.06);
   }
 
   private scheduleDjSteps(): void {
-    if (!this.ctx || this.ctx.state !== 'running' || !this.djState.isPlaying) {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.shouldRunDjSynth()) {
       if (this.ctx) this.nextStepTime = this.ctx.currentTime + 0.05;
       return;
     }
@@ -349,7 +402,7 @@ export class SoundEngine {
     const ctx = this.ensureReady();
     if (!ctx || !this.djAnalyser) return;
     const t = ctx.currentTime;
-    const target = this.djVolumeGain ?? this.sfxGain ?? ctx.destination;
+    const target = this.djPadGain ?? this.sfxGain ?? ctx.destination;
     const pad = ((Math.floor(index) % 16) + 16) % 16;
 
     switch (pad) {
@@ -648,10 +701,7 @@ export class SoundEngine {
 
   dispose(): void {
     this.disposed = true;
-    if (this.schedulerTimer !== null) {
-      window.clearInterval(this.schedulerTimer);
-      this.schedulerTimer = null;
-    }
+    this.stopScheduler();
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;
@@ -662,6 +712,7 @@ export class SoundEngine {
     this.djDeckAGain = null;
     this.djDeckBGain = null;
     this.djVolumeGain = null;
+    this.djPadGain = null;
     this.djLowPass = null;
     this.djHighPass = null;
     this.djSpatialGain = null;

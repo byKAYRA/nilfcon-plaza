@@ -118,6 +118,13 @@ interface CardStateSnapshot {
   currentTrick?: Array<{ seatIndex: number; playerName: string; card: PlayingCardData }>;
   lastAction?: string;
   winnerText?: string | null;
+  seats?: Array<{
+    seatIndex: number;
+    occupied: boolean;
+    name: string | null;
+    cardCount?: number;
+    isTurn?: boolean;
+  }>;
 }
 
 // Editorial Craft Palette
@@ -547,7 +554,8 @@ interface HitTarget {
     | 'tavla_bar'
     | 'tavla_off'
     | 'tavla_dice'
-    | 'card_hand';
+    | 'card_hand'
+    | 'card_start_btn';
   index?: number;
   tileId?: string;
   cardId?: string;
@@ -603,11 +611,43 @@ export class Kahvehane3DManager {
   private readonly tileSideMat: THREE.MeshStandardMaterial;
   private readonly highlightMat: THREE.MeshBasicMaterial;
   private readonly selectedMat: THREE.MeshBasicMaterial;
+  private readonly invisibleHitMat: THREE.MeshBasicMaterial;
+  private readonly padDimMat: THREE.MeshBasicMaterial;
+  private readonly discardZoneMat: THREE.MeshStandardMaterial;
+  private readonly discardRimMat: THREE.MeshStandardMaterial;
+  private readonly deckRimMat: THREE.MeshStandardMaterial;
+  private readonly prevRimMat: THREE.MeshStandardMaterial;
+  private readonly cardStartMat: THREE.MeshStandardMaterial;
+
+  // Dynamic interactive glow/ghost handles
+  private okeyDragGhost: THREE.Mesh | null = null;
+  private okeyDeckRimMesh: THREE.Mesh | null = null;
+  private okeyPrevRimMesh: THREE.Mesh | null = null;
+  private okeyDiscardRimMesh: THREE.Mesh | null = null;
+  private okeyHoverKind: 'okey_deck' | 'okey_prev_discard' | 'okey_discard_zone' | null = null;
+  private cardStartBtnGroup: THREE.Group | null = null;
+  private cardStatusPlaneMat: THREE.MeshStandardMaterial | null = null;
+  private cardStatusTex: THREE.CanvasTexture | null = null;
+  private cardStatusKey = '';
+  private cardHandMeshes = new Map<string, { mesh: THREE.Mesh; baseY: number }>();
+  private okeyDeckLabelMat: THREE.MeshStandardMaterial | null = null;
+  private okeyDeckLabelTex: THREE.CanvasTexture | null = null;
+  private okeyDeckLabelKey = '';
+  private okeyPrevLabelTex: THREE.CanvasTexture | null = null;
+  private okeyDiscardLabelTex: THREE.CanvasTexture | null = null;
+  private okeyIndLabelTex: THREE.CanvasTexture | null = null;
+  private readonly okeyPrevLabelMat: THREE.MeshStandardMaterial;
+  private readonly okeyDiscardLabelMat: THREE.MeshStandardMaterial;
+  private readonly okeyIndLabelMat: THREE.MeshStandardMaterial;
 
   // Reusable geometries
   private readonly okeyTileGeo: THREE.BoxGeometry;
+  private readonly okeyCenterTileGeo: THREE.BoxGeometry;
   private readonly checkerGeo: THREE.CylinderGeometry;
   private readonly cardGeo: THREE.BoxGeometry;
+  private readonly cardHitGeo: THREE.BoxGeometry;
+  private readonly okeyRackPlane = new THREE.Plane();
+  private readonly dragHitPoint = new THREE.Vector3();
 
   // Session & state
   private activeGame: KahvehaneGameType | null = null;
@@ -622,6 +662,7 @@ export class Kahvehane3DManager {
   private okeySelectedSlot: number | null = null;
   private okeyDragSlot: number | null = null;
   private okeyDragMoved = false;
+  private okeyDragStartNdc = new THREE.Vector2();
   private okeyLastClickSlot: number | null = null;
   private okeyLastClickTimeMs = 0;
 
@@ -693,6 +734,95 @@ export class Kahvehane3DManager {
         depthWrite: false,
       })
     );
+    this.invisibleHitMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      })
+    );
+    this.padDimMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: PALETTE.slate,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.deckRimMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.brass,
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.65,
+        roughness: 0.25,
+        metalness: 0.8,
+      })
+    );
+    this.prevRimMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.brass,
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.45,
+        roughness: 0.25,
+        metalness: 0.8,
+      })
+    );
+    this.discardRimMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.crimson,
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.55,
+        roughness: 0.25,
+        metalness: 0.65,
+      })
+    );
+    this.discardZoneMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#2A1B19',
+        emissive: new THREE.Color('#C24136'),
+        emissiveIntensity: 0.35,
+        roughness: 0.42,
+      })
+    );
+    this.cardStartMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.brass,
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.55,
+        roughness: 0.28,
+        metalness: 0.72,
+      })
+    );
+    this.okeyPrevLabelTex = makeLabelTexture('YANDAN AL', PALETTE.charcoal, PALETTE.ivory, PALETTE.brass);
+    this.okeyPrevLabelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: this.okeyPrevLabelTex,
+        emissiveMap: this.okeyPrevLabelTex,
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.42,
+        roughness: 0.35,
+      })
+    );
+    this.okeyDiscardLabelTex = makeLabelTexture('TAŞ AT', PALETTE.crimson, PALETTE.ivory, PALETTE.brass);
+    this.okeyDiscardLabelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: this.okeyDiscardLabelTex,
+        emissiveMap: this.okeyDiscardLabelTex,
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.55,
+        roughness: 0.32,
+      })
+    );
+    this.okeyIndLabelTex = makeLabelTexture('GÖSTERGE', PALETTE.charcoal, PALETTE.ivory, PALETTE.brass);
+    this.okeyIndLabelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: this.okeyIndLabelTex,
+        emissiveMap: this.okeyIndLabelTex,
+        emissive: new THREE.Color('#D4A259'),
+        emissiveIntensity: 0.22,
+        roughness: 0.38,
+      })
+    );
 
     // Prebuild die face materials (index 0..5 -> face 1..6)
     for (let v = 1; v <= 6; v++) {
@@ -704,8 +834,10 @@ export class Kahvehane3DManager {
 
     // Shared gameplay geometries
     this.okeyTileGeo = this.trackGeo(new THREE.BoxGeometry(0.082, 0.114, 0.022));
+    this.okeyCenterTileGeo = this.trackGeo(new THREE.BoxGeometry(0.114, 0.158, 0.028));
     this.checkerGeo = this.trackGeo(new THREE.CylinderGeometry(0.044, 0.046, 0.02, 16));
-    this.cardGeo = this.trackGeo(new THREE.BoxGeometry(0.118, 0.004, 0.168));
+    this.cardGeo = this.trackGeo(new THREE.BoxGeometry(0.155, 0.005, 0.22));
+    this.cardHitGeo = this.trackGeo(new THREE.BoxGeometry(0.17, 0.032, 0.24));
 
     // Exact anchor positions inside Kahvehane (-64, 0, 0)
     const okeyPos = new THREE.Vector3(kc.x - 3.5, kc.y, kc.z - 2.5); // {-67.5, 0, -2.5}
@@ -720,7 +852,7 @@ export class Kahvehane3DManager {
         label: '3D Okey Masası',
         subtitle: '2×14 Istaka · Seri & Çift',
         position: okeyPos.clone(),
-        seatPosition: new THREE.Vector3(okeyPos.x, 0, okeyPos.z + 1.25),
+        seatPosition: new THREE.Vector3(okeyPos.x, 0.34, okeyPos.z + 1.18),
         rotationY: Math.PI,
         radius: 2.3,
       },
@@ -731,7 +863,7 @@ export class Kahvehane3DManager {
         label: '3D Tavla Masası',
         subtitle: 'Klasik Türk Tavlası',
         position: tavlaPos.clone(),
-        seatPosition: new THREE.Vector3(tavlaPos.x, 0, tavlaPos.z + 1.15),
+        seatPosition: new THREE.Vector3(tavlaPos.x, 0.34, tavlaPos.z + 1.04),
         rotationY: Math.PI,
         radius: 2.2,
       },
@@ -742,7 +874,7 @@ export class Kahvehane3DManager {
         label: '3D Pişti & Batak Masası',
         subtitle: 'Çuha Kart Masası',
         position: cardPos.clone(),
-        seatPosition: new THREE.Vector3(cardPos.x, 0, cardPos.z + 1.25),
+        seatPosition: new THREE.Vector3(cardPos.x, 0.34, cardPos.z + 1.24),
         rotationY: Math.PI,
         radius: 2.3,
       }
@@ -972,8 +1104,9 @@ export class Kahvehane3DManager {
     const teaMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: '#9E2A1E', roughness: 0.2 })
     );
+    // Move decorative Turkish tea glass slightly inward-left so TAŞ AT zone right of ıstaka is unobstructed
     const tea = makeTeaGlass(this.okeyGroup, glassMat, teaMat, this.brassMat);
-    tea.position.set(0.75, 0.79, 0.76);
+    tea.position.set(-0.79, 0.79, 0.68);
 
     // Dynamic center stacks, indicator & discards
     this.okeyGroup.add(this.okeyCenterGroup);
@@ -1139,6 +1272,63 @@ export class Kahvehane3DManager {
       this.cardGroup.add(ch);
     }
 
+    // 3D floating waiting/status plaque on far edge of card table
+    this.cardStatusTex = makeLabelTexture('PİŞTİ · BEKLENİYOR', PALETTE.charcoal, PALETTE.ivory, PALETTE.brass);
+    this.cardStatusPlaneMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: this.cardStatusTex,
+        emissiveMap: this.cardStatusTex,
+        emissive: new THREE.Color('#FFF2D4'),
+        emissiveIntensity: 0.35,
+        roughness: 0.35,
+      })
+    );
+    const statusPlaque = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(0.68, 0.21)),
+      this.cardStatusPlaneMat
+    );
+    statusPlaque.position.set(0, 0.94, -0.52);
+    statusPlaque.rotation.x = -0.35;
+    this.cardGroup.add(statusPlaque);
+
+    // Clickable brass "BAŞLAT" pad on the front-right edge of the card table
+    const startGroup = new THREE.Group();
+    startGroup.position.set(0.46, 0.79, 0.56);
+    const startBase = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.32, 0.04, 0.14)),
+      this.cardStartMat
+    );
+    startBase.castShadow = true;
+    startGroup.add(startBase);
+
+    const startTex = this.trackTex(makeLabelTexture('BAŞLAT', PALETTE.pine, PALETTE.ivory, PALETTE.brass));
+    const startTop = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(0.29, 0.11)),
+      this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: startTex,
+          emissiveMap: startTex,
+          emissive: new THREE.Color('#D4A259'),
+          emissiveIntensity: 0.32,
+          roughness: 0.3,
+        })
+      )
+    );
+    startTop.rotation.x = -Math.PI / 2;
+    startTop.position.y = 0.022;
+    startGroup.add(startTop);
+
+    const startHit = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.38, 0.14, 0.2)),
+      this.invisibleHitMat
+    );
+    startHit.position.y = 0.05;
+    startHit.userData = { cardStartBtn: true };
+    startGroup.add(startHit);
+
+    this.cardStartBtnGroup = startGroup;
+    this.cardGroup.add(startGroup);
+
     this.cardGroup.add(this.cardCenterGroup);
     this.cardGroup.add(this.cardHandGroup);
     this.group.add(this.cardGroup);
@@ -1156,18 +1346,24 @@ export class Kahvehane3DManager {
 
   public enterTable(gameType: KahvehaneGameType, tableId: string, _myPlayerId: string): void {
     this.activeGame = gameType;
-    this.activeTableId = tableId;
+    this.activeTableId = tableId || (gameType === 'pisti' ? 'pisti-1' : `${gameType}-1`);
     this.okeySelectedSlot = null;
     this.okeyDragSlot = null;
+    this.okeyDragMoved = false;
+    this.okeyHoverKind = null;
+    this.hideOkeyDragGhost();
     this.tavlaSelectedFrom = null;
+    this.hoveredCardId = null;
     this.camInitialized = false;
 
     if (gameType === 'okey') {
-      this.setStatus('Okey Masası · Taşları sürükleyerek diz, ortadan çek veya sağa at.');
+      this.setStatus('Okey Masası · Ortadaki Desteden çek, sağdaki TAŞ AT alanına sürükle veya tıkla.');
     } else if (gameType === 'tavla') {
       this.setStatus('Tavla Masası · Zar at ve yanan pirinç halkalara tıkla.');
+    } else if (gameType === 'pisti') {
+      this.setStatus('Pişti · En az 2 oyuncu olunca masadaki BAŞLAT butonuna tıkla.');
     } else {
-      this.setStatus(`${gameType === 'batak' ? 'Batak' : 'Pişti'} Masası · Oynamak için kartına tıkla.`);
+      this.setStatus('Batak · 4 oyuncu tamamlanınca masadaki BAŞLAT butonuna tıkla.');
     }
   }
 
@@ -1176,6 +1372,9 @@ export class Kahvehane3DManager {
     this.activeTableId = null;
     this.okeySelectedSlot = null;
     this.okeyDragSlot = null;
+    this.okeyDragMoved = false;
+    this.okeyHoverKind = null;
+    this.hideOkeyDragGhost();
     this.tavlaSelectedFrom = null;
     this.hoveredCardId = null;
     this.camInitialized = false;
@@ -1188,15 +1387,23 @@ export class Kahvehane3DManager {
 
   public getSeatTransform(): { position: THREE.Vector3; rotationY: number } | null {
     if (!this.activeGame) return null;
-    const anchor =
-      this.anchors.find((a) =>
-        this.activeGame === 'batak' ? a.gameType === 'pisti' : a.gameType === this.activeGame
-      ) ?? this.anchors[0];
-    if (!anchor) return null;
-    return {
-      position: anchor.seatPosition.clone(),
-      rotationY: anchor.rotationY,
-    };
+    let tablePos: THREE.Vector3;
+    let seatPos: THREE.Vector3;
+    if (this.activeGame === 'okey') {
+      tablePos = this.okeyGroup.position;
+      // Exact Chair 0 center (local 0, 0, 1.18) with hip height y=0.34 resting on seat cushion
+      seatPos = new THREE.Vector3(tablePos.x, 0.34, tablePos.z + 1.18);
+    } else if (this.activeGame === 'tavla') {
+      tablePos = this.tavlaGroup.position;
+      // Exact Chair 0 center (local 0, 0, 1.04)
+      seatPos = new THREE.Vector3(tablePos.x, 0.34, tablePos.z + 1.04);
+    } else {
+      tablePos = this.cardGroup.position;
+      // Exact Chair 0 center (local 0, 0, 1.24)
+      seatPos = new THREE.Vector3(tablePos.x, 0.34, tablePos.z + 1.24);
+    }
+    const rotationY = Math.atan2(tablePos.x - seatPos.x, tablePos.z - seatPos.z);
+    return { position: seatPos, rotationY };
   }
 
   public getStatusText(): string {
@@ -1254,8 +1461,21 @@ export class Kahvehane3DManager {
     this.renderCardTable();
     if (this.activeGame === 'pisti' || this.activeGame === 'batak') {
       const title = gameType === 'batak' ? 'Batak' : 'Pişti';
+      const occupied = (this.cardState.seats ?? []).filter((s) => s.occupied).length;
+      const needed = gameType === 'batak' ? 4 : 2;
       const trump = this.cardState.trumpSuit ? ` · Koz: ${SUIT_SYMBOL[this.cardState.trumpSuit]}` : '';
-      this.setStatus(`${title}${trump} · ${this.cardState.lastAction ?? 'Oyun bekleniyor'}`);
+      if (this.cardState.status === 'waiting') {
+        const waitInfo =
+          occupied >= needed
+            ? `${occupied} Oyuncu Hazır · BAŞLAT butonuna tıkla!`
+            : `Arkadaş bekleniyor (${occupied}/${needed})`;
+        this.setStatus(`${title} · ${waitInfo}`);
+      } else if (this.cardState.status === 'finished') {
+        this.setStatus(`${title} · ${this.cardState.winnerText ?? 'El bitti!'} · Tekrar BAŞLAT`);
+      } else {
+        const turnTag = this.cardState.isMyTurn ? ' · SIRA SENDE!' : '';
+        this.setStatus(`${title}${trump}${turnTag} · ${this.cardState.lastAction ?? 'Oyun sürüyor'}`);
+      }
     }
   }
 
@@ -1400,10 +1620,42 @@ export class Kahvehane3DManager {
     this.renderOkeyScene();
   }
 
+  private hideOkeyDragGhost(): void {
+    if (this.okeyDragGhost) {
+      this.okeyGroup.remove(this.okeyDragGhost);
+      const mats = Array.isArray(this.okeyDragGhost.material)
+        ? this.okeyDragGhost.material
+        : [this.okeyDragGhost.material];
+      for (const m of mats) {
+        if (m && !this.sharedMats.includes(m)) m.dispose();
+      }
+      this.okeyDragGhost = null;
+    }
+  }
+
+  private showOkeyDragGhost(tile: OkeyTileData): void {
+    this.hideOkeyDragGhost();
+    const okeyDef = this.okeyState?.okeyDef ?? null;
+    const isOkeyMark = Boolean(
+      okeyDef && !tile.isFake && tile.color === okeyDef.color && tile.number === okeyDef.number
+    );
+    const mats = this.getOkeyTileMaterial(tile.color, tile.number, isOkeyMark);
+    const ghost = new THREE.Mesh(this.okeyTileGeo, mats);
+    ghost.rotation.x = -0.32;
+    ghost.scale.setScalar(1.18);
+    ghost.castShadow = true;
+    ghost.visible = false;
+    this.okeyDragGhost = ghost;
+    this.okeyGroup.add(ghost);
+  }
+
   private renderOkeyScene(): void {
     this.clearDynamicGroup(this.okeyRackTilesGroup);
     this.clearDynamicGroup(this.okeyCenterGroup);
     this.okeyHits = [];
+    this.okeyDeckRimMesh = null;
+    this.okeyPrevRimMesh = null;
+    this.okeyDiscardRimMesh = null;
 
     const okeyDef = this.okeyState?.okeyDef ?? null;
 
@@ -1421,7 +1673,7 @@ export class Kahvehane3DManager {
       const mesh = new THREE.Mesh(this.okeyTileGeo, mats);
       const local = this.getOkeySlotLocalPos(slot);
       const isSelected = this.okeySelectedSlot === slot;
-      mesh.position.set(local.x, local.y + (isSelected ? 0.032 : 0), local.z + (isSelected ? 0.025 : 0));
+      mesh.position.set(local.x, local.y + (isSelected ? 0.036 : 0), local.z + (isSelected ? 0.028 : 0));
       mesh.castShadow = true;
       mesh.userData = { okeyTileSlot: slot, tileId: tile.id };
       this.okeyRackTilesGroup.add(mesh);
@@ -1443,84 +1695,185 @@ export class Kahvehane3DManager {
       }
     }
 
-    // 3) Center draw stack & indicator tile (gösterge)
+    // 3) Enlarged & illuminated CENTER DRAW STACK ("DESTE — TAŞ ÇEK") + indicator tile
     const deckCount = this.okeyState?.deckCount ?? 42;
+    const isDrawPhase = Boolean(this.okeyState?.isMyTurn && this.okeyState.phase === 'draw');
+    const deckBaseX = -0.14;
+    const deckBaseZ = -0.02;
+
+    // Glowing brass pedestal rim under center draw stack
+    const deckRim = new THREE.Mesh(
+      new THREE.RingGeometry(0.105, 0.142, 28),
+      this.deckRimMat
+    );
+    deckRim.rotation.x = -Math.PI / 2;
+    deckRim.position.set(deckBaseX, 0.795, deckBaseZ);
+    this.okeyDeckRimMesh = deckRim;
+    this.okeyCenterGroup.add(deckRim);
+
     const stackLayers = Math.max(1, Math.min(8, Math.ceil(deckCount / 6)));
     for (let l = 0; l < stackLayers; l++) {
-      const m = new THREE.Mesh(this.okeyTileGeo, this.tileSideMat);
+      const m = new THREE.Mesh(this.okeyCenterTileGeo, this.tileSideMat);
       m.rotation.x = -Math.PI / 2;
-      m.position.set(-0.08, 0.8 + l * 0.022, -0.02);
+      m.position.set(deckBaseX, 0.808 + l * 0.025, deckBaseZ);
       m.castShadow = l === stackLayers - 1;
       this.okeyCenterGroup.add(m);
-      if (l === stackLayers - 1) {
-        this.okeyHits.push({ mesh: m, kind: 'okey_deck' });
-      }
     }
+
+    // Top deck face label plaque (reuses texture/material cleanly, no premature dispose)
+    const deckKey = `${deckCount}_${isDrawPhase ? 1 : 0}`;
+    if (!this.okeyDeckLabelMat) {
+      this.okeyDeckLabelTex = makeLabelTexture(
+        `DESTE · ${deckCount}`,
+        isDrawPhase ? PALETTE.pine : PALETTE.charcoal,
+        PALETTE.ivory,
+        PALETTE.brass
+      );
+      this.okeyDeckLabelMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: this.okeyDeckLabelTex,
+          emissiveMap: this.okeyDeckLabelTex,
+          emissive: new THREE.Color('#D4A259'),
+          emissiveIntensity: isDrawPhase ? 0.6 : 0.28,
+          roughness: 0.35,
+        })
+      );
+      this.okeyDeckLabelKey = deckKey;
+    } else if (deckKey !== this.okeyDeckLabelKey) {
+      const next = makeLabelTexture(
+        `DESTE · ${deckCount}`,
+        isDrawPhase ? PALETTE.pine : PALETTE.charcoal,
+        PALETTE.ivory,
+        PALETTE.brass
+      );
+      this.okeyDeckLabelMat.map = next;
+      this.okeyDeckLabelMat.emissiveMap = next;
+      this.okeyDeckLabelMat.emissiveIntensity = isDrawPhase ? 0.6 : 0.28;
+      this.okeyDeckLabelMat.needsUpdate = true;
+      this.okeyDeckLabelTex?.dispose();
+      this.okeyDeckLabelTex = next;
+      this.okeyDeckLabelKey = deckKey;
+    }
+    const deckLabel = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.095), this.okeyDeckLabelMat);
+    deckLabel.rotation.x = -Math.PI / 2;
+    deckLabel.position.set(deckBaseX, 0.797, deckBaseZ + 0.145);
+    this.okeyCenterGroup.add(deckLabel);
+
+    // Generous invisible Raycaster hitbox for center draw stack
+    const deckHit = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.4), this.invisibleHitMat);
+    deckHit.position.set(deckBaseX, 0.91, deckBaseZ + 0.04);
+    this.okeyCenterGroup.add(deckHit);
+    this.okeyHits.push({ mesh: deckHit, kind: 'okey_deck' });
 
     const indicator = this.okeyState?.indicator ?? { id: 'ind_pv', color: 'blue', number: 7 };
     const indMesh = new THREE.Mesh(
-      this.okeyTileGeo,
+      this.okeyCenterTileGeo,
       this.getOkeyTileMaterial(indicator.color, indicator.number, false)
     );
     indMesh.rotation.x = -Math.PI / 2;
-    indMesh.position.set(0.11, 0.822, -0.02);
+    indMesh.position.set(0.16, 0.822, deckBaseZ);
     indMesh.castShadow = true;
     this.okeyCenterGroup.add(indMesh);
 
-    // Subtle brass halo under deck when it's player's draw turn
-    if (this.okeyState?.isMyTurn && this.okeyState.phase === 'draw') {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.085, 0.112, 24),
-        this.highlightMat
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.set(-0.08, 0.793, -0.02);
-      this.okeyCenterGroup.add(ring);
-    }
+    const indLabel = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.075), this.okeyIndLabelMat);
+    indLabel.rotation.x = -Math.PI / 2;
+    indLabel.position.set(0.16, 0.797, deckBaseZ + 0.145);
+    this.okeyCenterGroup.add(indLabel);
 
-    // 4) Left (previous) discard pile — click to draw from side
+    // 4) Enlarged & illuminated LEFT-PLAYER DISCARD PILE ("YANDAN AL")
     const prevTile = this.okeyState?.prevDiscardTile ?? null;
+    const prevX = -0.56;
+    const prevZ = 0.22;
+
+    const prevRim = new THREE.Mesh(
+      new THREE.RingGeometry(0.105, 0.142, 28),
+      this.prevRimMat
+    );
+    prevRim.rotation.x = -Math.PI / 2;
+    prevRim.position.set(prevX, 0.795, prevZ);
+    this.okeyPrevRimMesh = prevRim;
+    this.okeyCenterGroup.add(prevRim);
+
     const prevPad = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.14, 0.18),
-      prevTile ? this.highlightMat : this.trackMat(new THREE.MeshBasicMaterial({ color: '#1C2128', transparent: true, opacity: 0.25, side: THREE.DoubleSide }))
+      new THREE.PlaneGeometry(0.21, 0.26),
+      prevTile ? this.highlightMat : this.padDimMat
     );
     prevPad.rotation.x = -Math.PI / 2;
-    prevPad.position.set(-0.62, 0.793, 0.28);
+    prevPad.position.set(prevX, 0.793, prevZ);
     this.okeyCenterGroup.add(prevPad);
-    this.okeyHits.push({ mesh: prevPad, kind: 'okey_prev_discard' });
 
     if (prevTile) {
       const pm = new THREE.Mesh(
-        this.okeyTileGeo,
+        this.okeyCenterTileGeo,
         this.getOkeyTileMaterial(prevTile.color, prevTile.number, false)
       );
       pm.rotation.x = -Math.PI / 2;
-      pm.position.set(-0.62, 0.81, 0.28);
+      pm.position.set(prevX, 0.818, prevZ);
+      pm.castShadow = true;
       this.okeyCenterGroup.add(pm);
-      this.okeyHits.push({ mesh: pm, kind: 'okey_prev_discard' });
     }
 
-    // 5) Right discard target slot — click/drop to throw selected tile
-    const discardPad = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.16, 0.2),
-      this.okeySelectedSlot !== null ? this.highlightMat : this.trackMat(new THREE.MeshBasicMaterial({ color: '#1C2128', transparent: true, opacity: 0.28, side: THREE.DoubleSide }))
+    const prevLabel = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.082), this.okeyPrevLabelMat);
+    prevLabel.rotation.x = -Math.PI / 2;
+    prevLabel.position.set(prevX, 0.797, prevZ + 0.17);
+    this.okeyCenterGroup.add(prevLabel);
+
+    const prevHit = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.4), this.invisibleHitMat);
+    prevHit.position.set(prevX, 0.88, prevZ + 0.02);
+    this.okeyCenterGroup.add(prevHit);
+    this.okeyHits.push({ mesh: prevHit, kind: 'okey_prev_discard' });
+
+    // 5) Unmistakable glowing "TAŞ AT" drop zone directly RIGHT of the 2×14 3D ıstaka
+    const discX = 0.85;
+    const discZ = 0.52;
+    const discardActive = this.okeySelectedSlot !== null || this.okeyDragSlot !== null;
+
+    const discRim = new THREE.Mesh(
+      new THREE.BoxGeometry(0.29, 0.036, 0.38),
+      this.discardRimMat
     );
-    discardPad.rotation.x = -Math.PI / 2;
-    discardPad.position.set(0.62, 0.793, 0.28);
-    this.okeyCenterGroup.add(discardPad);
-    this.okeyHits.push({ mesh: discardPad, kind: 'okey_discard_zone' });
+    discRim.position.set(discX, 0.796, discZ);
+    this.okeyDiscardRimMesh = discRim;
+    this.okeyCenterGroup.add(discRim);
+
+    const discTray = new THREE.Mesh(
+      new THREE.BoxGeometry(0.25, 0.042, 0.34),
+      this.discardZoneMat
+    );
+    discTray.position.set(discX, 0.8, discZ);
+    this.okeyCenterGroup.add(discTray);
+
+    const discPad = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.23, 0.29),
+      discardActive ? this.highlightMat : this.padDimMat
+    );
+    discPad.rotation.x = -Math.PI / 2;
+    discPad.position.set(discX, 0.823, discZ);
+    this.okeyCenterGroup.add(discPad);
+
+    const discLabel = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.088), this.okeyDiscardLabelMat);
+    discLabel.rotation.x = -Math.PI / 2;
+    discLabel.position.set(discX, 0.825, discZ + 0.195);
+    this.okeyCenterGroup.add(discLabel);
 
     const mySeat = this.okeyState?.seatIndex ?? 0;
     const myDiscard = this.okeyState?.discardPiles?.[mySeat] ?? null;
     if (myDiscard) {
       const dm = new THREE.Mesh(
-        this.okeyTileGeo,
+        this.okeyCenterTileGeo,
         this.getOkeyTileMaterial(myDiscard.color, myDiscard.number, false)
       );
       dm.rotation.x = -Math.PI / 2;
-      dm.position.set(0.62, 0.81, 0.28);
+      dm.position.set(discX, 0.838, discZ);
+      dm.castShadow = true;
       this.okeyCenterGroup.add(dm);
     }
+
+    // Generous elevated hitbox covering the entire TAŞ AT tray and drop zone above it
+    const discHit = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.48), this.invisibleHitMat);
+    discHit.position.set(discX, 0.92, discZ);
+    this.okeyCenterGroup.add(discHit);
+    this.okeyHits.push({ mesh: discHit, kind: 'okey_discard_zone' });
 
     // Tiny opponent dummy racks facing inward for table warmth
     const oppPositions: Array<[number, number, number]> = [
@@ -1686,10 +2039,52 @@ export class Kahvehane3DManager {
   private renderCardTable(): void {
     this.clearDynamicGroup(this.cardHandGroup);
     this.clearDynamicGroup(this.cardCenterGroup);
+    this.cardHandMeshes.clear();
     this.cardHits = [];
 
     const state = this.cardState;
     if (!state) return;
+
+    const gt = state.gameType === 'batak' ? 'batak' : 'pisti';
+    const occupied = (state.seats ?? []).filter((s) => s.occupied).length;
+    const needed = gt === 'batak' ? 4 : 2;
+    const canStart = state.status !== 'playing' && occupied >= needed;
+
+    // Update 3D status plaque text only when changed
+    const plaqueText =
+      state.status === 'playing'
+        ? state.isMyTurn
+          ? 'SIRA SENDE!'
+          : `${gt === 'batak' ? 'BATAK' : 'PİŞTİ'} · OYUN SÜRÜYOR`
+        : state.status === 'finished'
+          ? 'EL BİTTİ · TEKRAR BAŞLAT'
+          : occupied >= needed
+            ? `${occupied} OYUNCU · BAŞLAT!`
+            : `BEKLENİYOR (${occupied}/${needed})`;
+    if (this.cardStatusPlaneMat && plaqueText !== this.cardStatusKey) {
+      this.cardStatusKey = plaqueText;
+      const next = makeLabelTexture(
+        plaqueText,
+        state.isMyTurn || canStart ? PALETTE.pine : PALETTE.charcoal,
+        PALETTE.ivory,
+        PALETTE.brass
+      );
+      this.cardStatusPlaneMat.map = next;
+      this.cardStatusPlaneMat.emissiveMap = next;
+      this.cardStatusPlaneMat.needsUpdate = true;
+      this.cardStatusTex?.dispose();
+      this.cardStatusTex = next;
+    }
+
+    // Show clickable BAŞLAT brass pad when waiting or finished
+    if (this.cardStartBtnGroup) {
+      this.cardStartBtnGroup.visible = state.status !== 'playing';
+      for (const ch of this.cardStartBtnGroup.children) {
+        if (ch.userData.cardStartBtn) {
+          this.cardHits.push({ mesh: ch, kind: 'card_start_btn' });
+        }
+      }
+    }
 
     // 1) Deck stack (for Pişti)
     const deckCount = state.deckCount ?? 0;
@@ -1697,7 +2092,7 @@ export class Kahvehane3DManager {
       const layers = Math.max(1, Math.min(8, Math.ceil(deckCount / 6)));
       for (let i = 0; i < layers; i++) {
         const dc = new THREE.Mesh(this.cardGeo, this.cardBackMat);
-        dc.position.set(-0.34, 0.785 + i * 0.005, 0);
+        dc.position.set(-0.36, 0.785 + i * 0.006, 0);
         dc.castShadow = i === layers - 1;
         this.cardCenterGroup.add(dc);
       }
@@ -1706,10 +2101,10 @@ export class Kahvehane3DManager {
     // 2) Center pile (Pişti) or Current Trick (Batak)
     if (state.gameType === 'batak' && state.currentTrick && state.currentTrick.length > 0) {
       const offsets: Array<[number, number, number]> = [
-        [0, 0.14, 0],
-        [0.18, 0, Math.PI / 2],
-        [0, -0.14, Math.PI],
-        [-0.18, 0, -Math.PI / 2],
+        [0, 0.16, 0],
+        [0.2, 0, Math.PI / 2],
+        [0, -0.16, Math.PI],
+        [-0.2, 0, -Math.PI / 2],
       ];
       state.currentTrick.forEach((tc, i) => {
         const [ox, oz, ry] = offsets[i % 4];
@@ -1717,7 +2112,7 @@ export class Kahvehane3DManager {
         const m = new THREE.Mesh(this.cardGeo, [
           this.tileSideMat, this.tileSideMat, face, this.cardBackMat, this.tileSideMat, this.tileSideMat,
         ]);
-        m.position.set(ox, 0.788 + i * 0.005, oz);
+        m.position.set(ox, 0.79 + i * 0.006, oz);
         m.rotation.y = ry;
         m.castShadow = true;
         this.cardCenterGroup.add(m);
@@ -1726,24 +2121,24 @@ export class Kahvehane3DManager {
       const stack = Math.max(1, Math.min(6, state.centerCount ?? 1));
       for (let i = 0; i < stack - 1; i++) {
         const b = new THREE.Mesh(this.cardGeo, this.cardBackMat);
-        b.position.set((i % 2 - 0.5) * 0.014, 0.784 + i * 0.004, (i - 1) * 0.008);
-        b.rotation.y = (i - 1.5) * 0.09;
+        b.position.set((i % 2 - 0.5) * 0.016, 0.785 + i * 0.005, (i - 1) * 0.01);
+        b.rotation.y = (i - 1.5) * 0.1;
         this.cardCenterGroup.add(b);
       }
       const face = this.getCardFaceMaterial(state.centerTopCard.suit, state.centerTopCard.rank);
       const topCard = new THREE.Mesh(this.cardGeo, [
         this.tileSideMat, this.tileSideMat, face, this.cardBackMat, this.tileSideMat, this.tileSideMat,
       ]);
-      topCard.position.set(0, 0.788 + stack * 0.004, 0);
+      topCard.position.set(0, 0.792 + stack * 0.005, 0);
       topCard.castShadow = true;
       this.cardCenterGroup.add(topCard);
     }
 
-    // 3) Player's fanned 3D hand facing the camera
+    // 3) Player's fanned 3D hand cleanly facing camera at eye-level with readable suits/ranks & generous hitboxes
     const hand = state.myHand ?? [];
     const legalSet = new Set(state.legalCardIds ?? []);
     const n = hand.length;
-    const fanSpread = n > 6 ? 1.15 : Math.min(0.68, n * 0.16);
+    const fanSpread = n > 6 ? 1.24 : Math.min(0.76, Math.max(0.28, (n - 1) * 0.22));
 
     hand.forEach((card, i) => {
       const frac = n <= 1 ? 0 : i / (n - 1) - 0.5;
@@ -1754,19 +2149,27 @@ export class Kahvehane3DManager {
         this.tileSideMat, this.tileSideMat, face, this.cardBackMat, this.tileSideMat, this.tileSideMat,
       ]);
       const baseX = frac * fanSpread;
-      const baseZ = 0.62 + Math.abs(frac) * 0.08;
-      const liftY = (isLegal ? 0.025 : 0) + (isHovered ? 0.055 : 0);
-      mesh.position.set(baseX, 0.94 + liftY + i * 0.003, baseZ);
-      // Stand card angled facing the camera (+Z)
-      mesh.rotation.set(1.12, 0, -frac * 0.24);
+      const baseZ = 0.68 + Math.abs(frac) * 0.09;
+      const baseY = 1.0 + (isLegal ? 0.032 : 0) + i * 0.004;
+      mesh.position.set(baseX, baseY + (isHovered ? 0.06 : 0), baseZ);
+      // Angled cleanly straight toward eye-level camera (+Z)
+      mesh.rotation.set(0.94, 0, -frac * 0.2);
       mesh.castShadow = true;
       mesh.userData = { cardId: card.id };
       this.cardHandGroup.add(mesh);
-      this.cardHits.push({ mesh, kind: 'card_hand', cardId: card.id });
+      this.cardHandMeshes.set(card.id, { mesh, baseY });
+
+      // Generous invisible hitbox matching the fanned card
+      const hitMesh = new THREE.Mesh(this.cardHitGeo, this.invisibleHitMat);
+      hitMesh.position.copy(mesh.position);
+      hitMesh.rotation.copy(mesh.rotation);
+      hitMesh.userData = { cardId: card.id };
+      this.cardHandGroup.add(hitMesh);
+      this.cardHits.push({ mesh: hitMesh, kind: 'card_hand', cardId: card.id });
 
       if (isLegal) {
-        const dot = new THREE.Mesh(new THREE.CircleGeometry(0.011, 10), this.highlightMat);
-        dot.position.set(baseX, 0.85, baseZ + 0.08);
+        const dot = new THREE.Mesh(new THREE.CircleGeometry(0.014, 12), this.highlightMat);
+        dot.position.set(baseX, 0.87, baseZ + 0.1);
         dot.rotation.x = -Math.PI / 2;
         this.cardHandGroup.add(dot);
       }
@@ -1794,8 +2197,44 @@ export class Kahvehane3DManager {
     this.pointerVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerVec, camera);
 
-    if (this.activeGame === 'okey' && this.okeyDragSlot !== null) {
-      this.okeyDragMoved = true;
+    if (this.activeGame === 'okey') {
+      if (this.okeyDragSlot !== null) {
+        const dist = Math.hypot(ndcX - this.okeyDragStartNdc.x, ndcY - this.okeyDragStartNdc.y);
+        if (!this.okeyDragMoved && dist > 0.018) {
+          this.okeyDragMoved = true;
+          const draggedTile = this.okeyRack[this.okeyDragSlot];
+          if (draggedTile) this.showOkeyDragGhost(draggedTile);
+        }
+        if (this.okeyDragMoved && this.okeyDragGhost) {
+          // Project cursor smoothly onto horizontal plane above table/rack
+          this.okeyRackPlane.set(new THREE.Vector3(0, 1, 0), -(this.okeyGroup.position.y + 0.98));
+          if (this.raycaster.ray.intersectPlane(this.okeyRackPlane, this.dragHitPoint)) {
+            this.okeyDragGhost.position.set(
+              THREE.MathUtils.clamp(this.dragHitPoint.x - this.okeyGroup.position.x, -0.92, 1.05),
+              0.98,
+              THREE.MathUtils.clamp(this.dragHitPoint.z - this.okeyGroup.position.z, -0.5, 0.9)
+            );
+            this.okeyDragGhost.visible = true;
+          }
+        }
+      }
+
+      // Hover rim highlight update (zero scene rebuilds!)
+      const meshes = this.okeyHits.map((h) => h.mesh);
+      const hits = this.raycaster.intersectObjects(meshes, false);
+      if (hits.length > 0) {
+        const rec = this.okeyHits.find((h) => h.mesh === hits[0].object);
+        if (
+          rec &&
+          (rec.kind === 'okey_deck' || rec.kind === 'okey_prev_discard' || rec.kind === 'okey_discard_zone')
+        ) {
+          this.okeyHoverKind = rec.kind;
+        } else {
+          this.okeyHoverKind = null;
+        }
+      } else {
+        this.okeyHoverKind = null;
+      }
       return;
     }
 
@@ -1804,8 +2243,16 @@ export class Kahvehane3DManager {
       const hits = this.raycaster.intersectObjects(meshes, false);
       const nextId = hits.length > 0 ? (hits[0].object.userData.cardId as string | undefined) ?? null : null;
       if (nextId !== this.hoveredCardId) {
+        // Lightweight hover lift without rebuilding scene or dropping click targets
+        if (this.hoveredCardId) {
+          const prev = this.cardHandMeshes.get(this.hoveredCardId);
+          if (prev) prev.mesh.position.y = prev.baseY;
+        }
         this.hoveredCardId = nextId;
-        this.renderCardTable();
+        if (nextId) {
+          const cur = this.cardHandMeshes.get(nextId);
+          if (cur) cur.mesh.position.y = cur.baseY + 0.062;
+        }
       }
     }
   }
@@ -1816,23 +2263,38 @@ export class Kahvehane3DManager {
     const moved = this.okeyDragMoved;
     this.okeyDragSlot = null;
     this.okeyDragMoved = false;
+    this.hideOkeyDragGhost();
 
     if (!moved) return;
+
     this.pointerVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerVec, camera);
     const meshes = this.okeyHits.map((h) => h.mesh);
     const hits = this.raycaster.intersectObjects(meshes, false);
-    if (hits.length === 0) return;
 
-    const hitObj = hits[0].object;
-    const rec = this.okeyHits.find((h) => h.mesh === hitObj);
-    if (!rec) return;
+    if (hits.length > 0) {
+      const rec = this.okeyHits.find((h) => h.mesh === hits[0].object);
+      if (rec) {
+        if (rec.kind === 'okey_discard_zone') {
+          this.throwOkeySlot(fromSlot);
+          return;
+        }
+        if ((rec.kind === 'okey_slot' || rec.kind === 'okey_tile') && typeof rec.index === 'number') {
+          if (rec.index !== fromSlot) {
+            this.swapOkeySlots(fromSlot, rec.index);
+          }
+          return;
+        }
+      }
+    }
 
-    if (rec.kind === 'okey_discard_zone') {
-      this.throwOkeySlot(fromSlot);
-    } else if ((rec.kind === 'okey_slot' || rec.kind === 'okey_tile') && typeof rec.index === 'number') {
-      if (rec.index !== fromSlot) {
-        this.swapOkeySlots(fromSlot, rec.index);
+    // Fallback plane check: releasing dragged tile anywhere in the right-hand TAŞ AT zone discards reliably
+    this.okeyRackPlane.set(new THREE.Vector3(0, 1, 0), -(this.okeyGroup.position.y + 0.85));
+    if (this.raycaster.ray.intersectPlane(this.okeyRackPlane, this.dragHitPoint)) {
+      const lx = this.dragHitPoint.x - this.okeyGroup.position.x;
+      const lz = this.dragHitPoint.z - this.okeyGroup.position.z;
+      if (lx >= 0.66 && lz >= 0.12 && lz <= 0.92) {
+        this.throwOkeySlot(fromSlot);
       }
     }
   }
@@ -1865,7 +2327,8 @@ export class Kahvehane3DManager {
         this.throwOkeySlot(this.okeySelectedSlot);
         return true;
       }
-      return false;
+      this.callbacks.onToast?.('Atmak için önce ıstakadan bir taş seç veya sürükle!');
+      return true;
     }
 
     if (rec.kind === 'okey_tile' && typeof rec.index === 'number') {
@@ -1873,16 +2336,20 @@ export class Kahvehane3DManager {
       if (this.okeyLastClickSlot === rec.index && now - this.okeyLastClickTimeMs < 360) {
         // Double-click throws tile cleanly to discard pile
         this.okeyLastClickSlot = null;
+        this.okeyDragSlot = null;
         this.throwOkeySlot(rec.index);
         return true;
       }
       this.okeyLastClickSlot = rec.index;
       this.okeyLastClickTimeMs = now;
 
+      // Always arm drag tracking cleanly so dragging ANY tile works on the first try
+      this.okeyDragSlot = rec.index;
+      this.okeyDragMoved = false;
+      this.okeyDragStartNdc.copy(this.pointerVec);
+
       if (this.okeySelectedSlot === null) {
         this.okeySelectedSlot = rec.index;
-        this.okeyDragSlot = rec.index;
-        this.okeyDragMoved = false;
         this.renderOkeyScene();
       } else if (this.okeySelectedSlot === rec.index) {
         this.okeySelectedSlot = null;
@@ -1992,14 +2459,28 @@ export class Kahvehane3DManager {
     if (hits.length === 0) return false;
 
     const rec = this.cardHits.find((h) => h.mesh === hits[0].object);
-    if (!rec || rec.kind !== 'card_hand' || !rec.cardId) return false;
+    if (!rec) return false;
 
     const gt = this.activeGame === 'batak' ? 'batak' : 'pisti';
-    this.callbacks.onGameAction?.(gt, this.activeTableId ?? `${gt}-1`, {
-      type: 'play_card',
-      cardId: rec.cardId,
-    });
-    return true;
+    const tableId = this.activeTableId ?? `${gt}-1`;
+
+    if (rec.kind === 'card_start_btn') {
+      this.callbacks.onGameAction?.(gt, tableId, { type: 'start' });
+      return true;
+    }
+
+    if (rec.kind === 'card_hand' && rec.cardId) {
+      if (this.cardState?.status === 'waiting') {
+        this.callbacks.onToast?.('Oyun henüz başlamadı. Masadaki BAŞLAT butonuna tıkla!');
+        return true;
+      }
+      this.callbacks.onGameAction?.(gt, tableId, {
+        type: 'play_card',
+        cardId: rec.cardId,
+      });
+      return true;
+    }
+    return false;
   }
 
   // ─── UPDATE & SMOOTH FOCUSED 3D CAMERA ───────────────────────────────────
@@ -2029,8 +2510,37 @@ export class Kahvehane3DManager {
       }
     }
 
-    // Gentle highlight breathing
+    // Gentle highlight breathing & glowing brass hover rims
+    const pulse = 0.5 + 0.5 * Math.sin(this.clockSec * 4.5);
     this.highlightMat.opacity = 0.56 + Math.sin(this.clockSec * 4.5) * 0.2;
+
+    const isDrawTurn = Boolean(this.okeyState?.isMyTurn && this.okeyState.phase === 'draw');
+    const hasTileReady = this.okeySelectedSlot !== null || this.okeyDragSlot !== null;
+    this.deckRimMat.emissiveIntensity =
+      this.okeyHoverKind === 'okey_deck' ? 1.85 : isDrawTurn ? 0.9 + pulse * 0.75 : 0.4;
+    if (this.okeyDeckRimMesh) {
+      this.okeyDeckRimMesh.scale.setScalar(this.okeyHoverKind === 'okey_deck' ? 1.12 : isDrawTurn ? 1 + pulse * 0.06 : 1);
+    }
+    const canSide = Boolean(this.okeyState?.prevDiscardTile);
+    this.prevRimMat.emissiveIntensity =
+      this.okeyHoverKind === 'okey_prev_discard' ? 1.85 : canSide && isDrawTurn ? 0.8 + pulse * 0.65 : 0.35;
+    if (this.okeyPrevRimMesh) {
+      this.okeyPrevRimMesh.scale.setScalar(this.okeyHoverKind === 'okey_prev_discard' ? 1.12 : 1);
+    }
+    this.discardRimMat.emissiveIntensity =
+      this.okeyHoverKind === 'okey_discard_zone' ? 2.1 : hasTileReady ? 1.05 + pulse * 0.85 : 0.42;
+    this.discardZoneMat.emissiveIntensity =
+      this.okeyHoverKind === 'okey_discard_zone' ? 0.95 : hasTileReady ? 0.52 + pulse * 0.32 : 0.24;
+    if (this.okeyDiscardRimMesh) {
+      this.okeyDiscardRimMesh.scale.setScalar(this.okeyHoverKind === 'okey_discard_zone' ? 1.08 : 1);
+    }
+
+    // Pulse card table BAŞLAT brass pad when ready to start
+    if (this.cardStartBtnGroup?.visible) {
+      const occ = (this.cardState?.seats ?? []).filter((s) => s.occupied).length;
+      const need = this.cardState?.gameType === 'batak' ? 4 : 2;
+      this.cardStartMat.emissiveIntensity = occ >= need ? 0.85 + pulse * 0.7 : 0.28;
+    }
 
     if (!this.activeGame || !camera) return;
 
@@ -2040,16 +2550,16 @@ export class Kahvehane3DManager {
 
     if (this.activeGame === 'okey') {
       const p = this.okeyGroup.position;
-      targetPos.set(p.x, p.y + 1.66, p.z + 1.48);
-      targetLook.set(p.x, p.y + 0.89, p.z + 0.24);
+      targetPos.set(p.x + 0.08, p.y + 1.82, p.z + 1.72);
+      targetLook.set(p.x + 0.08, p.y + 0.88, p.z + 0.24);
     } else if (this.activeGame === 'tavla') {
       const p = this.tavlaGroup.position;
       targetPos.set(p.x, p.y + 1.98, p.z + 0.92);
       targetLook.set(p.x + 0.04, p.y + 0.78, p.z);
     } else {
       const p = this.cardGroup.position;
-      targetPos.set(p.x, p.y + 1.56, p.z + 1.38);
-      targetLook.set(p.x, p.y + 0.86, p.z + 0.2);
+      targetPos.set(p.x, p.y + 1.58, p.z + 1.48);
+      targetLook.set(p.x, p.y + 0.92, p.z + 0.22);
     }
 
     if (!this.camInitialized) {
@@ -2067,6 +2577,7 @@ export class Kahvehane3DManager {
   }
 
   public dispose(): void {
+    this.hideOkeyDragGhost();
     this.clearDynamicGroup(this.okeyRackTilesGroup);
     this.clearDynamicGroup(this.okeyCenterGroup);
     this.clearDynamicGroup(this.tavlaCheckersGroup);
@@ -2074,6 +2585,11 @@ export class Kahvehane3DManager {
     this.clearDynamicGroup(this.cardHandGroup);
     this.clearDynamicGroup(this.cardCenterGroup);
 
+    this.cardStatusTex?.dispose();
+    this.okeyDeckLabelTex?.dispose();
+    this.okeyPrevLabelTex?.dispose();
+    this.okeyDiscardLabelTex?.dispose();
+    this.okeyIndLabelTex?.dispose();
     for (const g of this.sharedGeos) g.dispose();
     for (const m of this.sharedMats) m.dispose();
     for (const t of this.extraTextures) t.dispose();

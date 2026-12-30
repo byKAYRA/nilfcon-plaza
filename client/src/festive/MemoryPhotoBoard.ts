@@ -17,6 +17,7 @@ interface PolaroidSlot {
   group: THREE.Group;
   canvas: HTMLCanvasElement;
   tex: THREE.CanvasTexture;
+  mat: THREE.MeshBasicMaterial;
   photoId: string | null;
 }
 
@@ -131,21 +132,25 @@ function paintPolaroidPhoto(
   const boxW = w - pad * 2;
   const boxH = 198;
 
-  // Center-crop image into polaroid frame
-  const srcRatio = img.width / Math.max(1, img.height);
-  const dstRatio = boxW / boxH;
-  let sx = 0;
-  let sy = 0;
-  let sw = img.width;
-  let sh = img.height;
-  if (srcRatio > dstRatio) {
-    sw = img.height * dstRatio;
-    sx = (img.width - sw) / 2;
-  } else {
-    sh = img.width / dstRatio;
-    sy = (img.height - sh) / 2;
+  // Cover-fit aspect crop into polaroid frame
+  const naturalW = img.naturalWidth || img.width;
+  const naturalH = img.naturalHeight || img.height;
+  if (naturalW > 0 && naturalH > 0) {
+    const srcRatio = naturalW / naturalH;
+    const dstRatio = boxW / boxH;
+    let sx = 0;
+    let sy = 0;
+    let sw = naturalW;
+    let sh = naturalH;
+    if (srcRatio > dstRatio) {
+      sw = naturalH * dstRatio;
+      sx = (naturalW - sw) / 2;
+    } else {
+      sh = naturalW / dstRatio;
+      sy = (naturalH - sh) / 2;
+    }
+    ctx.drawImage(img, sx, sy, sw, sh, pad, pad, boxW, boxH);
   }
-  ctx.drawImage(img, sx, sy, sw, sh, pad, pad, boxW, boxH);
 
   // Warm subtle border vignette
   ctx.strokeStyle = 'rgba(20, 23, 28, 0.16)';
@@ -340,12 +345,17 @@ export class MemoryPhotoBoard {
 
       const tex = this.trackTex(new THREE.CanvasTexture(canvas));
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = true;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      tex.needsUpdate = true;
 
       const mat = this.trackMat(
-        new THREE.MeshStandardMaterial({
+        new THREE.MeshBasicMaterial({
           map: tex,
-          roughness: 0.62,
-          metalness: 0.02,
+          color: 0xffffff,
+          toneMapped: false,
         })
       );
 
@@ -358,7 +368,7 @@ export class MemoryPhotoBoard {
       slotGroup.add(pin);
 
       g.add(slotGroup);
-      this.slots.push({ group: slotGroup, canvas, tex, photoId: null });
+      this.slots.push({ group: slotGroup, canvas, tex, mat, photoId: null });
     }
 
     // Subtle warm gallery light washing the cork board
@@ -392,7 +402,10 @@ export class MemoryPhotoBoard {
         if (slot.photoId !== null) {
           slot.photoId = null;
           paintPolaroidPlaceholder(slot.canvas, i === 0 ? '[E] Fotoğraf As' : 'Boş Çerçeve');
+          slot.tex.colorSpace = THREE.SRGBColorSpace;
+          slot.tex.flipY = true;
           slot.tex.needsUpdate = true;
+          slot.mat.needsUpdate = true;
         }
         continue;
       }
@@ -402,19 +415,30 @@ export class MemoryPhotoBoard {
 
       // Paint editorial placeholder immediately while image decodes
       paintPolaroidPlaceholder(slot.canvas, photo.authorName || 'Yükleniyor...');
+      slot.tex.colorSpace = THREE.SRGBColorSpace;
+      slot.tex.flipY = true;
       slot.tex.needsUpdate = true;
+      slot.mat.needsUpdate = true;
 
       const img = new Image();
-      img.crossOrigin = 'anonymous';
+      if (!/^(data:|blob:)/i.test(photo.dataUrl)) {
+        img.crossOrigin = 'anonymous';
+      }
       img.onload = () => {
         if (this.disposed || slot.photoId !== photo.id) return;
         paintPolaroidPhoto(slot.canvas, img, photo);
+        slot.tex.colorSpace = THREE.SRGBColorSpace;
+        slot.tex.flipY = true;
         slot.tex.needsUpdate = true;
+        slot.mat.needsUpdate = true;
       };
       img.onerror = () => {
         if (this.disposed || slot.photoId !== photo.id) return;
         paintPolaroidPlaceholder(slot.canvas, photo.caption || photo.authorName || 'Anı');
+        slot.tex.colorSpace = THREE.SRGBColorSpace;
+        slot.tex.flipY = true;
         slot.tex.needsUpdate = true;
+        slot.mat.needsUpdate = true;
       };
       img.src = photo.dataUrl;
     }

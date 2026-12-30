@@ -12,11 +12,12 @@ export const GOKART_LIVERY_COLORS: readonly string[] = [
 
 export const GOKART_TOTAL_LAPS = 3;
 export const GOKART_CHECKPOINT_COUNT = 6;
-const TRACK_HALF_WIDTH = 4.2;
-const BARRIER_HALF_WIDTH = 5.25; // Soft tire-barrier bounce edge matched to 84m×58m GP circuit
-const CURB_START_OFFSET = 3.85;
+const TRACK_HALF_WIDTH = 5.1;
+const BARRIER_HALF_WIDTH = 6.0; // Soft tire-barrier bounce edge matched to 10.2m wide F1 GP circuit
+const CURB_START_OFFSET = 4.65;
+const CHECKPOINT_GATE_WIDTH = 13.5; // Generous 13.5m gate width for reliable registration every lap
 const KART_COLLISION_RADIUS = 0.96;
-const SPEED_DISPLAY_SCALE = 3.9; // m/s -> arcade km/h readout (~92 km/h base, ~120 km/h nitro)
+const SPEED_DISPLAY_SCALE = 3.9; // m/s -> arcade km/h readout (~105 km/h base, ~130 km/h nitro)
 
 export interface GoKartTouchInput {
   gas: boolean;
@@ -710,8 +711,8 @@ export class GoKartController {
     this.kart = buildGoKartMesh(this.seatIndex + 1, livery, options.showDriver ?? true);
     this.group.add(this.kart.root);
 
-    // Subtle brass/paper ground checkpoint guide (no purple/cyan neon!)
-    this.nextGateGeo = new THREE.RingGeometry(2.7, 3.3, 24);
+    // Subtle brass/paper ground checkpoint guide (sized for 10.2m wide F1 circuit)
+    this.nextGateGeo = new THREE.RingGeometry(3.8, 4.5, 32);
     this.nextGateGeo.rotateX(-Math.PI / 2);
     this.nextGateMat = new THREE.MeshBasicMaterial({
       color: '#D4A259',
@@ -810,8 +811,9 @@ export class GoKartController {
       });
     }
 
-    // Safe infield barrier radius scales cleanly with circuit size (small oval vs 84m×58m GP)
-    this.infieldSafeRadius = Math.max(8.5, Math.min(minDistToCenter - BARRIER_HALF_WIDTH - 2.0, minDistToCenter * 0.65));
+    // Non-circular F1 circuit uses strict lateral barrier clamping (±6.0m from spline),
+    // so keep infieldSafeRadius tiny (emergency fallback only) to avoid pushing karts in the Esses.
+    this.infieldSafeRadius = Math.max(4.0, Math.min(minDistToCenter - BARRIER_HALF_WIDTH - 4.0, 10.0));
 
     // 6 ordered checkpoint gates evenly distributed by arc length around the GP circuit
     for (let i = 0; i < GOKART_CHECKPOINT_COUNT; i++) {
@@ -981,7 +983,7 @@ export class GoKartController {
         s = this.trackSamples[i];
       }
     }
-    const lateral = col * 1.7;
+    const lateral = col * 1.9;
     this.pos.set(s.x + s.px * lateral, this.sampleRoadHeight(lateral), s.z + s.pz * lateral);
     this.yaw = Math.atan2(s.tx, s.tz);
     this.vel.set(0, 0, 0);
@@ -998,15 +1000,23 @@ export class GoKartController {
 
   public respawnOnTrack(): void {
     const resetIdx = (this.nextCheckpoint - 1 + GOKART_CHECKPOINT_COUNT) % GOKART_CHECKPOINT_COUNT;
-    const gate = this.checkpoints[resetIdx];
-    this.pos.set(gate.x, 0.095, gate.z);
+    const gate = this.checkpoints[resetIdx] ?? this.checkpoints[0];
+    if (!gate) return;
+    // Slight offset back on start straight when resetting right at race start
+    const backOffset = resetIdx === 0 ? 1.8 : 0;
+    const sinY = Math.sin(gate.yaw);
+    const cosY = Math.cos(gate.yaw);
+    this.pos.set(gate.x - sinY * backOffset, 0.095, gate.z - cosY * backOffset);
     this.yaw = gate.yaw;
     this.vel.set(0, 0, 0);
     this.speed = 0;
+    this.steering = 0;
     this.isDrifting = false;
     this.isBoosting = false;
+    this.wrongWay = false;
     this.kart.root.position.copy(this.pos);
     this.kart.root.rotation.set(0, this.yaw, 0);
+    this.kart.bodyTilt.rotation.set(0, 0, 0);
   }
 
   private sampleRoadHeight(lateral: number): number {
@@ -1177,10 +1187,10 @@ export class GoKartController {
         this.camShake = Math.min(0.14, this.camShake + dt * 0.7);
       }
 
-      const maxSpeed = this.isBoosting ? 30.8 : this.isTouchingCurb ? 19.6 : 23.6;
-      const accel = this.isBoosting ? 28.5 : 17.8;
-      const brakeForce = 24.0;
-      const reverseMax = -8.0;
+      const maxSpeed = this.isBoosting ? 33.5 : this.isTouchingCurb ? 22.0 : 26.8;
+      const accel = this.isBoosting ? 31.0 : 19.5;
+      const brakeForce = 26.0;
+      const reverseMax = -8.5;
 
       if (gas) {
         this.speed += accel * dt;
@@ -1223,20 +1233,20 @@ export class GoKartController {
         this.driftDir = 0;
       }
 
-      // Speed-sensitive steering response
+      // Speed-sensitive steering response tuned for sweeping Esses & tight T1 hairpin
       const speedRatio = clamp(Math.abs(this.speed) / 14, 0, 1);
       const steerSign = this.speed >= -0.05 ? 1 : -1;
-      const baseTurnRate = this.isDrifting ? 2.45 : 2.02;
-      const driftBias = this.isDrifting ? this.driftDir * 0.28 : 0;
+      const baseTurnRate = this.isDrifting ? 2.52 : 2.12;
+      const driftBias = this.isDrifting ? this.driftDir * 0.26 : 0;
       const turnInput = clamp(this.steering + driftBias, -1.25, 1.25);
       this.yaw += turnInput * baseTurnRate * speedRatio * steerSign * dt;
 
-      // Arcade lateral grip blending (drifting lets tail swing out smoothly!)
+      // Crisp arcade lateral grip blending (high-speed stability + playful controllable drift)
       const fwdX = Math.sin(this.yaw);
       const fwdZ = Math.cos(this.yaw);
       const desiredVx = fwdX * this.speed;
       const desiredVz = fwdZ * this.speed;
-      const grip = this.isDrifting ? 2.9 : 8.8;
+      const grip = this.isDrifting ? 3.2 : 9.4;
       const alpha = Math.min(1, grip * dt);
       this.vel.x = THREE.MathUtils.lerp(this.vel.x, desiredVx, alpha);
       this.vel.z = THREE.MathUtils.lerp(this.vel.z, desiredVz, alpha);
@@ -1406,7 +1416,7 @@ export class GoKartController {
     const gate = this.checkpoints[this.nextCheckpoint];
     if (!gate) return;
     const dist = Math.hypot(this.pos.x - gate.x, this.pos.z - gate.z);
-    if (dist <= 7.8 && nowMs - this.lastCheckpointEmitMs >= 1000) {
+    if (dist <= CHECKPOINT_GATE_WIDTH && nowMs - this.lastCheckpointEmitMs >= 750) {
       this.lastCheckpointEmitMs = nowMs;
       const passedIdx = this.nextCheckpoint;
       this.callbacks.onCheckpoint?.(passedIdx, this.pos.x, this.pos.z);
