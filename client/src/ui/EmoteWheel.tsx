@@ -80,6 +80,12 @@ export const EmoteWheel: React.FC<EmoteWheelProps> = ({ open, onSelect, onClose 
     const onMove = (e: PointerEvent) => {
       setHoveredIdx(computeSliceFromClientPoint(e.clientX, e.clientY));
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'KeyB') {
         if (hoveredIdx !== null) {
@@ -89,9 +95,11 @@ export const EmoteWheel: React.FC<EmoteWheelProps> = ({ open, onSelect, onClose 
       }
     };
     window.addEventListener('pointermove', onMove);
+    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [open, hoveredIdx, computeSliceFromClientPoint, onSelect, onClose]);

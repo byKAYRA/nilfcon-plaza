@@ -313,9 +313,11 @@ export class WorldOrchestrator {
           });
         },
         onScratch: (deck) => {
-          this.ytSync.triggerScratch(deck === 'left' ? 'wikki' : 'back');
-          this.djStage.triggerPadPulse(15);
-          this.network.send({ type: 'dj_pad', padIndex: 15 });
+          this.ensureDjOrWarn(() => {
+            this.ytSync.triggerScratch(deck === 'left' ? 'wikki' : 'back');
+            this.djStage.triggerPadPulse(15);
+            this.network.send({ type: 'dj_pad', padIndex: 15 });
+          });
         },
         onCrossfaderChange: (value) => {
           this.ensureDjOrWarn(() => {
@@ -331,10 +333,12 @@ export class WorldOrchestrator {
           });
         },
         onPadPress: (padIndex) => {
-          // SoundEngine already fired inside DJ3DDeckManager; duck YouTube & broadcast to peers
-          this.ytSync.duckTemporarily(padIndex === 14 ? 900 : padIndex === 6 || padIndex === 12 ? 680 : 320, 0.28);
-          this.djStage.triggerPadPulse(padIndex);
-          this.network.send({ type: 'dj_pad', padIndex });
+          // SoundEngine already fired inside DJ3DDeckManager; claim booth if empty, duck YouTube & broadcast
+          this.ensureDjOrWarn(() => {
+            this.ytSync.duckTemporarily(padIndex === 14 ? 900 : padIndex === 6 || padIndex === 12 ? 680 : 320, 0.28);
+            this.djStage.triggerPadPulse(padIndex);
+            this.network.send({ type: 'dj_pad', padIndex });
+          });
         },
         onToggleStrobe: () => {
           const dj = useGameStore.getState().djState;
@@ -624,6 +628,7 @@ export class WorldOrchestrator {
       store.settingsOpen ||
       store.directorOpen ||
       store.isDjPanelOpen ||
+      store.uiPopupOpen ||
       store.activeGameModal !== null
     ) {
       return 'ui';
@@ -940,10 +945,15 @@ export class WorldOrchestrator {
     });
 
     this.network.on('raffle_sync', (msg) => {
+      const store = useGameStore.getState();
       this.raffle.syncState(msg.raffle);
+      const isParticipating =
+        msg.raffle.status === 'open' &&
+        Boolean(store.playerId && msg.raffle.participants.some((p) => p.playerId === store.playerId));
+      this.raffleJoinedLocal = isParticipating;
       for (const l of this.hudListeners) l.onRaffleUpdate?.(msg.raffle);
       if (msg.raffle.status === 'done' && msg.raffle.winnerName) {
-        useGameStore.getState().showToast(`🎁 Çekiliş Kazananı: ${msg.raffle.winnerName}!`, 5000);
+        store.showToast(`🎁 Çekiliş Kazananı: ${msg.raffle.winnerName}!`, 5000);
       }
     });
 
@@ -952,6 +962,7 @@ export class WorldOrchestrator {
       for (const l of this.hudListeners) l.onMiniEventUpdate?.(msg.event);
       if (msg.event.active) {
         this.fireworks.launchFirework({ x: 0, y: 2, z: -24 }, 'gold');
+        this.recordPassport('mini_event_star');
         useGameStore.getState().showToast(`📣 ${msg.event.title}`, 5000);
       }
     });
@@ -1010,6 +1021,15 @@ export class WorldOrchestrator {
         msg.gameType === 'batak'
       ) {
         this.kahvehane3D.handleGameState(msg.gameType, msg.tableId, msg.state);
+        if (this.activeTableKind === 'kahvehane' && this.activeTableGameType === msg.gameType) {
+          const seat = this.kahvehane3D.getSeatTransform();
+          if (seat) {
+            this.playerPos.copy(seat.position);
+            this.playerRotY = seat.rotationY;
+            this.localAvatar.group.position.copy(this.playerPos);
+            this.localAvatar.group.rotation.y = this.playerRotY;
+          }
+        }
       } else if (msg.gameType === 'airhockey' || msg.gameType === 'foosball') {
         this.arcade3D.handleGameState(msg.gameType, msg.tableId, msg.state);
       } else {
@@ -1089,7 +1109,7 @@ export class WorldOrchestrator {
     this.localAvatar.setDanceStyle(dance);
     if (dance === 'halay') {
       this.network.send({ type: 'halay_start' });
-      this.recordPassport('halay');
+      this.recordPassport('chain_halay');
     } else if (dance) {
       this.animState = dance === 'clap' ? 'emote_clap' : 'emote_dance';
       this.network.send({ type: 'emote', animState: this.animState });
@@ -1412,7 +1432,7 @@ export class WorldOrchestrator {
             }
           };
           img.src = dataUrl;
-          this.recordPassport('photo');
+          this.recordPassport('memory_photo');
           store.showToast('Toplu Fotoğraf indirildi ve 3D Anı Panosuna asıldı!', 4000);
         }
       }
@@ -1473,6 +1493,7 @@ export class WorldOrchestrator {
     this.leaveActiveMode();
     if (document.pointerLockElement) document.exitPointerLock();
     this.activeTableKind = 'dj_deck';
+    store.setIn3DTableMode(true);
     this.network.send({ type: 'dj_claim' });
     for (const l of this.hudListeners) {
       l.onTableBarChange?.({
@@ -1550,13 +1571,15 @@ export class WorldOrchestrator {
   }
 
   public applyMobileLook(dx: number, dy: number): void {
-    if (this.getInputOwner() !== 'world') return;
+    const owner = this.getInputOwner();
+    if (owner !== 'world' && owner !== 'snowball') return;
     this.lookYaw -= dx * 0.0055;
     this.lookPitch = Math.max(-1.32, Math.min(1.12, this.lookPitch + dy * 0.0045));
   }
 
   public triggerJump(): void {
-    if (this.getInputOwner() !== 'world') return;
+    const owner = this.getInputOwner();
+    if (owner !== 'world' && owner !== 'snowball') return;
     if (this.sittingBenchId) {
       this.sittingBenchId = null;
       return;
@@ -1609,6 +1632,21 @@ export class WorldOrchestrator {
     }
     if (this.sittingBenchId) {
       this.sittingBenchId = null;
+      return;
+    }
+    // Check nearby joinable Chain Halay leader first!
+    const store = useGameStore.getState();
+    const joinableHalay = this.chainHalay.getNearbyJoinableLeader(
+      { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+      store.playerId ?? 'local',
+      this.latestPlayersList
+    );
+    if (joinableHalay) {
+      this.activeDance = 'halay';
+      this.localAvatar.setDanceStyle('halay');
+      this.network.send({ type: 'halay_join', leaderId: joinableHalay.leaderId });
+      this.recordPassport('chain_halay');
+      store.showToast(`${joinableHalay.leaderName} halay zincirine katıldın! 💃`, 2600);
       return;
     }
     const targetId = this.closestAnchorId ?? this.findBest3DAnchor();
@@ -1692,6 +1730,7 @@ export class WorldOrchestrator {
       } else {
         this.network.send({ type: 'raffle_join' });
         this.raffleJoinedLocal = true;
+        this.recordPassport('raffle_entry');
         store.showToast('Çekilişe katıldın! Tekrar basarsan çekilişi başlatır.');
       }
       return;
@@ -1713,6 +1752,7 @@ export class WorldOrchestrator {
         this.localAvatar.group.position.copy(this.playerPos);
         this.localAvatar.group.rotation.y = this.playerRotY;
         this.localAvatar.setAnimation('sit');
+        this.recordPassport('kahvehane_tea');
         store.showToast('Kahvehane verandasına oturdun.');
       }
       return;
@@ -1733,6 +1773,7 @@ export class WorldOrchestrator {
     if (id.includes('gong')) {
       this.venueProps.hitGong();
       this.sound.playBoxingBell();
+      this.recordPassport('boxing_gong');
       return;
     }
     if (id.includes('bag')) {
@@ -1788,7 +1829,7 @@ export class WorldOrchestrator {
       this.frozenUntilMs = 0;
       this.localAvatar.setFrozen(false);
       this.sound.playSparkler();
-      this.recordPassport('firepit');
+      this.recordPassport('fire_jam');
       store.showToast('Ateş başına oturdun, için ısınıyor!');
       return;
     }
@@ -1806,6 +1847,7 @@ export class WorldOrchestrator {
     this.activeTableKind = 'kahvehane';
     this.activeTableGameType = gameType;
     this.activeTableId = tableId;
+    store.setIn3DTableMode(true);
     this.kahvehane3D.enterTable(gameType, tableId, store.playerId ?? 'local');
     const seat = this.kahvehane3D.getSeatTransform();
     if (seat) {
@@ -1818,7 +1860,7 @@ export class WorldOrchestrator {
     }
     if (document.pointerLockElement) document.exitPointerLock();
     this.network.send({ type: 'game_join', gameType, tableId });
-    this.recordPassport('kahvehane');
+    this.recordPassport('kahvehane_tea');
     for (const l of this.hudListeners) {
       l.onTableBarChange?.({
         kind: 'kahvehane',
@@ -1833,6 +1875,7 @@ export class WorldOrchestrator {
     this.activeTableKind = 'arcade';
     this.activeTableGameType = gameType;
     this.activeTableId = tableId;
+    useGameStore.getState().setIn3DTableMode(true);
     this.arcade3D.enterTable(gameType, tableId);
     const seat = this.arcade3D.getSeatTransform();
     if (seat) {
@@ -1856,6 +1899,7 @@ export class WorldOrchestrator {
   public enterFairgroundBooth(booth: 'shooting' | 'ringtoss'): void {
     this.leaveActiveMode();
     this.activeTableKind = 'fairground';
+    useGameStore.getState().setIn3DTableMode(true);
     this.fairground3D.enterBooth(booth);
     for (const l of this.hudListeners) {
       l.onTableBarChange?.({
@@ -1898,6 +1942,7 @@ export class WorldOrchestrator {
     this.activeTableKind = null;
     this.activeTableGameType = null;
     this.activeTableId = null;
+    useGameStore.getState().setIn3DTableMode(false);
     for (const l of this.hudListeners) l.onTableBarChange?.(null);
     this.leave3DGame(true);
   }
@@ -2052,6 +2097,9 @@ export class WorldOrchestrator {
     }
     this.playerVel.set(0, 0, 0);
     store.setActive3DGame(null);
+    // Restore camera studio mode & camera.near clipping plane (e.g. after Snowball forced FPS mode)
+    this.cameraStudio.setMode(store.cameraMode);
+    this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov' && store.cameraMode !== 'first_person';
   }
 
   private handleIncoming3DGameState(gameType: MiniGameType, state: Record<string, unknown>): void {
@@ -2551,7 +2599,9 @@ export class WorldOrchestrator {
       if (camMode === 'third_person' && active3D === 'gokart' && this.goKart) {
         this.goKart.updateCamera(this.engine.camera, dt);
       } else if (camMode === 'first_person') {
-        this.cameraStudio.setMode('first_person');
+        if (this.cameraStudio.getMode() !== 'first_person') {
+          this.cameraStudio.setMode('first_person');
+        }
         this.cameraStudio.update(
           dt,
           this.elapsedTime,
@@ -2651,8 +2701,8 @@ export class WorldOrchestrator {
         equippedItemId: store.hotbar[store.activeHotbarSlot] ?? null,
         onScooter: Boolean(this.activeScooterId),
       });
-      // Sync Snowball Arena PvP position directly to SnowballServer!
-      if (store.active3DGame === 'snowball') {
+      // Sync Snowball Arena PvP position directly to SnowballServer (skip while frozen to avoid 20Hz error spam!)
+      if (store.active3DGame === 'snowball' && serverNowMs >= this.frozenUntilMs) {
         this.sendGameAction('snowball', 'snowball_main', {
           type: 'player_sync',
           position: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
@@ -2736,6 +2786,9 @@ export class WorldOrchestrator {
     const stopLerp = isSlippery ? dt * 0.65 : dt * 12;
 
     if (inputLen > 0.05) {
+      if (this.activeDance === 'halay') {
+        this.network.send({ type: 'halay_leave' });
+      }
       this.activeDance = null;
       this.localAvatar.setDanceStyle(null);
       const nx = moveX / Math.max(1, inputLen);
@@ -2765,8 +2818,21 @@ export class WorldOrchestrator {
         }
       }
     } else {
-      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, 0, stopLerp);
-      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, stopLerp);
+      // If following a Chain Halay leader, gently pull along the synchronized snake target!
+      const localId = useGameStore.getState().playerId;
+      const halayTarget =
+        this.activeDance === 'halay' && localId ? this.chainHalay.getFollowerTarget(localId) : null;
+      if (halayTarget) {
+        const alpha = 1 - Math.exp(-8 * dt);
+        this.playerPos.x = THREE.MathUtils.lerp(this.playerPos.x, halayTarget.position.x, alpha);
+        this.playerPos.z = THREE.MathUtils.lerp(this.playerPos.z, halayTarget.position.z, alpha);
+        this.playerRotY = halayTarget.rotationY;
+        this.playerVel.x = 0;
+        this.playerVel.z = 0;
+      } else {
+        this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, 0, stopLerp);
+        this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, stopLerp);
+      }
     }
 
     const gravity = this.chaosState.active && this.chaosState.mode === 'low_gravity' ? 6.5 : 18;

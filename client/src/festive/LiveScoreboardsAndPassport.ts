@@ -476,6 +476,17 @@ export class LiveScoreboardsAndPassport {
     this.crownMesh.rotation.y = time * 0.9;
     this.crownMesh.position.y = 3.82 + Math.sin(time * 2.2) * 0.06;
 
+    // Auto-clear expired plaza mini-event locally as well as via server sync
+    if (this.miniEvent?.active && this.miniEvent.endsAtMs > 0 && Date.now() >= this.miniEvent.endsAtMs) {
+      this.miniEvent = {
+        active: false,
+        kind: null,
+        title: '',
+        startedAtMs: 0,
+        endsAtMs: 0,
+      };
+    }
+
     // Crimson event beacon pulse when a plaza mini-event is live
     if (this.miniEvent?.active) {
       const pulse = 0.9 + Math.sin(time * 4.5) * 0.22;

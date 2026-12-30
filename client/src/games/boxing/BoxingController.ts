@@ -600,6 +600,8 @@ export class BoxingController {
   private unsubGameState: (() => void) | null = null;
   private unsubKeyDown: ((e: KeyboardEvent) => void) | null = null;
   private unsubKeyUp: ((e: KeyboardEvent) => void) | null = null;
+  private unsubBlur: (() => void) | null = null;
+  private unsubVis: (() => void) | null = null;
 
   constructor(opts: BoxingControllerOptions) {
     this.scene = opts.scene;
@@ -958,8 +960,21 @@ export class BoxingController {
       }
     };
 
+    this.unsubBlur = () => {
+      this.heldKeys.clear();
+      if (this.guardHeld) this.setGuard(false);
+    };
+    this.unsubVis = () => {
+      if (document.hidden) {
+        this.heldKeys.clear();
+        if (this.guardHeld) this.setGuard(false);
+      }
+    };
+
     window.addEventListener('keydown', this.unsubKeyDown);
     window.addEventListener('keyup', this.unsubKeyUp);
+    window.addEventListener('blur', this.unsubBlur);
+    document.addEventListener('visibilitychange', this.unsubVis);
   }
 
   public setMyPlayerId(playerId: string | null): void {
@@ -1932,6 +1947,8 @@ export class BoxingController {
     if (typeof window !== 'undefined') {
       if (this.unsubKeyDown) window.removeEventListener('keydown', this.unsubKeyDown);
       if (this.unsubKeyUp) window.removeEventListener('keyup', this.unsubKeyUp);
+      if (this.unsubBlur) window.removeEventListener('blur', this.unsubBlur);
+      if (this.unsubVis) document.removeEventListener('visibilitychange', this.unsubVis);
     }
 
     if (this.bagPivot) {

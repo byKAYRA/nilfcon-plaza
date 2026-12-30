@@ -247,7 +247,32 @@ if (clientDist) {
 }
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 512 * 1024 });
+
+const RATE_LIMIT_MS: Partial<Record<ClientMessage['type'], number>> = {
+  chat_send: 250,
+  item_effect: 60,
+  wish_lantern_launch: 2000,
+  memory_photo_pin: 3000,
+  mini_event_start: 5000,
+  raffle_draw: 1500,
+  dj_pad: 55,
+};
+const socketRateLimits = new WeakMap<WebSocket, Map<string, number>>();
+
+function allowRateLimited(ws: WebSocket, type: ClientMessage['type'], nowMs: number): boolean {
+  const minMs = RATE_LIMIT_MS[type];
+  if (!minMs) return true;
+  let map = socketRateLimits.get(ws);
+  if (!map) {
+    map = new Map<string, number>();
+    socketRateLimits.set(ws, map);
+  }
+  const last = map.get(type) ?? 0;
+  if (nowMs - last < minMs) return false;
+  map.set(type, nowMs);
+  return true;
+}
 
 let midnightBroadcasted = Date.now() >= NEW_YEAR_TARGET_MS;
 let lastRehearsalMs = 0;
@@ -331,6 +356,14 @@ wss.on('connection', (ws: WebSocket) => {
         isNewYearReached: snapshot.isNewYearReached,
       });
 
+      // Hydrate active festive & plaza states for newly connected / refreshed players
+      send(ws, { type: 'wish_lanterns_sync', lanterns: room.getWishLanterns() });
+      send(ws, { type: 'memory_photos_sync', photos: room.getMemoryPhotos() });
+      send(ws, { type: 'raffle_sync', raffle: room.getRaffleState() });
+      send(ws, { type: 'mini_event_sync', event: room.getMiniEventState() });
+      send(ws, { type: 'chaos_sync', chaos: room.getChaosState() });
+      send(ws, { type: 'leaderboard_sync', entries: room.getLeaderboards() });
+
       broadcast({ type: 'player_joined', player: joined.player }, joined.player.id);
       broadcast({ type: 'chat_message', message: joined.systemMessage });
       if (joined.reconnected) {
@@ -347,6 +380,7 @@ wss.on('connection', (ws: WebSocket) => {
     }
 
     const nowMs = Date.now();
+    if (!allowRateLimited(ws, msg.type, nowMs)) return;
 
     switch (msg.type) {
       case 'player_move': {
@@ -679,6 +713,12 @@ const clockCheckTimer = setInterval(() => {
   const expiredChaos = room.expireChaos(nowMs);
   if (expiredChaos) {
     broadcast({ type: 'chaos_sync', chaos: expiredChaos });
+  }
+
+  // Auto-expire timed Plaza mini-events
+  const expiredMiniEvent = room.expireMiniEvent(nowMs);
+  if (expiredMiniEvent) {
+    broadcast({ type: 'mini_event_sync', event: expiredMiniEvent });
   }
 }, CLOCK_CHECK_INTERVAL_MS);
 

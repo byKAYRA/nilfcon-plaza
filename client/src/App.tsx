@@ -80,6 +80,31 @@ export const App: React.FC = () => {
   const [passportOpen, setPassportOpen] = useState(false);
   const [eventModalOpen, setEventModalOpen] = useState(false);
   const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
+  const [cardMeta, setCardMeta] = useState<{
+    gameType: 'pisti' | 'batak';
+    status: string;
+    phase: string;
+    isMyTurn: boolean;
+    highestBid: number;
+  } | null>(null);
+
+  // Sync local popup open state to Zustand so world hotkeys & mobile controls lock properly, and Escape closes them!
+  useEffect(() => {
+    const anyPopup = ytModalOpen || wishModalOpen || passportOpen || eventModalOpen || emoteWheelOpen;
+    useGameStore.getState().setUiPopupOpen(anyPopup);
+    if (!anyPopup) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setYtModalOpen(false);
+        setWishModalOpen(false);
+        setPassportOpen(false);
+        setEventModalOpen(false);
+        setEmoteWheelOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [ytModalOpen, wishModalOpen, passportOpen, eventModalOpen, emoteWheelOpen]);
 
   // 3D Minigame HUD States
   const [goKartState, setGoKartState] = useState<GoKartServerStateView | null>(null);
@@ -109,6 +134,15 @@ export const App: React.FC = () => {
         if (gameType === 'gokart') setGoKartState(state as unknown as GoKartServerStateView);
         else if (gameType === 'iceskating') setIceState(state as unknown as IceSkatingServerView);
         else if (gameType === 'snowball') setSnowballState(state as unknown as SnowballServerState);
+        else if (gameType === 'pisti' || gameType === 'batak') {
+          setCardMeta({
+            gameType,
+            status: String(state.status ?? 'waiting'),
+            phase: String(state.phase ?? ''),
+            isMyTurn: Boolean(state.isMyTurn),
+            highestBid: typeof state.highestBid === 'number' ? state.highestBid : 0,
+          });
+        }
       },
     });
 
@@ -242,7 +276,55 @@ export const App: React.FC = () => {
             </>
           )}
           {tableBar.kind === 'kahvehane' && (tableBar.gameType === 'pisti' || tableBar.gameType === 'batak') && (
-            <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('start')}>Eli Başlat</button>
+            <>
+              <button
+                className={`nc-btn nc-btn-sm ${tableBar.gameType === 'pisti' ? 'nc-btn-active' : 'nc-btn-ghost'}`}
+                onClick={() => orchestratorRef.current?.enterKahvehaneTable('pisti', 'pisti-1')}
+              >
+                Pişti
+              </button>
+              <button
+                className={`nc-btn nc-btn-sm ${tableBar.gameType === 'batak' ? 'nc-btn-active' : 'nc-btn-ghost'}`}
+                onClick={() => orchestratorRef.current?.enterKahvehaneTable('batak', 'batak-1')}
+              >
+                Batak
+              </button>
+              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('start')}>Eli Başlat</button>
+              {tableBar.gameType === 'batak' && cardMeta?.phase === 'bidding' && cardMeta.isMyTurn && (
+                <>
+                  <button
+                    className="nc-btn nc-btn-sm nc-btn-ghost"
+                    onClick={() => orchestratorRef.current?.kahvehane3D.sendCardAction({ type: 'bid', bid: 0 })}
+                  >
+                    Pas
+                  </button>
+                  {[Math.max(4, cardMeta.highestBid + 1), Math.max(6, cardMeta.highestBid + 2), Math.max(8, cardMeta.highestBid + 3)]
+                    .filter((b, i, arr) => b <= 13 && arr.indexOf(b) === i)
+                    .map((bidVal) => (
+                      <button
+                        key={bidVal}
+                        className="nc-btn nc-btn-sm nc-btn-primary"
+                        onClick={() => orchestratorRef.current?.kahvehane3D.sendCardAction({ type: 'bid', bid: bidVal })}
+                      >
+                        İhale {bidVal}
+                      </button>
+                    ))}
+                </>
+              )}
+              {tableBar.gameType === 'batak' && cardMeta?.phase === 'choose_trump' && cardMeta.isMyTurn && (
+                <>
+                  {(['spades', 'hearts', 'diamonds', 'clubs'] as const).map((suit) => (
+                    <button
+                      key={suit}
+                      className="nc-btn nc-btn-sm nc-btn-primary"
+                      onClick={() => orchestratorRef.current?.kahvehane3D.sendCardAction({ type: 'choose_trump', suit })}
+                    >
+                      {suit === 'spades' ? '♠ Maça' : suit === 'hearts' ? '♥ Kupa' : suit === 'diamonds' ? '♦ Karo' : '♣ Sinek'}
+                    </button>
+                  ))}
+                </>
+              )}
+            </>
           )}
           {tableBar.kind === 'arcade' && (
             <>

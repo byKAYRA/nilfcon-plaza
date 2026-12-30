@@ -75,10 +75,10 @@ export const RINK_CENTER = {
   z: VENUES.iceskating.center.z,
 };
 export const ICE_SURFACE_Y = 0.12;
-export const RINK_OUTER_RX = 10.2;
-export const RINK_OUTER_RZ = 13.0;
-export const RINK_INNER_RX = 9.25;
-export const RINK_INNER_RZ = 12.05;
+export const RINK_OUTER_RX = 16.0;
+export const RINK_OUTER_RZ = 20.0;
+export const RINK_INNER_RX = 15.4;
+export const RINK_INNER_RZ = 19.4;
 
 const MAX_SKATE_SPEED = 11.4; // m/s (~41 km/h feel-good arcade speed)
 const ICE_COAST_DRAG = 0.36; // very low friction gliding!
@@ -241,6 +241,8 @@ export class IceSkatingController {
   private keys = new Set<string>();
   private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private keyupHandler: ((e: KeyboardEvent) => void) | null = null;
+  private blurHandler: (() => void) | null = null;
+  private visHandler: (() => void) | null = null;
   private touchInput: IceSkatingTouchInput = {
     throttle: 0,
     steer: 0,
@@ -411,8 +413,16 @@ export class IceSkatingController {
     this.keyupHandler = (e: KeyboardEvent) => {
       this.keys.delete(e.code);
     };
+    this.blurHandler = () => {
+      this.keys.clear();
+    };
+    this.visHandler = () => {
+      if (document.hidden) this.keys.clear();
+    };
     window.addEventListener('keydown', this.keydownHandler);
     window.addEventListener('keyup', this.keyupHandler);
+    window.addEventListener('blur', this.blurHandler);
+    document.addEventListener('visibilitychange', this.visHandler);
   }
 
   public detachKeyboard(): void {
@@ -423,6 +433,14 @@ export class IceSkatingController {
     if (this.keyupHandler) {
       window.removeEventListener('keyup', this.keyupHandler);
       this.keyupHandler = null;
+    }
+    if (this.blurHandler) {
+      window.removeEventListener('blur', this.blurHandler);
+      this.blurHandler = null;
+    }
+    if (this.visHandler) {
+      document.removeEventListener('visibilitychange', this.visHandler);
+      this.visHandler = null;
     }
     this.keys.clear();
   }

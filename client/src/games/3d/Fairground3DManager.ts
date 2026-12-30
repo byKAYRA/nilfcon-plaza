@@ -821,12 +821,9 @@ export class Fairground3DManager {
     };
   }
 
+  // Window listeners kept as no-op fallback only; WorldOrchestrator already forwards pointermove/up cleanly
   private attachWindowListeners(): void {
-    if (this.windowListenersAttached) return;
-    this.boundCanvas = document.querySelector('canvas');
-    window.addEventListener('pointermove', this.onWindowPointerMove);
-    window.addEventListener('pointerup', this.onWindowPointerUp);
-    this.windowListenersAttached = true;
+    // Intentionally disabled to prevent double pointermove/pointerup raycasting with WorldOrchestrator
   }
 
   private detachWindowListeners(): void {
@@ -1126,20 +1123,28 @@ export class Fairground3DManager {
     }
   }
 
+  private sharedRingGeo: THREE.BufferGeometry | null = null;
+  private sharedRingMat: THREE.MeshStandardMaterial | null = null;
+
   private spawnRingToss(endLocal: THREE.Vector3, landedBottle: GlassBottle | null, arcHeight = 0.92): void {
-    const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.115, 0.018, 8, 20));
-    ringGeo.rotateX(Math.PI / 2);
-    const ringMat = this.trackMat(
-      PBRTextureFactory.createMaterial('brass', 1, 1, {
-        metalness: 0.9,
-        roughness: 0.2,
-        color: '#E5BE7E',
-      })
-    );
-    const mesh = new THREE.Mesh(ringGeo, ringMat);
+    if (!this.sharedRingGeo) {
+      const geo = this.trackGeo(new THREE.TorusGeometry(0.115, 0.018, 8, 20));
+      geo.rotateX(Math.PI / 2);
+      this.sharedRingGeo = geo;
+    }
+    if (!this.sharedRingMat) {
+      this.sharedRingMat = this.trackMat(
+        PBRTextureFactory.createMaterial('brass', 1, 1, {
+          metalness: 0.9,
+          roughness: 0.2,
+          color: '#E5BE7E',
+        })
+      );
+    }
+    const mesh = new THREE.Mesh(this.sharedRingGeo, this.sharedRingMat);
     const startLocal = this.tossStartLocal.clone();
     mesh.position.copy(startLocal);
-    mesh.castShadow = true;
+    mesh.castShadow = false;
     this.ringTossGroup.add(mesh);
 
     this.activeRings.push({

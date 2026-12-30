@@ -636,10 +636,11 @@ export class SnowballController {
   public syncServerState(state: SnowballServerState | null): void {
     if (!state) return;
 
-    // Reconcile server projectiles
+    // Reconcile remote server projectiles (skip own projectiles already simulated locally to avoid double snowballs!)
     const activeIds = new Set<string>();
     const serverList = state.projectiles ?? [];
     for (const p of serverList) {
+      if (state.myPlayerId && p.ownerId === state.myPlayerId) continue;
       activeIds.add(p.id);
       let mesh = this.serverProjectileMeshes.get(p.id);
       if (!mesh) {
@@ -687,15 +688,19 @@ export class SnowballController {
           if (oldest) this.seenEventIds.delete(oldest);
         }
         if (ev.type === 'splat') {
-          this.spawnSnowBurst(ev.position, 10, false);
-          this.callbacks.onSplatSound?.();
+          if (!ev.actorId || ev.actorId !== state.myPlayerId) {
+            this.spawnSnowBurst(ev.position, 10, false);
+            this.callbacks.onSplatSound?.();
+          }
         } else if (ev.type === 'player_hit') {
           this.spawnSnowBurst(ev.position, 22, false);
           this.callbacks.onSplatSound?.();
         } else if (ev.type === 'target_hit') {
-          this.spawnSnowBurst(ev.position, ev.isGolden ? 24 : 16, Boolean(ev.isGolden));
-          this.callbacks.onTargetSound?.(Boolean(ev.isGolden));
-          if (ev.actorId && ev.actorId === state.myPlayerId) {
+          const isLocalActor = Boolean(ev.actorId && ev.actorId === state.myPlayerId);
+          if (!isLocalActor) {
+            this.spawnSnowBurst(ev.position, ev.isGolden ? 24 : 16, Boolean(ev.isGolden));
+            this.callbacks.onTargetSound?.(Boolean(ev.isGolden));
+          } else {
             this.hitMarkerUntilMs = Date.now() + 260;
             this.hitMarkerGolden = Boolean(ev.isGolden);
           }

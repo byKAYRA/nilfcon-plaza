@@ -259,6 +259,10 @@ export class NetworkClient {
       current.onScooter = target.onScooter;
       current.isFrozen = target.isFrozen;
       current.seatInfo = target.seatInfo;
+      current.prestige = target.prestige;
+      current.activeDance = target.activeDance;
+      current.halayLeaderId = target.halayLeaderId;
+      current.crownCategory = target.crownCategory;
       current.lastActiveMs = target.lastActiveMs;
       current.connected = target.connected;
       current.bubbleText = target.bubbleText;

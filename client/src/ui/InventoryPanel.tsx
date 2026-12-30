@@ -64,7 +64,6 @@ export const InventoryPanel: React.FC = () => {
       useGameStore.getState().setActiveHotbarSlot(existingIdx);
     }
     getGameActions().onUseItem?.(item.id);
-    showToast(`${item.icon} ${item.shortName} kuşanıldı / kullanıldı.`);
   };
 
   const handleAssign = (item: InventoryItemDef, slotIdx: number) => {

@@ -1385,25 +1385,84 @@ export class Kahvehane3DManager {
     return this.activeGame !== null;
   }
 
-  public getSeatTransform(): { position: THREE.Vector3; rotationY: number } | null {
+  private readSeatIndex(state: unknown): number | null {
+    if (!state || typeof state !== 'object') return null;
+    const rec = state as Record<string, unknown>;
+    if (typeof rec.seatIndex === 'number') return rec.seatIndex;
+    if (typeof rec.mySeat === 'number') return rec.mySeat;
+    if (typeof rec.mySeatIndex === 'number') return rec.mySeatIndex;
+    return null;
+  }
+
+  public getSeatTransform(seatIndexOverride?: number): { position: THREE.Vector3; rotationY: number } | null {
     if (!this.activeGame) return null;
     let tablePos: THREE.Vector3;
-    let seatPos: THREE.Vector3;
+    let dist: number;
+    let seatIdx = seatIndexOverride ?? 0;
+
     if (this.activeGame === 'okey') {
       tablePos = this.okeyGroup.position;
-      // Exact Chair 0 center (local 0, 0, 1.18) with hip height y=0.34 resting on seat cushion
-      seatPos = new THREE.Vector3(tablePos.x, 0.34, tablePos.z + 1.18);
+      dist = 1.18;
+      if (seatIndexOverride === undefined) {
+        const s = this.readSeatIndex(this.okeyState);
+        if (s !== null) seatIdx = s;
+      }
     } else if (this.activeGame === 'tavla') {
       tablePos = this.tavlaGroup.position;
-      // Exact Chair 0 center (local 0, 0, 1.04)
-      seatPos = new THREE.Vector3(tablePos.x, 0.34, tablePos.z + 1.04);
+      dist = 1.04;
+      if (seatIndexOverride === undefined) {
+        const s = this.readSeatIndex(this.tavlaState);
+        if (s !== null) seatIdx = s;
+      }
+      // 2-player Tavla sits opposite each other (south 0 vs north 1)
+      const angle = (seatIdx % 2) * Math.PI;
+      const seatPos = new THREE.Vector3(tablePos.x + Math.sin(angle) * dist, 0.34, tablePos.z + Math.cos(angle) * dist);
+      const rotationY = Math.atan2(tablePos.x - seatPos.x, tablePos.z - seatPos.z);
+      return { position: seatPos, rotationY };
     } else {
       tablePos = this.cardGroup.position;
-      // Exact Chair 0 center (local 0, 0, 1.24)
-      seatPos = new THREE.Vector3(tablePos.x, 0.34, tablePos.z + 1.24);
+      dist = 1.24;
+      if (seatIndexOverride === undefined) {
+        const s = this.readSeatIndex(this.cardState);
+        if (s !== null) seatIdx = s;
+      }
     }
+
+    // 4 chairs spaced at 90-degree intervals around the table (0=South, 1=East, 2=North, 3=West)
+    const angle = (((seatIdx % 4) + 4) % 4) * (Math.PI / 2);
+    const seatPos = new THREE.Vector3(
+      tablePos.x + Math.sin(angle) * dist,
+      0.34,
+      tablePos.z + Math.cos(angle) * dist
+    );
     const rotationY = Math.atan2(tablePos.x - seatPos.x, tablePos.z - seatPos.z);
     return { position: seatPos, rotationY };
+  }
+
+  public getCardStateSummary(): {
+    gameType: 'pisti' | 'batak';
+    status: string;
+    phase: string;
+    isMyTurn: boolean;
+    highestBid: number;
+    trumpSuit: string | null;
+  } | null {
+    if (this.activeGame !== 'pisti' && this.activeGame !== 'batak') return null;
+    const raw = this.cardState as Record<string, unknown> | null;
+    return {
+      gameType: this.activeGame,
+      status: String(raw?.status ?? 'waiting'),
+      phase: String(raw?.phase ?? ''),
+      isMyTurn: Boolean(raw?.isMyTurn),
+      highestBid: typeof raw?.highestBid === 'number' ? raw.highestBid : 0,
+      trumpSuit: typeof raw?.trumpSuit === 'string' ? raw.trumpSuit : null,
+    };
+  }
+
+  public sendCardAction(payload: Record<string, unknown>): void {
+    if (this.activeGame !== 'pisti' && this.activeGame !== 'batak') return;
+    const gt = this.activeGame;
+    this.callbacks.onGameAction?.(gt, this.activeTableId ?? `${gt}-1`, payload);
   }
 
   public getStatusText(): string {
@@ -2265,7 +2324,19 @@ export class Kahvehane3DManager {
     this.okeyDragMoved = false;
     this.hideOkeyDragGhost();
 
-    if (!moved) return;
+    if (!moved) {
+      // Tap (no drag): toggle selection or swap with previously selected slot cleanly!
+      if (this.okeySelectedSlot === null) {
+        this.okeySelectedSlot = fromSlot;
+        this.renderOkeyScene();
+      } else if (this.okeySelectedSlot === fromSlot) {
+        this.okeySelectedSlot = null;
+        this.renderOkeyScene();
+      } else {
+        this.swapOkeySlots(this.okeySelectedSlot, fromSlot);
+      }
+      return;
+    }
 
     this.pointerVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerVec, camera);
@@ -2343,20 +2414,10 @@ export class Kahvehane3DManager {
       this.okeyLastClickSlot = rec.index;
       this.okeyLastClickTimeMs = now;
 
-      // Always arm drag tracking cleanly so dragging ANY tile works on the first try
+      // Defer tap select/swap to pointerUp so dragging another tile NEVER accidentally swaps & throws the wrong tile!
       this.okeyDragSlot = rec.index;
       this.okeyDragMoved = false;
       this.okeyDragStartNdc.copy(this.pointerVec);
-
-      if (this.okeySelectedSlot === null) {
-        this.okeySelectedSlot = rec.index;
-        this.renderOkeyScene();
-      } else if (this.okeySelectedSlot === rec.index) {
-        this.okeySelectedSlot = null;
-        this.renderOkeyScene();
-      } else {
-        this.swapOkeySlots(this.okeySelectedSlot, rec.index);
-      }
       return true;
     }
 

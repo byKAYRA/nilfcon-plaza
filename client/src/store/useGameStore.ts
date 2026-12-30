@@ -205,6 +205,8 @@ export interface GameStoreState {
   settingsOpen: boolean;
   directorOpen: boolean;
   isDjPanelOpen: boolean;
+  in3DTableMode: boolean;
+  uiPopupOpen: boolean;
 
   // Camera & Recording
   cameraMode: CameraMode;
@@ -282,6 +284,8 @@ export interface GameStoreState {
   setSettingsOpen: (open: boolean) => void;
   setDirectorOpen: (open: boolean) => void;
   setIsDjPanelOpen: (open: boolean) => void;
+  setIn3DTableMode: (inMode: boolean) => void;
+  setUiPopupOpen: (open: boolean) => void;
   closeAllOverlays: () => void;
 
   setCameraMode: (mode: CameraMode) => void;
@@ -353,6 +357,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   settingsOpen: false,
   directorOpen: false,
   isDjPanelOpen: false,
+  in3DTableMode: false,
+  uiPopupOpen: false,
 
   cameraMode: 'third_person',
   activeTripodId: null,
@@ -539,6 +545,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setDirectorOpen: (directorOpen) => set({ directorOpen }),
   setIsDjPanelOpen: (isDjPanelOpen) => set({ isDjPanelOpen }),
+  setIn3DTableMode: (in3DTableMode) => set({ in3DTableMode }),
+  setUiPopupOpen: (uiPopupOpen) => set({ uiPopupOpen }),
   closeAllOverlays: () =>
     set({
       inventoryOpen: false,

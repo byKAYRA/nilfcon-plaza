@@ -392,7 +392,8 @@ export class MemoryPhotoBoard {
     if (this.disposed) return;
 
     // Show the 6 most recent photos
-    const recent = photos.slice(-MAX_POLAROIDS).reverse();
+    // Server prepends newest photos via unshift(), so index 0..MAX_POLAROIDS-1 are the latest photos
+    const recent = photos.slice(0, MAX_POLAROIDS);
 
     for (let i = 0; i < MAX_POLAROIDS; i++) {
       const slot = this.slots[i];

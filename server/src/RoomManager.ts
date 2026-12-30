@@ -436,8 +436,22 @@ export class RoomManager {
       this.tokenToPlayerId.delete(entry.sessionToken);
       this.playerIdToToken.delete(playerId);
       this.playersById.delete(playerId);
+      this.lastDanceTickByPlayer.delete(playerId);
+      this.passportStamps.delete(playerId);
+      this.lastBellRingByPlayer.delete(playerId);
+      if (this.raffleState.status === 'open') {
+        this.raffleState.participants = this.raffleState.participants.filter((p) => p.playerId !== playerId);
+      }
 
       if (!player) continue;
+
+      // Clear any halay followers that were tethered to this leaving player
+      for (const other of this.playersById.values()) {
+        if (other.halayLeaderId === playerId) {
+          other.halayLeaderId = null;
+          if (other.activeDance === 'halay') other.activeDance = null;
+        }
+      }
 
       const previousSeat = player.seatInfo ? { ...player.seatInfo } : null;
       const tablesChanged = this.removePlayerFromAllTables(playerId);
@@ -476,7 +490,23 @@ export class RoomManager {
     const player = this.playersById.get(playerId);
     if (!player) return null;
 
-    player.position = sanitizeVec3(input.position, PLAZA_HALF - 0.5);
+    // Allow extended Z/Y bounds along the northern 3D Sky Parkour corridor (x: 0..64, z: -232..-70)
+    const rawPos = input.position;
+    const inParkourCorridor =
+      Number.isFinite(rawPos?.x) &&
+      Number.isFinite(rawPos?.z) &&
+      rawPos.x >= 0 &&
+      rawPos.x <= 64 &&
+      rawPos.z < -70;
+    if (inParkourCorridor) {
+      player.position = {
+        x: clamp(rawPos.x, 0, 64),
+        y: clamp(Number.isFinite(rawPos.y) ? rawPos.y : 0, -2, 65),
+        z: clamp(rawPos.z, -232, PLAZA_HALF - 0.5),
+      };
+    } else {
+      player.position = sanitizeVec3(rawPos, PLAZA_HALF - 0.5);
+    }
     player.rotationY = Number.isFinite(input.rotationY) ? input.rotationY : player.rotationY;
     player.velocity = sanitizeVec3(input.velocity, 40);
     player.animState = input.animState;
@@ -805,6 +835,13 @@ export class RoomManager {
     if (!player) return null;
     player.halayLeaderId = null;
     if (player.activeDance === 'halay') player.activeDance = null;
+    // Release any followers if this player was the halay leader
+    for (const other of this.playersById.values()) {
+      if (other.halayLeaderId === playerId) {
+        other.halayLeaderId = null;
+        if (other.activeDance === 'halay') other.activeDance = null;
+      }
+    }
     return this.clonePlayer(player);
   }
 
@@ -829,7 +866,7 @@ export class RoomManager {
   }
 
   drawRaffle(nowMs: number = Date.now()): RaffleState | null {
-    if (this.raffleState.participants.length === 0) return null;
+    if (this.raffleState.status !== 'open' || this.raffleState.participants.length === 0) return null;
     const idx = crypto.randomInt(0, this.raffleState.participants.length);
     const winner = this.raffleState.participants[idx];
     this.raffleState = {
@@ -865,6 +902,20 @@ export class RoomManager {
 
   getMiniEventState(): PlazaMiniEventState {
     return { ...this.miniEventState };
+  }
+
+  expireMiniEvent(nowMs: number = Date.now()): PlazaMiniEventState | null {
+    if (this.miniEventState.active && nowMs >= this.miniEventState.endsAtMs) {
+      this.miniEventState = {
+        active: false,
+        kind: null,
+        title: '',
+        startedAtMs: 0,
+        endsAtMs: 0,
+      };
+      return { ...this.miniEventState };
+    }
+    return null;
   }
 
   stampPassport(playerId: string, stampId: string): string[] {
@@ -1013,7 +1064,14 @@ export class RoomManager {
       next.mode = patch.mode;
     }
     if (typeof patch.playbackRate === 'number' && Number.isFinite(patch.playbackRate)) {
-      next.playbackRate = clamp(patch.playbackRate, 0.75, 1.5);
+      const nextRate = clamp(patch.playbackRate, 0.75, 1.5);
+      // Commit elapsed playback time at the OLD rate before switching rate so YouTube never jumps!
+      if (this.djState.isPlaying && this.djState.playbackStartedAtMs > 0 && Math.abs(nextRate - this.djState.playbackRate) > 0.001) {
+        const elapsedSec = Math.max(0, (nowMs - this.djState.playbackStartedAtMs) / 1000) * this.djState.playbackRate;
+        next.playbackOffsetSec = this.djState.playbackOffsetSec + elapsedSec;
+        next.playbackStartedAtMs = nowMs;
+      }
+      next.playbackRate = nextRate;
     }
     if (typeof patch.playbackOffsetSec === 'number' && Number.isFinite(patch.playbackOffsetSec)) {
       next.playbackOffsetSec = Math.max(0, patch.playbackOffsetSec);

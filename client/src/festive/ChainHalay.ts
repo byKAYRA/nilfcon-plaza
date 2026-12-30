@@ -202,7 +202,7 @@ export class ChainHalay {
       if (!p.connected) continue;
       if (!isPlayerDoingHalay(p)) continue;
 
-      if (!p.halayLeaderId) {
+      if (!p.halayLeaderId || p.halayLeaderId === p.id) {
         leaders.set(p.id, p);
       } else {
         const list = followersByLeader.get(p.halayLeaderId) ?? [];
@@ -299,10 +299,11 @@ export class ChainHalay {
 
     for (const p of players) {
       if (!p.connected || p.id === localId) continue;
-      if (!isPlayerDoingHalay(p) || p.halayLeaderId) continue;
+      const isLeader = !p.halayLeaderId || p.halayLeaderId === p.id;
+      if (!isPlayerDoingHalay(p) || !isLeader) continue;
 
       const followers = players.filter(
-        (other) => other.connected && other.halayLeaderId === p.id && isPlayerDoingHalay(other)
+        (other) => other.connected && other.id !== p.id && other.halayLeaderId === p.id && isPlayerDoingHalay(other)
       );
 
       // Measure proximity to either the tail join ring or the leader directly

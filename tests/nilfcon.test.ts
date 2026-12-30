@@ -484,4 +484,51 @@ describe('Regression Fixes (Tickets, GameRegistry, Arcade, Tavla, IceSkating, Bo
     const r1Later = rm.ringBell(p1.player.id, 315_000);
     expect(r1Later.ok).toBe(true);
   });
+
+  it('fixes v6 regressions: halay leader cleanup, parkour bounds, DJ rate offset, raffle draw guard & mini-event expiry', () => {
+    const rm = new RoomManager('nilfcon2027');
+    const leader = rm.join({ name: 'Lider', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 1_000 });
+    const follower = rm.join({ name: 'Takipci', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 1_000 });
+
+    // Halay leader leaves -> follower's halayLeaderId must clear
+    rm.startHalay(leader.player.id);
+    rm.joinHalay(follower.player.id, leader.player.id);
+    expect(rm.getPlayer(follower.player.id)?.halayLeaderId).toBe(leader.player.id);
+    rm.leaveHalay(leader.player.id);
+    expect(rm.getPlayer(follower.player.id)?.halayLeaderId).toBeNull();
+
+    // Northern sky parkour corridor allows z up to -230 without clamping at -159.5
+    const moved = rm.movePlayer(
+      leader.player.id,
+      {
+        position: { x: 24, y: 14, z: -206 },
+        rotationY: 0,
+        velocity: { x: 0, y: 0, z: 0 },
+        animState: 'jump',
+        equippedItemId: null,
+        onScooter: false,
+      },
+      2_000
+    );
+    expect(moved?.position.z).toBeCloseTo(-206, 1);
+
+    // DJ playbackRate change preserves elapsed playbackOffsetSec so YouTube never jumps
+    rm.claimDj(leader.player.id, 10_000);
+    rm.setDjYouTube(leader.player.id, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'Test', 10_000);
+    const rateRes = rm.updateDj(leader.player.id, { playbackRate: 1.25 }, 30_000);
+    expect(rateRes.ok).toBe(true);
+    expect(rateRes.dj.playbackOffsetSec).toBeCloseTo(20, 1);
+    expect(rateRes.dj.playbackStartedAtMs).toBe(30_000);
+
+    // Raffle cannot be re-drawn once status is 'done'
+    rm.joinRaffle(leader.player.id, 40_000);
+    expect(rm.drawRaffle(41_000)?.status).toBe('done');
+    expect(rm.drawRaffle(42_000)).toBeNull();
+
+    // Mini-event expires cleanly after endsAtMs
+    const ev = rm.startMiniEvent('gokart_gp', 50_000);
+    expect(ev.active).toBe(true);
+    expect(rm.expireMiniEvent(ev.endsAtMs - 1)).toBeNull();
+    expect(rm.expireMiniEvent(ev.endsAtMs + 1)?.active).toBe(false);
+  });
 });

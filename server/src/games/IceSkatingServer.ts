@@ -163,8 +163,8 @@ interface InternalRinkTable {
 
 export const RINK_CENTER: Readonly<Vec3> = VENUES.iceskating.center; // { x: 35, y: 0, z: 2 }
 export const RINK_ICE_Y = 0.12;
-export const RINK_INNER_RX = 9.2;
-export const RINK_INNER_RZ = 12.0;
+export const RINK_INNER_RX = 15.4;
+export const RINK_INNER_RZ = 19.4;
 export const RINK_MAX_PLAYERS = 8;
 export const RINK_TOTAL_LAPS = 2;
 export const RINK_GATES_PER_LAP = 8;

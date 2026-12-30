@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Hand, Sparkles, Video } from 'lucide-react';
 import { getGameActions, useGameStore } from '@/store/useGameStore';
 
@@ -30,8 +30,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const inventoryOpen = useGameStore((s) => s.inventoryOpen);
   const avatarModalOpen = useGameStore((s) => s.avatarModalOpen);
   const settingsOpen = useGameStore((s) => s.settingsOpen);
+  const directorOpen = useGameStore((s) => s.directorOpen);
   const activeGameModal = useGameStore((s) => s.activeGameModal);
   const isDjPanelOpen = useGameStore((s) => s.isDjPanelOpen);
+  const in3DTableMode = useGameStore((s) => s.in3DTableMode);
+  const uiPopupOpen = useGameStore((s) => s.uiPopupOpen);
   const active3DGame = useGameStore((s) => s.active3DGame);
 
   const visible =
@@ -41,6 +44,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     inventoryOpen ||
     avatarModalOpen ||
     settingsOpen ||
+    directorOpen ||
+    in3DTableMode ||
+    uiPopupOpen ||
     activeGameModal !== null ||
     isDjPanelOpen ||
     active3DGame === 'gokart' ||
@@ -54,6 +60,22 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const [isSprint, setIsSprint] = useState(false);
+
+  // Always zero joystick velocity if hidden or unmounted so character never keeps running!
+  useEffect(() => {
+    if (!visible || anyModalOpen) {
+      stickPointerId.current = null;
+      lookPointerId.current = null;
+      setKnobOffset({ x: 0, y: 0 });
+      setIsSprint(false);
+      if (onMove) onMove({ x: 0, y: 0, sprint: false });
+      else getGameActions().onMobileMove?.({ x: 0, y: 0, sprint: false });
+    }
+    return () => {
+      if (onMove) onMove({ x: 0, y: 0, sprint: false });
+      else getGameActions().onMobileMove?.({ x: 0, y: 0, sprint: false });
+    };
+  }, [visible, anyModalOpen, onMove]);
 
   if (!visible || anyModalOpen) return null;
 

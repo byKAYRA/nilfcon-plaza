@@ -78,15 +78,15 @@ const PALETTE = {
   ember: '#E07A5F',
 } as const;
 
-const PAD_SPECS: ReadonlyArray<{ label: string; color: string }> = [
-  { label: 'KICK', color: PALETTE.brass },
-  { label: 'CLAP', color: PALETTE.ember },
-  { label: 'HAT', color: PALETTE.pineBright },
-  { label: 'DUM', color: PALETTE.brassBright },
-  { label: 'TEK', color: PALETTE.pine },
-  { label: 'SUB', color: PALETTE.crimson },
-  { label: 'HORN', color: PALETTE.ember },
-  { label: 'RISE', color: PALETTE.cream },
+const PAD_SPECS: ReadonlyArray<{ label: string; color: string; soundIndex: number }> = [
+  { label: 'KICK', color: PALETTE.brass, soundIndex: 0 },
+  { label: 'CLAP', color: PALETTE.ember, soundIndex: 4 },
+  { label: 'HAT', color: PALETTE.pineBright, soundIndex: 2 },
+  { label: 'DUM', color: PALETTE.brassBright, soundIndex: 10 },
+  { label: 'TEK', color: PALETTE.pine, soundIndex: 5 },
+  { label: 'SUB', color: PALETTE.crimson, soundIndex: 6 },
+  { label: 'HORN', color: PALETTE.ember, soundIndex: 12 },
+  { label: 'RISE', color: PALETTE.cream, soundIndex: 14 },
 ];
 
 const TRACK_PRESETS: ReadonlyArray<{ id: string; label: string; bpm: number }> = [
@@ -1195,10 +1195,11 @@ export class DJ3DDeckManager {
         return true;
       }
       case 'fx_pad': {
-        const idx = meta.padIndex ?? 0;
-        this.triggerPadVisual(idx);
-        this.soundEngine?.triggerDjPad(idx);
-        this.callbacks.onPadPress?.(idx);
+        const slotIdx = meta.padIndex ?? 0;
+        const soundIdx = PAD_SPECS[slotIdx]?.soundIndex ?? slotIdx;
+        this.triggerPadVisual(soundIdx);
+        this.soundEngine?.triggerDjPad(soundIdx);
+        this.callbacks.onPadPress?.(soundIdx);
         return true;
       }
       case 'youtube_screen': {
@@ -1272,7 +1273,11 @@ export class DJ3DDeckManager {
    * Triggers physical downward depression & warm flash glow on an FX sampler pad (0..7).
    */
   public triggerPadVisual(padIndex: number): void {
-    const idx = ((Math.floor(padIndex) % this.padRigs.length) + this.padRigs.length) % this.padRigs.length;
+    const mapped = PAD_SPECS.findIndex((p) => p.soundIndex === padIndex);
+    const idx =
+      mapped >= 0
+        ? mapped
+        : ((Math.floor(padIndex) % this.padRigs.length) + this.padRigs.length) % this.padRigs.length;
     const rig = this.padRigs[idx];
     if (rig) {
       rig.pressEnergy = 1.0;
