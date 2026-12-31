@@ -96,7 +96,9 @@ export const HUD: React.FC = () => {
   );
   const [selectedDance, setSelectedDance] = useState<DanceType | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [playersOpen, setPlayersOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
+  const playersRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setNowServerMs(Date.now() + serverOffsetMs);
@@ -111,6 +113,7 @@ export const HUD: React.FC = () => {
       setIsPointerLocked(Boolean(document.pointerLockElement));
       if (document.pointerLockElement) {
         setMoreOpen(false);
+        setPlayersOpen(false);
       }
     };
     document.addEventListener('pointerlockchange', onPointerLockChange);
@@ -137,11 +140,29 @@ export const HUD: React.FC = () => {
     };
   }, [moreOpen]);
 
+  useEffect(() => {
+    if (!playersOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (playersRef.current && !playersRef.current.contains(e.target as Node)) {
+        setPlayersOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPlayersOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [playersOpen]);
+
   const countdown = getCountdownSnapshot(nowServerMs);
-  const onlineCount = Math.max(
-    1,
-    Object.values(players).filter((p) => p.connected !== false).length
-  );
+  const onlinePlayers = Object.values(players).filter((p) => p.connected !== false);
+  const onlineCount = Math.max(1, onlinePlayers.length);
 
   const myPlayer = playerId ? players[playerId] : undefined;
   const myPrestige = myPlayer?.prestige ?? 0;
@@ -247,10 +268,99 @@ export const HUD: React.FC = () => {
         {/* Top-Left: Minimal Online badge + Fotoğraf + Stüdyo */}
         <div className="nc-hud-top-left">
           <div className="nc-hud-top-row nc-hud-interactive">
-            <div className="nc-badge" title="Çevrimiçi katılımcılar">
-              <span className="nc-dot-online" />
-              <Users size={12} color="var(--nc-brass)" />
-              <span className="nc-mono">{onlineCount}</span>
+            <div ref={playersRef} style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="nc-badge"
+                title="Çevrimiçi katılımcıları göster"
+                aria-label={`Çevrimiçi katılımcılar (${onlineCount})`}
+                aria-expanded={playersOpen}
+                aria-haspopup="listbox"
+                onClick={() => setPlayersOpen((v) => !v)}
+                style={{
+                  cursor: 'pointer',
+                  borderColor: playersOpen ? 'var(--nc-brass)' : undefined,
+                }}
+              >
+                <span className="nc-dot-online" />
+                <Users size={12} color="var(--nc-brass)" />
+                <span className="nc-mono">{onlineCount}</span>
+              </button>
+
+              {playersOpen && (
+                <div
+                  className="nc-panel nc-scroll"
+                  role="listbox"
+                  aria-label="Çevrimiçi Oyuncular"
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 6px)',
+                    left: 0,
+                    minWidth: 185,
+                    maxWidth: 250,
+                    maxHeight: 240,
+                    overflowY: 'auto',
+                    padding: 8,
+                    zIndex: 40,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      letterSpacing: '0.08em',
+                      textTransform: 'uppercase',
+                      color: 'var(--nc-brass)',
+                      padding: '2px 6px 5px',
+                      borderBottom: '1px solid var(--nc-border)',
+                    }}
+                  >
+                    Çevrimiçi ({onlineCount})
+                  </div>
+                  {onlinePlayers.length > 0 ? (
+                    onlinePlayers.map((p) => {
+                      const isMe = p.id === playerId;
+                      return (
+                        <div
+                          key={p.id}
+                          role="option"
+                          aria-selected={isMe}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 7,
+                            padding: '4px 6px',
+                            borderRadius: 6,
+                            fontSize: 12,
+                            background: isMe ? 'rgba(212, 162, 89, 0.12)' : 'transparent',
+                          }}
+                        >
+                          <span className="nc-dot-online" style={{ flexShrink: 0 }} />
+                          <span
+                            style={{
+                              color: p.avatar?.nametagColor || 'var(--nc-text)',
+                              fontWeight: isMe ? 700 : 500,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {p.name || 'NilfCon Gezgini'}
+                            {isMe ? ' (Sen)' : ''}
+                          </span>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div style={{ padding: '4px 6px', fontSize: 12, color: 'var(--nc-text-muted)' }}>
+                      Henüz çevrimiçi oyuncu yok
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <button
@@ -678,7 +788,12 @@ export const HUD: React.FC = () => {
 
       {/* Global Toast */}
       {toast && (
-        <div className="nc-toast" role="status" aria-live="polite">
+        <div
+          className="nc-toast"
+          role="status"
+          aria-live="polite"
+          style={{ top: 'calc(124px + var(--nc-safe-top))' }}
+        >
           {toast}
         </div>
       )}

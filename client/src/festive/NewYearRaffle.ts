@@ -50,13 +50,20 @@ function drawStatusCanvas(
   ctx.lineTo(w - 42, 78);
   ctx.stroke();
 
+  const count = state.participants.length;
   let statusLine = 'Katılım Bekleniyor';
-  let subLine = `${state.participants.length} Katılımcı`;
+  let subLine =
+    count < 2
+      ? `${count} Katılımcı · En az 2 kişi gerekir`
+      : `${count} Katılımcı`;
   let statusColor = '#F4EFE6';
 
   if (state.status === 'open') {
     statusLine = 'KATILIM AÇIK (Sol Tık)';
-    subLine = `${state.participants.length} Bilet Sepette`;
+    subLine =
+      count < 2
+        ? `${count} Bilet · En az 2 kişi gerekir`
+        : `${count} Bilet Sepette`;
     statusColor = '#D4A259';
   } else if (state.status === 'drawing') {
     statusLine = 'KÜRE DÖNÜYOR...';
@@ -426,12 +433,17 @@ export class NewYearRaffle {
   }
 
   getAnchor(): RaffleAnchor {
+    const count = this.state.participants.length;
     const label =
       this.state.status === 'open'
-        ? `Yılbaşı Çekilişine Katıl (${this.state.participants.length})`
+        ? count < 2
+          ? `Yılbaşı Çekilişine Katıl (${count}/2 min)`
+          : `Yılbaşı Çekilişine Katıl (${count})`
         : this.state.status === 'drawing'
           ? 'Çekiliş Yapılıyor...'
-          : 'Yılbaşı Çekilişi';
+          : count < 2 && this.state.status === 'idle'
+            ? 'Yılbaşı Çekilişi (En az 2 kişi)'
+            : 'Yılbaşı Çekilişi';
     return {
       id: 'new_year_raffle',
       label,

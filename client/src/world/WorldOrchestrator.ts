@@ -613,7 +613,7 @@ export class WorldOrchestrator {
     for (const light of toRemove) {
       light.parent?.remove(light);
     }
-    const POOL_SIZE = 8;
+    const POOL_SIZE = 4;
     for (let i = 0; i < POOL_SIZE; i++) {
       const pl = new THREE.PointLight('#FFE4B0', 0, 24, 1.8);
       pl.visible = true;
@@ -1799,6 +1799,8 @@ export class WorldOrchestrator {
     }
     this.activeScooterId = null;
     this.localAvatar.setOnScooter(false);
+    this.localAvatar.setScooterLed(false);
+    this.sound.updateScooterHum(0, false);
     useGameStore.getState().showToast('Elektrikli scooterdan indin.');
   }
 
@@ -1883,6 +1885,12 @@ export class WorldOrchestrator {
       return;
     }
     if (id.startsWith('arcade_')) {
+      // Prevent entering Arcade tables through the exterior walls
+      const ac = VENUES.arcade.center;
+      if (Math.hypot(this.playerPos.x - ac.x, this.playerPos.z - ac.z) > 10.5) {
+        store.showToast('Masayı kullanmak için Arcade salonunun içine gir!', 2600);
+        return;
+      }
       const rest = id.slice(7);
       const sep = rest.indexOf('_');
       const gType = rest.slice(0, sep) as 'airhockey' | 'foosball';
@@ -2503,9 +2511,22 @@ export class WorldOrchestrator {
       const n = Number(code.slice(5));
       if (n >= 1 && n <= 6) {
         const idx = n - 1;
+        const prevSlot = store.activeHotbarSlot;
         store.setActiveHotbarSlot(idx);
-        const itemId = store.hotbar[idx];
-        if (itemId) this.useItem(itemId);
+        const itemId = store.hotbar[idx] ?? null;
+        // Switching away from handheld camera restores third_person automatically
+        if (
+          prevSlot !== idx &&
+          itemId !== 'el_kamerasi' &&
+          (store.cameraMode === 'handheld_pov' || store.cameraMode === 'handheld_vlog')
+        ) {
+          this.setCameraMode('third_person');
+        }
+        // Only equip mesh on hotbar switch; press again or click to actually consume/trigger
+        this.localAvatar.setEquippedItem(itemId);
+        if (prevSlot === idx && itemId) {
+          this.useItem(itemId);
+        }
       }
     } else if (code === 'KeyM' && !e.repeat) {
       const next = !store.mapOpen;
@@ -2566,7 +2587,7 @@ export class WorldOrchestrator {
 
     // Go-Kart mode: allow Pointer Lock on canvas click so mouse stays locked inside driving view
     if (owner === 'gokart' && e.button === 0) {
-      if (e.pointerType === 'mouse' && !detectIsMobile()) {
+      if (e.pointerType === 'mouse' && !detectIsMobile() && document.pointerLockElement !== this.engine.getCanvas()) {
         this.safeRequestPointerLock();
       }
       return;
@@ -2581,7 +2602,7 @@ export class WorldOrchestrator {
     // FPS Snowball Arena: Left-Click charges & releases snowball (no button needed!)
     if (owner === 'snowball' && e.button === 0) {
       if (this.network.getServerNowMs() < this.frozenUntilMs) return;
-      if (!detectIsMobile()) {
+      if (!detectIsMobile() && document.pointerLockElement !== this.engine.getCanvas()) {
         this.safeRequestPointerLock();
       }
       this.snowball?.startCharge();
@@ -2590,6 +2611,11 @@ export class WorldOrchestrator {
 
     // Left-click in world mode: direct DJ deck click OR lock mouse (never auto-re-enter fairground/tables on world click!)
     if (owner === 'world' && e.button === 0) {
+      // Blur any focused chat/text input so WASD never stays trapped after clicking back onto the 3D scene
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement) {
+        activeEl.blur();
+      }
       if (performance.now() >= this.modeExitCooldownUntilMs && this.djDeck.handlePointerDown(ndc.x, ndc.y, this.engine.camera)) {
         return;
       }
@@ -2606,7 +2632,7 @@ export class WorldOrchestrator {
         this.interactByAnchorId(targetId);
         return;
       }
-      if (e.pointerType === 'mouse' && !detectIsMobile()) {
+      if (e.pointerType === 'mouse' && !detectIsMobile() && document.pointerLockElement !== this.engine.getCanvas()) {
         this.safeRequestPointerLock();
       }
     }
@@ -3198,6 +3224,11 @@ export class WorldOrchestrator {
     if ((owner !== 'world' && owner !== 'snowball') || isFrozen || this.sittingBenchId) {
       moveX = 0;
       moveZ = 0;
+    }
+
+    if (this.isDjActiveLocal && this.playerPos.distanceTo(this.djStagePos) > 16) {
+      this.isDjActiveLocal = false;
+      this.localAvatar.setDjMode(false);
     }
 
     const inputLen = Math.hypot(moveX, moveZ);

@@ -161,19 +161,29 @@ export const AvatarCustomizerModal: React.FC = () => {
     selected: number,
     onSelect: (idx: number) => void
   ) => (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(126px, 1fr))', gap: 6 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(148px, 1fr))', gap: 6 }}>
       {labels.map((label, idx) => (
         <button
           key={label}
           type="button"
           className={`nc-btn nc-btn-sm ${selected === idx ? 'nc-btn-active' : 'nc-btn-ghost'}`}
-          style={{ justifyContent: 'flex-start', padding: '0 10px', fontSize: 12 }}
+          style={{
+            justifyContent: 'flex-start',
+            alignItems: 'flex-start',
+            height: 'auto',
+            minHeight: 34,
+            padding: '6px 10px',
+            fontSize: 12,
+            lineHeight: 1.25,
+            whiteSpace: 'normal',
+            textAlign: 'left',
+          }}
           onClick={() => onSelect(idx)}
         >
-          <span className="nc-mono" style={{ fontSize: 10, opacity: 0.7 }}>
+          <span className="nc-mono" style={{ fontSize: 10, opacity: 0.7, flexShrink: 0, marginTop: 1 }}>
             {String(idx + 1).padStart(2, '0')}
           </span>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+          <span style={{ overflowWrap: 'anywhere' }}>{label}</span>
         </button>
       ))}
     </div>
@@ -282,7 +292,18 @@ export const AvatarCustomizerModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="nc-tabs nc-scroll" role="tablist" aria-label="Avatar Sekmeleri">
+          <div
+            className="nc-tabs"
+            role="tablist"
+            aria-label="Avatar Sekmeleri"
+            style={{
+              flexBasis: '100%',
+              flexWrap: 'wrap',
+              overflowX: 'visible',
+              gap: 5,
+              paddingBottom: 0,
+            }}
+          >
             {STUDIO_TABS.map((t) => (
               <button
                 key={t.id}
@@ -290,6 +311,7 @@ export const AvatarCustomizerModal: React.FC = () => {
                 role="tab"
                 aria-selected={tab === t.id}
                 className={`nc-tab ${tab === t.id ? 'nc-tab-active' : ''}`}
+                style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
                 onClick={() => setTab(t.id)}
               >
                 {t.label}

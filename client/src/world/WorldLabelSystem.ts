@@ -26,7 +26,10 @@ interface LabelEntry {
   lastZIndex: string;
 }
 
-const DEFAULT_MAX_DIST = 18;
+const DEFAULT_MAX_DIST = 12;
+const MAX_VISIBLE_LABELS = 4;
+const SAFE_MARGIN_X = 90;
+const SAFE_MARGIN_Y = 60;
 
 export function isTouchInteractionDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -159,6 +162,11 @@ export class WorldLabelSystem {
     let fallbackBestId: string | null = null;
     let fallbackBestDistSq = Infinity;
 
+    const minX = Math.min(SAFE_MARGIN_X, width * 0.5);
+    const maxX = Math.max(width - SAFE_MARGIN_X, width * 0.5);
+    const minY = Math.min(SAFE_MARGIN_Y, height * 0.5);
+    const maxY = Math.max(height - SAFE_MARGIN_Y, height * 0.5);
+
     // Pass 1: filter by range, room/zone predicate, frustum, and project to screen coordinates
     for (const entry of this.entries.values()) {
       const a = entry.anchor;
@@ -171,7 +179,7 @@ export class WorldLabelSystem {
         continue;
       }
 
-      const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
+      const maxDist = Math.min(a.maxDist ?? DEFAULT_MAX_DIST, DEFAULT_MAX_DIST);
       const distSq = playerPos.distanceToSquared(a.position);
       if (distSq > maxDist * maxDist) {
         if (entry.lastVisible) {
@@ -209,8 +217,8 @@ export class WorldLabelSystem {
         continue;
       }
 
-      const sx = (this.projVec.x * 0.5 + 0.5) * width;
-      const sy = (-this.projVec.y * 0.5 + 0.5) * height;
+      const sx = THREE.MathUtils.clamp((this.projVec.x * 0.5 + 0.5) * width, minX, maxX);
+      const sy = THREE.MathUtils.clamp((-this.projVec.y * 0.5 + 0.5) * height, minY, maxY);
       candidates.push({
         entry,
         dist: Math.sqrt(distSq),
@@ -231,14 +239,13 @@ export class WorldLabelSystem {
 
     this.closestId = bestId ?? fallbackBestId;
 
-    // Pass 2: cap concurrent on-screen labels to top 4 closest to eliminate visual clutter
+    // Pass 2: cap concurrent on-screen labels to top MAX_VISIBLE_LABELS closest to eliminate visual clutter
     candidates.sort((c1, c2) => {
       if (c1.entry.anchor.id === this.closestId) return -1;
       if (c2.entry.anchor.id === this.closestId) return 1;
       return c1.dist - c2.dist;
     });
 
-    const MAX_VISIBLE_LABELS = 4;
     const shown: Candidate[] = [];
     for (let i = 0; i < candidates.length; i++) {
       const cand = candidates[i];
@@ -259,7 +266,7 @@ export class WorldLabelSystem {
         const a = shown[i];
         const b = shown[j];
         if (Math.abs(a.sx - b.sx) < MIN_DX && Math.abs(a.sy - b.sy) < MIN_DY) {
-          b.sy = Math.max(54, a.sy - MIN_DY);
+          b.sy = Math.max(minY, a.sy - MIN_DY);
         }
       }
     }
@@ -268,7 +275,7 @@ export class WorldLabelSystem {
     for (const cand of shown) {
       const { entry, dist, sx, sy } = cand;
       const a = entry.anchor;
-      const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
+      const maxDist = Math.min(a.maxDist ?? DEFAULT_MAX_DIST, DEFAULT_MAX_DIST);
       const isClosest = a.id === this.closestId;
       const fadeStart = maxDist * 0.72;
       const opacity =
@@ -336,6 +343,9 @@ export class WorldLabelSystem {
     el.className = 'nc-world-pin';
     el.style.opacity = '0';
     el.style.pointerEvents = 'none';
+    el.style.background = 'rgba(20, 23, 28, 0.90)';
+    el.style.color = '#F4EFE6';
+    el.style.border = '1px solid rgba(212, 162, 89, 0.55)';
     el.dataset.anchorId = anchor.id;
 
     // Prevent taps on world labels from dragging the 3D camera underneath
@@ -361,9 +371,11 @@ export class WorldLabelSystem {
 
     const labelEl = document.createElement('span');
     labelEl.className = 'nc-world-pin-label';
+    labelEl.style.color = '#F4EFE6';
 
     const subEl = document.createElement('span');
     subEl.className = 'nc-world-pin-sub';
+    subEl.style.color = 'rgba(244, 239, 230, 0.80)';
 
     textWrap.appendChild(labelEl);
     textWrap.appendChild(subEl);

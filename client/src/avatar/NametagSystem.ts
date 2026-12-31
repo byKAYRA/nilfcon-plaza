@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 const BUBBLE_DURATION_SEC = 6.0;
-const TAG_BASE_Y = 2.28;
+const TAG_BASE_Y = 2.32;
 const BUBBLE_BASE_Y = 2.96;
 
 function drawRoundedRect(

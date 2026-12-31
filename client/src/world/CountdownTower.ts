@@ -55,7 +55,7 @@ function drawFittedText(
     px = Math.max(minPx, Math.floor((initialPx * maxWidth) / measured));
     ctx.font = `${fontWeight} ${px}px ${fontFamily}`;
   }
-  ctx.fillText(text, x, y);
+  ctx.fillText(text, x, y, maxWidth);
   return px;
 }
 
@@ -1164,7 +1164,7 @@ export class CountdownTower {
 
     const sansFont = '"Segoe UI", system-ui, sans-serif';
     const monoFont = 'ui-monospace, "Consolas", monospace';
-    const safeWidth = w - 132;
+    const safeWidth = w - 168;
 
     if (celebrate) {
       const flash = Math.sin(pulsePhase * 4) > -0.2;
@@ -1238,15 +1238,15 @@ export class CountdownTower {
         w / 2,
         h / 2 - 14,
         safeWidth,
-        hasDays ? 128 : 158,
+        hasDays ? 116 : 140,
         'bold',
         monoFont,
-        52
+        48
       );
 
-      // Measure actual digit string width to align GÜN / SAAT / DAK / SAN precisely
+      // Measure actual digit string width (clamped to safeWidth) to align GÜN / SAAT / DAK / SAN precisely
       ctx.font = `bold ${usedPx}px ${monoFont}`;
-      const renderedW = ctx.measureText(digits).width;
+      const renderedW = Math.min(safeWidth, ctx.measureText(digits).width);
       const segmentStep = renderedW / labels.length;
       const startX = w / 2 - renderedW / 2 + segmentStep / 2;
 
@@ -1254,7 +1254,7 @@ export class CountdownTower {
       const labelFontSize = Math.min(30, Math.max(20, Math.round(usedPx * 0.24)));
       ctx.font = `700 ${labelFontSize}px ${sansFont}`;
       labels.forEach((lbl, idx) => {
-        ctx.fillText(lbl, startX + idx * segmentStep, h / 2 + 84);
+        ctx.fillText(lbl, startX + idx * segmentStep, h / 2 + 84, Math.max(40, segmentStep - 12));
       });
 
       // Authoritative Turkey Time footer pill

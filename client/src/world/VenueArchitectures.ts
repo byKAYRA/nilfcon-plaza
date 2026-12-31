@@ -2026,15 +2026,30 @@ export class VenueArchitectures {
     pitLane.receiveShadow = true;
     g.add(pitLane);
 
-    // Pit divider curb wall with glowing brass cap
+    // Pit divider curb wall with glowing brass cap and finished bollard end caps
+    const pitWallZ = startPt.z + halfWidth + 0.48;
     const pitWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(26.0, 0.65, 0.45)), curbWhiteMat);
-    pitWall.position.set(pitCenterX, 0.34, startPt.z + halfWidth + 0.48);
+    pitWall.position.set(pitCenterX, 0.34, pitWallZ);
     pitWall.castShadow = true;
     pitWall.receiveShadow = true;
     g.add(pitWall);
     const pitWallCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(26.0, 0.12, 0.52)), curbRedMat);
-    pitWallCap.position.set(pitCenterX, 0.71, startPt.z + halfWidth + 0.48);
+    pitWallCap.position.set(pitCenterX, 0.71, pitWallZ);
     g.add(pitWallCap);
+
+    const pitEndCapGeo = this.trackGeo(new THREE.CylinderGeometry(0.28, 0.32, 0.84, 12));
+    const pitEndCapTopGeo = this.trackGeo(new THREE.SphereGeometry(0.22, 10, 8));
+    for (const endDir of [-1, 1]) {
+      const endX = pitCenterX + endDir * 13.0;
+      const endCap = new THREE.Mesh(pitEndCapGeo, steelMat);
+      endCap.position.set(endX, 0.42, pitWallZ);
+      endCap.castShadow = true;
+      endCap.receiveShadow = true;
+      g.add(endCap);
+      const endTop = new THREE.Mesh(pitEndCapTopGeo, curbRedMat);
+      endTop.position.set(endX, 0.86, pitWallZ);
+      g.add(endTop);
+    }
 
     // Painted pit stall divider lines (8 pit boxes across the 50m pit lane)
     const stallLineGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.02, 4.6));
@@ -2421,12 +2436,12 @@ export class VenueArchitectures {
 
       g.add(seg);
 
-      // Solid perimeter dasher board collider (West entrance gate stays open!)
+      // Solid perimeter barrier collision so players cannot walk through glass dasher boards (West gate stays open)
       collision?.addCircle({
-        id: `ice_board_${i}`,
+        id: `iceskating_barrier_${i}`,
         x: c.x + x,
         z: c.z + z,
-        radius: 1.05,
+        radius: 1.38,
         maxY: 2.2,
         walkable: false,
       });
@@ -2867,6 +2882,8 @@ export class VenueArchitectures {
     this.heavyBagPosition.copy(getBoxingHeavyBagPosition());
 
     this.addWarmLight(g, '#F4EFE6', 3.4, 24, 0, 5.8, 0);
+    // Subtle warm light illuminating the east/plaza-facing entrance stairs
+    this.addWarmLight(g, '#FFCF88', 2.8, 16, 0, 2.8, 6.0);
     this.group.add(g);
 
     collision?.addBox({
@@ -3154,13 +3171,19 @@ export class VenueArchitectures {
       freezeObj(bCap);
       g.add(bCap);
     }
+    const lintelBeam = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10.86, 0.34, 0.48)), darkWoodMat);
+    lintelBeam.position.set(0, 4.58, arenaR - 0.6);
+    lintelBeam.castShadow = true;
+    freezeObj(lintelBeam);
+    g.add(lintelBeam);
+
     const sign = this.createSignBoard('NİLFCON KARTOPU ARENASI', 'Kırmızı Takım vs Çam Takımı', 8.6, 1.58, {
       bg: '#1C2128',
       bgBottom: '#14171C',
       border: '#D4A259',
       titleColor: '#F4EFE6',
     });
-    sign.position.set(0, 5.1, arenaR - 0.6);
+    sign.position.set(0, 5.38, arenaR - 0.6);
     g.add(sign);
 
     this.addWarmLight(g, '#F4EFE6', 2.8, 30, 0, 5.5, -2.5);
@@ -3461,6 +3484,14 @@ export class VenueArchitectures {
     floor.receiveShadow = true;
     g.add(floor);
 
+    // Subtle warm emissive bounce on Arcade walls so interior reads cozy instead of pitch black
+    const arcadeWallMat = this.trackMat(
+      PBRTextureFactory.createMaterial('wood_plank', 5, 4, {
+        emissive: new THREE.Color('#3A2818'),
+        emissiveIntensity: 0.24,
+      })
+    );
+
     // Warm glowing inlaid brass-and-amber interior floor accents leading to prize desk
     const inlayMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -3506,7 +3537,7 @@ export class VenueArchitectures {
     g.add(northThreshold);
 
     // Back wall (local z = -7)
-    const backWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.0 + wallT, wallH, wallT)), plankMat);
+    const backWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.0 + wallT, wallH, wallT)), arcadeWallMat);
     backWall.position.set(0, wallH / 2, -halfD);
     backWall.castShadow = true;
     backWall.receiveShadow = true;
@@ -3514,7 +3545,7 @@ export class VenueArchitectures {
 
     // Left & right side walls
     for (const side of [-1, 1]) {
-      const sWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(wallT, wallH, 14.0)), plankMat);
+      const sWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(wallT, wallH, 14.0)), arcadeWallMat);
       sWall.position.set(side * halfW, wallH / 2, 0);
       sWall.castShadow = true;
       sWall.receiveShadow = true;
@@ -3524,19 +3555,19 @@ export class VenueArchitectures {
     // North front wall (local z = +7) with WIDE 5.2m OPEN doorway (x: -2.6..2.6)
     const segW = 6.4;
     for (const side of [-1, 1]) {
-      const seg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(segW, wallH, wallT)), plankMat);
+      const seg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(segW, wallH, wallT)), arcadeWallMat);
       seg.position.set(side * (2.6 + segW / 2), wallH / 2, halfD);
       seg.castShadow = true;
       seg.receiveShadow = true;
       g.add(seg);
 
-      // Warm chalet front windows (wGlass sits 0.015m proud of wFrame front face to eliminate Z-fighting)
+      // Warm chalet front windows (offset forward of frame plane to eliminate Z-fighting)
       const wx = side * 5.8;
       const wFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.1, 2.2, 0.22)), darkWoodMat);
       wFrame.position.set(wx, 2.4, halfD + 0.18);
       g.add(wFrame);
       const wGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.75, 1.85, 0.08)), this.warmWindowMat);
-      wGlass.position.set(wx, 2.4, halfD + 0.265);
+      wGlass.position.set(wx, 2.4, halfD + 0.27);
       g.add(wGlass);
     }
 
@@ -3645,7 +3676,9 @@ export class VenueArchitectures {
     roofSnow.rotation.y = Math.PI / 4;
     g.add(roofSnow);
 
-    // Marquee sign mounted cleanly forward outside the scaled/rotated chalet roof eave (eave reaches z ≈ 10.2m!)
+    // Marquee sign lifted clear up & forward outside the scaled/rotated chalet roof eave
+    const signY = 5.55;
+    const signZ = halfD + 3.95;
     const sign = this.createSignBoard('NİLFCON ARCADE SALONU', 'Langırt & Hava Hokeyi', 7.4, 1.65, {
       bg: '#2D5447',
       bgBottom: '#14171C',
@@ -3653,26 +3686,26 @@ export class VenueArchitectures {
       titleColor: '#F4EFE6',
       subtitleColor: '#D4A259',
     });
-    sign.position.set(0, 5.25, halfD + 3.65);
+    sign.position.set(0, signY, signZ);
     g.add(sign);
 
     // Ornate brass corner rosettes, framing pilasters & horizontal timber mounting beams back to facade
     const aRosGeo = this.trackGeo(new THREE.SphereGeometry(0.14, 8, 6));
-    const aMountBeamGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.18, 2.2));
+    const aMountBeamGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.18, 2.6));
     for (const sx of [-3.84, 3.84]) {
       for (const sy of [-0.92, 0.92]) {
         const ros = new THREE.Mesh(aRosGeo, brassMat);
-        ros.position.set(sx, 5.25 + sy, halfD + 3.74);
+        ros.position.set(sx, signY + sy, signZ + 0.09);
         freezeObj(ros);
         g.add(ros);
       }
       const pil = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.2, 2.02, 0.24)), darkWoodMat);
-      pil.position.set(sx, 5.25, halfD + 3.62);
+      pil.position.set(sx, signY, signZ - 0.03);
       freezeObj(pil);
       g.add(pil);
 
       const mountBeam = new THREE.Mesh(aMountBeamGeo, darkWoodMat);
-      mountBeam.position.set(sx, 5.25, halfD + 2.52);
+      mountBeam.position.set(sx, signY, signZ - 1.32);
       freezeObj(mountBeam);
       g.add(mountBeam);
     }
@@ -3683,8 +3716,10 @@ export class VenueArchitectures {
       g.add(porchLamp);
     }
 
-    this.addWarmLight(g, '#FFBE6B', 3.4, 24, 0, 3.6, 0.8);
-    this.addWarmLight(g, '#FFBE6B', 2.4, 18, 0, 3.4, halfD + 2.5);
+    this.addWarmLight(g, '#FFD294', 5.2, 26, 0, 3.8, 0.8);
+    this.addWarmLight(g, '#FFBE6B', 3.0, 18, -5.2, 3.3, -1.5);
+    this.addWarmLight(g, '#FFBE6B', 3.0, 18, 5.2, 3.3, -1.5);
+    this.addWarmLight(g, '#FFBE6B', 2.6, 18, 0, 3.4, halfD + 2.5);
     this.group.add(g);
 
     // Doorway-aware 5-segment wall SpatialCollision (North door WIDE OPEN!)

@@ -255,14 +255,14 @@ const DEFAULT_ROD_DEFS: Array<{
   spacing: number;
   maxOffset: number;
 }> = [
-  { rodIndex: 0, team: 0, x: 74, playerCount: 1, spacing: 0, maxOffset: 94 },
-  { rodIndex: 1, team: 0, x: 190, playerCount: 2, spacing: 186, maxOffset: 112 },
-  { rodIndex: 2, team: 0, x: 404, playerCount: 5, spacing: 92, maxOffset: 56 },
-  { rodIndex: 3, team: 0, x: 642, playerCount: 3, spacing: 142, maxOffset: 96 },
-  { rodIndex: 4, team: 1, x: FB_W - 74, playerCount: 1, spacing: 0, maxOffset: 94 },
-  { rodIndex: 5, team: 1, x: FB_W - 190, playerCount: 2, spacing: 186, maxOffset: 112 },
-  { rodIndex: 6, team: 1, x: FB_W - 404, playerCount: 5, spacing: 92, maxOffset: 56 },
-  { rodIndex: 7, team: 1, x: FB_W - 642, playerCount: 3, spacing: 142, maxOffset: 96 },
+  { rodIndex: 0, team: 0, x: 70, playerCount: 1, spacing: 0, maxOffset: 94 },
+  { rodIndex: 1, team: 0, x: 185, playerCount: 2, spacing: 186, maxOffset: 112 },
+  { rodIndex: 2, team: 0, x: 415, playerCount: 5, spacing: 92, maxOffset: 56 },
+  { rodIndex: 3, team: 0, x: 620, playerCount: 3, spacing: 142, maxOffset: 96 },
+  { rodIndex: 4, team: 1, x: FB_W - 70, playerCount: 1, spacing: 0, maxOffset: 94 },
+  { rodIndex: 5, team: 1, x: FB_W - 185, playerCount: 2, spacing: 186, maxOffset: 112 },
+  { rodIndex: 6, team: 1, x: FB_W - 415, playerCount: 5, spacing: 92, maxOffset: 56 },
+  { rodIndex: 7, team: 1, x: FB_W - 620, playerCount: 3, spacing: 142, maxOffset: 96 },
 ];
 
 export class Arcade3DManager {
@@ -378,12 +378,12 @@ export class Arcade3DManager {
       }
     );
 
-    // Build reusable golden 3D spark particle pool for goal celebrations
-    this.goalSparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.036, 0));
+    // Build reusable small golden 3D spark particle pool (never white balls falling onto the floor!)
+    this.goalSparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.018, 0));
     for (let i = 0; i < 64; i++) {
       const mat = this.trackMat(
         new THREE.MeshBasicMaterial({
-          color: i % 3 === 0 ? '#F4EFE6' : '#FFD27A',
+          color: i % 2 === 0 ? '#FFD27A' : '#D4A259',
           transparent: true,
           opacity: 0,
           depthWrite: false,
@@ -623,53 +623,81 @@ export class Arcade3DManager {
     const pitchTex = this.trackTex(makeFoosballPitchTexture());
     const pitchMat = this.trackMat(new THREE.MeshStandardMaterial({ map: pitchTex, roughness: 0.78 }));
 
-    // Cabinet walls & legs (top sits at 0.835, cleanly below pitch plane at 0.858 to prevent Z-fighting)
+    // Lower wooden cabinet base well below FB_SURFACE_Y (top y=0.81 vs pitch y=0.854 -> ZERO Z-fighting!)
     const body = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(FB_TABLE_L + 0.16, 0.25, FB_TABLE_W + 0.14)),
+      this.trackGeo(new THREE.BoxGeometry(FB_TABLE_L + 0.16, 0.24, FB_TABLE_W + 0.14)),
       woodMat
     );
-    body.position.y = 0.71;
+    body.position.y = 0.69;
     body.castShadow = true;
     body.receiveShadow = true;
     this.fbGroup.add(body);
 
-    const legGeo = this.trackGeo(new THREE.BoxGeometry(0.12, 0.62, 0.12));
+    // Subtle brass apron trim band wrapping the cabinet
+    const trimBand = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(FB_TABLE_L + 0.185, 0.022, FB_TABLE_W + 0.165)),
+      brassMat
+    );
+    trimBand.position.y = 0.72;
+    this.fbGroup.add(trimBand);
+
+    const legGeo = this.trackGeo(new THREE.BoxGeometry(0.12, 0.6, 0.12));
+    const footGeo = this.trackGeo(new THREE.CylinderGeometry(0.085, 0.09, 0.035, 12));
     for (const lx of [-0.82, 0.82]) {
       for (const lz of [-0.48, 0.48]) {
         const leg = new THREE.Mesh(legGeo, charcoalMat);
-        leg.position.set(lx, 0.31, lz);
+        leg.position.set(lx, 0.3, lz);
         leg.castShadow = true;
-        this.fbGroup.add(leg);
+        const foot = new THREE.Mesh(footGeo, brassMat);
+        foot.position.set(lx, 0.0175, lz);
+        this.fbGroup.add(leg, foot);
       }
     }
 
-    // Turf pitch surface (raised 0.008m above FB_SURFACE_Y so zero Z-fighting against cabinet top)
+    // Crisp recessed turf pitch slab (elevated cleanly above cabinet body, pitch 6mm above slab -> zero Z-fighting)
+    const pitchBase = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(FB_TABLE_L + 0.02, 0.04, FB_TABLE_W + 0.02)),
+      charcoalMat
+    );
+    pitchBase.position.y = FB_SURFACE_Y - 0.022;
+    this.fbGroup.add(pitchBase);
+
     const pitch = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(FB_TABLE_L, FB_TABLE_W)),
       pitchMat
     );
     pitch.rotation.x = -Math.PI / 2;
-    pitch.position.y = FB_SURFACE_Y + 0.008;
+    pitch.position.y = FB_SURFACE_Y + 0.004;
     pitch.receiveShadow = true;
     this.fbGroup.add(pitch);
 
-    // Side rails & goal boxes
-    const sideWallGeo = this.trackGeo(new THREE.BoxGeometry(FB_TABLE_L + 0.16, 0.16, 0.06));
-    for (const sz of [-(FB_TABLE_W / 2 + 0.03), FB_TABLE_W / 2 + 0.03]) {
+    // Side rails & goal boxes with top brass caps
+    const sideWallGeo = this.trackGeo(new THREE.BoxGeometry(FB_TABLE_L + 0.16, 0.175, 0.065));
+    const sideCapGeo = this.trackGeo(new THREE.BoxGeometry(FB_TABLE_L + 0.18, 0.018, 0.082));
+    for (const sz of [-(FB_TABLE_W / 2 + 0.032), FB_TABLE_W / 2 + 0.032]) {
       const sw = new THREE.Mesh(sideWallGeo, woodMat);
-      sw.position.set(0, FB_SURFACE_Y + 0.075, sz);
+      sw.position.set(0, FB_SURFACE_Y + 0.068, sz);
       sw.castShadow = true;
-      this.fbGroup.add(sw);
+      const cap = new THREE.Mesh(sideCapGeo, brassMat);
+      cap.position.set(0, FB_SURFACE_Y + 0.16, sz);
+      this.fbGroup.add(sw, cap);
     }
 
     const endWallSeg = (FB_TABLE_W - FB_GOAL_W_3D) / 2;
-    const endWallGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 0.16, endWallSeg));
-    for (const ex of [-(FB_TABLE_L / 2 + 0.03), FB_TABLE_L / 2 + 0.03]) {
+    const endWallGeo = this.trackGeo(new THREE.BoxGeometry(0.065, 0.175, endWallSeg));
+    for (const ex of [-(FB_TABLE_L / 2 + 0.032), FB_TABLE_L / 2 + 0.032]) {
       for (const side of [-1, 1]) {
         const ew = new THREE.Mesh(endWallGeo, woodMat);
-        ew.position.set(ex, FB_SURFACE_Y + 0.075, side * (FB_GOAL_W_3D / 2 + endWallSeg / 2));
+        ew.position.set(ex, FB_SURFACE_Y + 0.068, side * (FB_GOAL_W_3D / 2 + endWallSeg / 2));
         this.fbGroup.add(ew);
       }
+      // Deep charcoal recessed goal pocket behind each goal opening
+      const pocket = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.11, 0.12, FB_GOAL_W_3D + 0.02)),
+        charcoalMat
+      );
+      pocket.position.set(ex + Math.sign(ex) * 0.045, FB_SURFACE_Y + 0.055, 0);
+      this.fbGroup.add(pocket);
     }
 
     this.fbGoalGlow0 = this.trackMat(
@@ -733,21 +761,29 @@ export class Arcade3DManager {
       const steelBar = new THREE.Mesh(rodGeo, steelMat);
       rodGroup.add(steelBar);
 
-      // Handle grip on owner's side (+Z for team 0, -Z for team 1)
+      // Handle grip on owner's side (+Z for team 0, -Z for team 1) + brass end-cap opposite
+      const handleSide = def.team === 0 ? 1 : -1;
       const grip = new THREE.Mesh(gripGeo, def.team === 0 ? pineMat : crimsonMat);
-      grip.position.z = (def.team === 0 ? 1 : -1) * (FB_TABLE_W / 2 + 0.26);
+      grip.position.z = handleSide * (FB_TABLE_W / 2 + 0.25);
       rodGroup.add(grip);
 
-      // Brass bushings at walls
-      const ringGeo = this.trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.04, 8));
+      const endCap = new THREE.Mesh(
+        this.trackGeo(new THREE.SphereGeometry(0.017, 10, 8)),
+        charcoalMat
+      );
+      endCap.position.z = -handleSide * (FB_TABLE_W / 2 + 0.28);
+      rodGroup.add(endCap);
+
+      // Brass bushings mounted FIXED on the wooden side walls (fbGroup, NOT sliding with rodGroup!)
+      const ringGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.044, 10));
       ringGeo.rotateX(Math.PI / 2);
-      for (const bz of [-(FB_TABLE_W / 2 + 0.03), FB_TABLE_W / 2 + 0.03]) {
+      for (const bz of [-(FB_TABLE_W / 2 + 0.032), FB_TABLE_W / 2 + 0.032]) {
         const bush = new THREE.Mesh(ringGeo, brassMat);
-        bush.position.z = bz;
-        rodGroup.add(bush);
+        bush.position.set(wx, FB_SURFACE_Y + 0.115, bz);
+        this.fbGroup.add(bush);
       }
 
-      // Miniature 3D foosball players
+      // Sculpted miniature 3D foosball players (torso + shorts + tapered striker foot + head)
       const figMat = def.team === 0 ? pineMat : crimsonMat;
       const startOff = -((def.playerCount - 1) * def.spacing) / 2;
       for (let i = 0; i < def.playerCount; i++) {
@@ -757,12 +793,26 @@ export class Arcade3DManager {
         fig.position.set(0, 0, wz);
 
         const torso = new THREE.Mesh(torsoGeo, figMat);
-        torso.position.y = -0.024;
+        torso.position.y = -0.008;
         torso.castShadow = true;
         fig.add(torso);
 
+        const shorts = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(0.028, 0.026, 0.04)),
+          ivoryMat
+        );
+        shorts.position.y = -0.062;
+        fig.add(shorts);
+
+        const foot = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(0.034, 0.032, 0.032)),
+          charcoalMat
+        );
+        foot.position.y = -0.088;
+        fig.add(foot);
+
         const head = new THREE.Mesh(headGeo, ivoryMat);
-        head.position.y = 0.042;
+        head.position.y = 0.056;
         fig.add(head);
 
         rodGroup.add(fig);
@@ -851,21 +901,21 @@ export class Arcade3DManager {
       if (s.active) continue;
       s.active = true;
       s.age = 0;
-      s.life = 0.75 + Math.random() * 0.55;
+      s.life = 0.48 + Math.random() * 0.25;
       s.mesh.position.set(
-        worldPos.x + (Math.random() - 0.5) * 0.42,
-        worldPos.y + 0.06,
-        worldPos.z + (Math.random() - 0.5) * 0.24
+        worldPos.x + (Math.random() - 0.5) * 0.26,
+        worldPos.y + 0.08,
+        worldPos.z + (Math.random() - 0.5) * 0.18
       );
       s.mesh.visible = true;
-      const sc = 0.8 + Math.random() * 0.9;
+      const sc = 0.7 + Math.random() * 0.65;
       s.mesh.scale.setScalar(sc);
-      s.mat.color.set(spawned % 4 === 0 ? '#F4EFE6' : spawned % 2 === 0 ? '#FFD27A' : '#D4A259');
+      s.mat.color.set(spawned % 2 === 0 ? '#FFD27A' : '#D4A259');
       s.mat.opacity = 1;
       s.vel.set(
-        (Math.random() - 0.5) * 2.2,
-        2.6 + Math.random() * 2.8,
-        (Math.random() - 0.5) * 2.2
+        (Math.random() - 0.5) * 0.9,
+        1.4 + Math.random() * 1.4,
+        (Math.random() - 0.5) * 0.9
       );
       spawned += 1;
       if (spawned >= count) break;
@@ -1267,8 +1317,12 @@ export class Arcade3DManager {
         continue;
       }
       const k = s.age / s.life;
-      s.vel.y -= 5.8 * dt;
+      s.vel.y -= 3.6 * dt;
       s.mesh.position.addScaledVector(s.vel, dt);
+      if (s.mesh.position.y < FB_SURFACE_Y + 0.03) {
+        s.mesh.position.y = FB_SURFACE_Y + 0.03;
+        s.vel.y = 0;
+      }
       s.mesh.rotation.x += dt * 7;
       s.mesh.rotation.y += dt * 9;
       s.mat.opacity = 1 - k * k;
