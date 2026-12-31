@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
 const BUBBLE_DURATION_SEC = 6.0;
-const TAG_BASE_Y = 2.02;
-const BUBBLE_BASE_Y = 2.54;
+const TAG_BASE_Y = 2.32;
+const BUBBLE_BASE_Y = 2.84;
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,

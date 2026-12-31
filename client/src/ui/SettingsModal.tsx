@@ -24,7 +24,9 @@ const KEY_LEGEND: { keys: string; desc: string }[] = [
   { keys: 'W A S D', desc: 'Hareket et' },
   { keys: 'Shift', desc: 'Koş' },
   { keys: 'Space', desc: 'Zıpla' },
-  { keys: 'E', desc: 'Etkileşim / Mekâna gir' },
+  { keys: 'Sol Tık / E', desc: 'Etkileşim / Mekâna gir' },
+  { keys: 'B', desc: 'Animasyon Çarkı' },
+  { keys: 'U', desc: 'İşeme (Basılı Tut)' },
   { keys: '0', desc: 'Eli boşa al' },
   { keys: '1 – 6', desc: 'Hızlı slot kullan' },
   { keys: 'I', desc: 'Envanter çantası' },
@@ -105,7 +107,7 @@ export const SettingsModal: React.FC = () => {
             </h2>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative', zIndex: 2 }}>
             <div className="nc-badge" title="Anlık kare hızı">
               <span
                 style={{
@@ -123,7 +125,11 @@ export const SettingsModal: React.FC = () => {
               type="button"
               className="nc-btn nc-btn-ghost nc-btn-icon"
               aria-label="Ayarları kapat"
-              onClick={() => setSettingsOpen(false)}
+              style={{ position: 'relative', zIndex: 3, pointerEvents: 'auto' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSettingsOpen(false);
+              }}
             >
               <X size={18} />
             </button>

@@ -1767,6 +1767,8 @@ export class WorldOrchestrator {
     }
     this.activeScooterId = null;
     this.localAvatar.setOnScooter(false);
+    this.localAvatar.setScooterLed(false);
+    this.sound.updateScooterHum(0, false);
     useGameStore.getState().showToast('Elektrikli scooterdan indin.');
   }
 
@@ -1851,6 +1853,12 @@ export class WorldOrchestrator {
       return;
     }
     if (id.startsWith('arcade_')) {
+      // Prevent entering Arcade tables through the exterior walls
+      const ac = VENUES.arcade.center;
+      if (Math.hypot(this.playerPos.x - ac.x, this.playerPos.z - ac.z) > 10.5) {
+        store.showToast('Masayı kullanmak için Arcade salonunun içine gir!', 2600);
+        return;
+      }
       const rest = id.slice(7);
       const sep = rest.indexOf('_');
       const gType = rest.slice(0, sep) as 'airhockey' | 'foosball';
@@ -2427,9 +2435,22 @@ export class WorldOrchestrator {
       const n = Number(code.slice(5));
       if (n >= 1 && n <= 6) {
         const idx = n - 1;
+        const prevSlot = store.activeHotbarSlot;
         store.setActiveHotbarSlot(idx);
-        const itemId = store.hotbar[idx];
-        if (itemId) this.useItem(itemId);
+        const itemId = store.hotbar[idx] ?? null;
+        // Switching away from handheld camera restores third_person automatically
+        if (
+          prevSlot !== idx &&
+          itemId !== 'el_kamerasi' &&
+          (store.cameraMode === 'handheld_pov' || store.cameraMode === 'handheld_vlog')
+        ) {
+          this.setCameraMode('third_person');
+        }
+        // Only equip mesh on hotbar switch; press again or click to actually consume/trigger
+        this.localAvatar.setEquippedItem(itemId);
+        if (prevSlot === idx && itemId) {
+          this.useItem(itemId);
+        }
       }
     } else if (code === 'KeyM' && !e.repeat) {
       const next = !store.mapOpen;
@@ -3082,6 +3103,11 @@ export class WorldOrchestrator {
     if ((owner !== 'world' && owner !== 'snowball') || isFrozen || this.sittingBenchId) {
       moveX = 0;
       moveZ = 0;
+    }
+
+    if (this.isDjActiveLocal && this.playerPos.distanceTo(this.djStagePos) > 16) {
+      this.isDjActiveLocal = false;
+      this.localAvatar.setDjMode(false);
     }
 
     const inputLen = Math.hypot(moveX, moveZ);

@@ -147,11 +147,22 @@ export const EmoteWheel: React.FC<EmoteWheelProps> = ({ open, onSelect, onClose 
             return (
               <g
                 key={slice.id}
-                style={{ cursor: 'pointer', transition: 'transform 120ms ease' }}
+                role="button"
+                tabIndex={0}
+                aria-label={slice.label}
+                style={{ cursor: 'pointer', transition: 'transform 120ms ease', outline: 'none' }}
                 onPointerEnter={() => setHoveredIdx(idx)}
+                onFocus={() => setHoveredIdx(idx)}
                 onClick={() => {
                   onSelect(slice);
                   onClose();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelect(slice);
+                    onClose();
+                  }
                 }}
               >
                 <path

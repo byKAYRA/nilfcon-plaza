@@ -1075,7 +1075,7 @@ export class ChibiAvatarMesh {
         flap.rotation.y = sx > 0 ? 0.45 : -0.45;
         flap.rotation.z = sx > 0 ? -0.14 : 0.14;
         this.outfitGroup.add(freezeStatic(flap));
-        addBrassButton(sx, 0.46, 0.272);
+        addBrassButton(sx, 0.46, 0.264);
       }
     } else if (topStyle === 2) {
       // Hoodie front pocket + ribbed hem + brass-aglet drawstrings + hood behind neck
@@ -1310,7 +1310,7 @@ export class ChibiAvatarMesh {
       }
 
       const cuffBtn = new THREE.Mesh(cuffBtnGeo, brassMat);
-      cuffBtn.position.set(sign * 0.132, -0.228, 0.028);
+      cuffBtn.position.set(sign * 0.118, -0.228, 0.024);
       pivot.add(freezeStatic(cuffBtn));
 
       // Cute round mitten hand with stitched wrist trim
@@ -1424,19 +1424,70 @@ export class ChibiAvatarMesh {
       pocket.position.set(0, 0.48, -0.45);
       this.backGroup.add(pocket);
     } else if (backAccessory === 2) {
-      // Angel wings
-      const wingMat = makeStd('#FAF6EE', 0.55, 0.05, { emissive: '#FFF5E0', emissiveIntensity: 0.12 });
+      // Sleek angled feathered angel wings
+      const wingMat = makeStd('#FAF6EE', 0.52, 0.06, { emissive: '#FFF5E0', emissiveIntensity: 0.14 });
+      const featherTipMat = makeStd('#F2ECE1', 0.58, 0.04, { emissive: '#FFF2D6', emissiveIntensity: 0.1 });
+
+      const wingShape = new THREE.Shape();
+      wingShape.moveTo(0, 0.04);
+      wingShape.quadraticCurveTo(0.14, 0.2, 0.42, 0.24);
+      wingShape.quadraticCurveTo(0.56, 0.2, 0.58, 0.12);
+      wingShape.quadraticCurveTo(0.46, 0.06, 0.49, 0.02);
+      wingShape.quadraticCurveTo(0.36, -0.02, 0.4, -0.08);
+      wingShape.quadraticCurveTo(0.24, -0.14, 0.18, -0.22);
+      wingShape.quadraticCurveTo(0.08, -0.14, 0, -0.06);
+      wingShape.closePath();
+
+      const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+        depth: 0.028,
+        bevelEnabled: true,
+        bevelThickness: 0.008,
+        bevelSize: 0.008,
+        bevelSegments: 2,
+      });
+
+      const featherShape = new THREE.Shape();
+      featherShape.moveTo(0, 0);
+      featherShape.quadraticCurveTo(0.12, 0.045, 0.24, 0.0);
+      featherShape.quadraticCurveTo(0.12, -0.032, 0, 0);
+      const featherGeo = new THREE.ExtrudeGeometry(featherShape, {
+        depth: 0.014,
+        bevelEnabled: true,
+        bevelThickness: 0.004,
+        bevelSize: 0.004,
+        bevelSegments: 1,
+      });
+
+      const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.04), goldMat);
+      clasp.position.set(0, 0.64, -0.27);
+      this.backGroup.add(clasp);
+
+      const featherSpecs: [number, number, number, number][] = [
+        [0.14, 0.07, 0.22, 1.05],
+        [0.12, -0.01, 0.04, 0.92],
+        [0.09, -0.08, -0.16, 0.78],
+      ];
+
       for (const side of [-1, 1]) {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.24, 0.045), wingMat);
-        wing.position.set(side * 0.29, 0.68, -0.28);
-        wing.rotation.z = side * 0.35;
-        wing.rotation.y = side * -0.28;
-        this.backGroup.add(wing);
-        const feather = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.18, 0.04), wingMat);
-        feather.position.set(side * 0.34, 0.52, -0.29);
-        feather.rotation.z = side * 0.12;
-        feather.rotation.y = side * -0.3;
-        this.backGroup.add(feather);
+        const wingPivot = new THREE.Group();
+        wingPivot.position.set(side * 0.07, 0.64, -0.275);
+        wingPivot.rotation.y = side * -0.44;
+        wingPivot.rotation.z = side * 0.14;
+        if (side < 0) wingPivot.scale.x = -1;
+
+        const mainWing = new THREE.Mesh(wingGeo, wingMat);
+        mainWing.position.z = -0.014;
+        wingPivot.add(mainWing);
+
+        for (const [fx, fy, rz, sc] of featherSpecs) {
+          const feather = new THREE.Mesh(featherGeo, featherTipMat);
+          feather.position.set(fx, fy, 0.01);
+          feather.rotation.z = rz;
+          feather.scale.setScalar(sc);
+          wingPivot.add(feather);
+        }
+
+        this.backGroup.add(wingPivot);
       }
     } else if (backAccessory === 3) {
       // Winter sled / skis crossed on back
@@ -1971,14 +2022,22 @@ export class ChibiAvatarMesh {
     // Slightly flatten top cap when wearing a covering hat
     const coveredByHat = [1, 2, 3, 6, 7, 9, 11, 12, 13, 15, 18].includes(hatStyle);
 
-    // Base hair dome wrapping back & sides
-    const domeScaleY = coveredByHat ? 0.72 : 0.96;
+    // Base hair dome wrapping back & sides (tucked cleanly inside covering hats)
+    const domeScaleY = coveredByHat ? 0.66 : 0.96;
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.495, 24, 18, 0, Math.PI * 2, 0, coveredByHat ? Math.PI * 0.56 : Math.PI * 0.62),
+      new THREE.SphereGeometry(
+        coveredByHat ? 0.472 : 0.495,
+        24,
+        18,
+        0,
+        Math.PI * 2,
+        0,
+        coveredByHat ? Math.PI * 0.54 : Math.PI * 0.62
+      ),
       hairMat
     );
-    dome.position.set(0, coveredByHat ? 0.4 : 0.43, -0.04);
-    dome.scale.set(1.04, domeScaleY, 1.0);
+    dome.position.set(0, coveredByHat ? 0.36 : 0.43, coveredByHat ? -0.02 : -0.04);
+    dome.scale.set(coveredByHat ? 0.99 : 1.04, domeScaleY, coveredByHat ? 0.95 : 1.0);
     this.hairGroup.add(dome);
 
     // Cute sideburn wisps framing chibi cheeks
@@ -1991,12 +2050,17 @@ export class ChibiAvatarMesh {
       }
     }
 
-    // Front bangs (unless bald or buzzcut)
+    // Front bangs (unless bald or buzzcut) — tucked below brim when covered by hat
     if (hairStyle !== 0 && hairStyle !== 13) {
       for (const bx of [-0.22, -0.08, 0.08, 0.22]) {
         const bang = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), hairMat);
-        bang.position.set(bx, 0.71 - Math.abs(bx) * 0.18, 0.36);
-        bang.scale.set(1.05, 0.75, 0.7);
+        if (coveredByHat) {
+          bang.position.set(bx, 0.585 - Math.abs(bx) * 0.14, 0.33);
+          bang.scale.set(0.95, 0.52, 0.55);
+        } else {
+          bang.position.set(bx, 0.71 - Math.abs(bx) * 0.18, 0.36);
+          bang.scale.set(1.05, 0.75, 0.7);
+        }
         this.hairGroup.add(bang);
       }
     }
@@ -2024,12 +2088,14 @@ export class ChibiAvatarMesh {
         break;
       case 3: // Kıvırcık Bulut
       case 12: { // Afro Hacimli
-        const radius = hairStyle === 12 ? 0.26 : 0.17;
+        const baseRadius = hairStyle === 12 ? 0.26 : 0.17;
+        const radius = coveredByHat ? baseRadius * 0.68 : baseRadius;
         const count = hairStyle === 12 ? 12 : 9;
         for (let i = 0; i < count; i++) {
           const ang = (i / count) * Math.PI * 2;
           const puff = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 10), hairMat);
-          puff.position.set(Math.cos(ang) * 0.36, 0.62 + (i % 2) * 0.14, Math.sin(ang) * 0.32 - 0.05);
+          const puffY = coveredByHat ? 0.46 + (i % 2) * 0.06 : 0.62 + (i % 2) * 0.14;
+          puff.position.set(Math.cos(ang) * 0.36, puffY, Math.sin(ang) * 0.32 - 0.05);
           this.hairGroup.add(puff);
         }
         break;
@@ -2131,36 +2197,36 @@ export class ChibiAvatarMesh {
       case 1: // Klasik Bere
       case 11: // Ponponlu Bere
       case 12: { // Kar Gözlüklü Bere
-        // Snug knit dome sitting cleanly from forehead hairline (y ≈ 0.61) over crown (y ≈ 0.925)
+        // Snug knit dome sitting cleanly from forehead hairline (y ≈ 0.61) over crown (y ≈ 0.935)
         const beanie = new THREE.Mesh(
-          new THREE.SphereGeometry(0.505, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.39),
+          new THREE.SphereGeometry(0.518, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.40),
           hatMat
         );
         beanie.position.set(0, 0.44, -0.01);
-        beanie.scale.set(1.04, 0.96, 0.985);
+        beanie.scale.set(1.055, 0.97, 1.01);
         beanie.castShadow = true;
         this.hatGroup.add(beanie);
 
-        const brim = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.062, 12, 26), hatMat);
+        const brim = new THREE.Mesh(new THREE.TorusGeometry(0.468, 0.068, 12, 26), hatMat);
         brim.rotation.x = Math.PI / 2;
         brim.position.set(0, 0.62, -0.01);
-        brim.scale.set(1.04, 0.98, 1);
+        brim.scale.set(1.055, 1.0, 1);
         this.hatGroup.add(brim);
 
         if (hatStyle === 11 || hatStyle === 12) {
           const pom = new THREE.Mesh(new THREE.SphereGeometry(0.108, 14, 12), hatStyle === 11 ? whiteFur : accentMat);
-          pom.position.set(0, 0.955, -0.02);
+          pom.position.set(0, 0.965, -0.02);
           this.hatGroup.add(pom);
         }
         if (hatStyle === 12) {
           const goggleFrame = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.13, 0.1), darkMat);
-          goggleFrame.position.set(0, 0.695, 0.425);
+          goggleFrame.position.set(0, 0.695, 0.44);
           goggleFrame.rotation.x = -0.18;
           const goggleLens = new THREE.Mesh(
             new THREE.BoxGeometry(0.42, 0.092, 0.11),
             makeStd('#E07A5F', 0.12, 0.55)
           );
-          goggleLens.position.set(0, 0.695, 0.435);
+          goggleLens.position.set(0, 0.695, 0.45);
           goggleLens.rotation.x = -0.18;
           this.hatGroup.add(goggleFrame, goggleLens);
         }
@@ -2169,15 +2235,15 @@ export class ChibiAvatarMesh {
       case 2: { // Noel Şapkası
         const redMat = makeStd('#C24136', 0.85);
         const cap = new THREE.Mesh(
-          new THREE.SphereGeometry(0.495, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.38),
+          new THREE.SphereGeometry(0.512, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.39),
           redMat
         );
         cap.position.set(0, 0.45, -0.01);
-        cap.scale.set(1.04, 0.95, 0.98);
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.076, 12, 26), whiteFur);
+        cap.scale.set(1.055, 0.96, 1.01);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.468, 0.08, 12, 26), whiteFur);
         rim.rotation.x = Math.PI / 2;
         rim.position.set(0, 0.625, -0.01);
-        rim.scale.set(1.04, 0.98, 1);
+        rim.scale.set(1.055, 1.0, 1);
         const cone = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.56, 20), redMat);
         cone.position.set(0.08, 0.98, -0.04);
         cone.rotation.z = -0.38;
@@ -2189,21 +2255,21 @@ export class ChibiAvatarMesh {
       }
       case 3: { // Kasket
         const crown = new THREE.Mesh(
-          new THREE.SphereGeometry(0.502, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.39),
+          new THREE.SphereGeometry(0.516, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.40),
           hatMat
         );
         crown.position.set(0, 0.45, -0.01);
-        crown.scale.set(1.04, 0.96, 0.99);
+        crown.scale.set(1.055, 0.97, 1.015);
         const topBtn = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), accentMat);
         topBtn.scale.set(1.0, 0.55, 1.0);
-        topBtn.position.set(0, 0.935, -0.01);
+        topBtn.position.set(0, 0.945, -0.01);
         const bill = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.36, 0.39, 0.032, 20, 1, false, -Math.PI * 0.5, Math.PI),
+          new THREE.CylinderGeometry(0.37, 0.40, 0.032, 20, 1, false, -Math.PI * 0.5, Math.PI),
           hatMat
         );
-        bill.position.set(0, 0.625, 0.31);
+        bill.position.set(0, 0.625, 0.32);
         bill.rotation.x = 0.12;
-        bill.scale.set(1.12, 1, 0.85);
+        bill.scale.set(1.14, 1, 0.86);
         this.hatGroup.add(crown, topBtn, bill);
         break;
       }

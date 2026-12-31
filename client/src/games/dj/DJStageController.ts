@@ -225,8 +225,13 @@ export class DJStageController {
     const strobeOn =
       djState.strobeActive &&
       (Math.sin(this.beatPhase * Math.PI * 8) > 0.35 || this.padFlashEnergy > 0.55);
+    const strobeAndFog = djState.strobeActive && djState.fogActive;
     if (djState.strobeActive) {
-      this.strobeLight.intensity = strobeOn ? (8.5 + nf * 10) : 0.25;
+      this.strobeLight.intensity = strobeOn
+        ? strobeAndFog
+          ? 3.2 + nf * 3.8
+          : 8.5 + nf * 10
+        : 0.25;
       this.strobeLight.color.copy(STROBE_FLASH_COLOR);
     } else if (this.padFlashEnergy > 0.04) {
       this.strobeLight.intensity = this.padFlashEnergy * 6.5;
@@ -265,10 +270,14 @@ export class DJStageController {
       if (djState.strobeActive) {
         const col = strobeOn ? STROBE_FLASH_COLOR : baseCol;
         light.color.copy(col);
-        light.intensity = strobeOn ? 7.5 + nf * 8.5 : 0.5;
+        light.intensity = strobeOn
+          ? strobeAndFog
+            ? 3.2 + nf * 3.4
+            : 7.5 + nf * 8.5
+          : 0.5;
         if (beamMat) {
           beamMat.color.copy(col);
-          beamMat.opacity = strobeOn ? 0.28 : 0.03;
+          beamMat.opacity = strobeOn ? (strobeAndFog ? 0.11 : 0.28) : 0.03;
         }
       } else {
         light.color.copy(baseCol);
@@ -281,10 +290,10 @@ export class DJStageController {
     }
 
     // 4. Drifting stage fog puffs (smooth fade in/out)
-    const targetFog = djState.fogActive ? 0.38 : 0;
+    const targetFog = djState.fogActive ? (djState.strobeActive ? 0.22 : 0.38) : 0;
     this.fogOpacity += (targetFog - this.fogOpacity) * Math.min(1, dt * 1.9);
     this.fogMaterial.opacity = this.fogOpacity;
-    this.fogMaterial.color.set(djState.strobeActive && strobeOn ? '#FFF8EE' : '#EAE2D5');
+    this.fogMaterial.color.set(djState.strobeActive && strobeOn ? '#EDE4D6' : '#EAE2D5');
 
     const fogVisible = this.fogOpacity > 0.01;
     for (let i = 0; i < this.fogPuffs.length; i++) {

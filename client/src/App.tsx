@@ -86,6 +86,7 @@ export const App: React.FC = () => {
   const [passportOpen, setPassportOpen] = useState(false);
   const [eventModalOpen, setEventModalOpen] = useState(false);
   const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
+  const [arcadeMode, setArcadeMode] = useState<'pvp' | 'solo_practice'>('pvp');
   const [cardMeta, setCardMeta] = useState<{
     gameType: 'pisti' | 'batak';
     status: string;
@@ -364,8 +365,24 @@ export const App: React.FC = () => {
           )}
           {tableBar.kind === 'arcade' && (
             <>
-              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.arcade3D.setMode('pvp')}>PvP</button>
-              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.arcade3D.setMode('solo_practice')}>Solo Antrenman</button>
+              <button
+                className={`nc-btn nc-btn-sm ${arcadeMode === 'pvp' ? 'nc-btn-primary' : 'nc-btn-ghost'}`}
+                onClick={() => {
+                  setArcadeMode('pvp');
+                  orchestratorRef.current?.arcade3D.setMode('pvp');
+                }}
+              >
+                PvP
+              </button>
+              <button
+                className={`nc-btn nc-btn-sm ${arcadeMode === 'solo_practice' ? 'nc-btn-primary' : 'nc-btn-ghost'}`}
+                onClick={() => {
+                  setArcadeMode('solo_practice');
+                  orchestratorRef.current?.arcade3D.setMode('solo_practice');
+                }}
+              >
+                Solo Antrenman
+              </button>
             </>
           )}
           {tableBar.kind === 'dj_deck' && (

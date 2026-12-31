@@ -436,11 +436,11 @@ export class PlazaTerrain {
     const kerbPlacements: { x: number; y: number; z: number; rotY: number; sx: number; sy: number; sz: number; hasSnow: boolean; tint: number }[] = [];
     const kerbRand = seededRandom(4099);
 
-    // Pond perimeter stone curbing collar
+    // Pond perimeter stone curbing collar (scale Y height, not Z radius)
     const pondCurbGeo = this.trackGeo(new THREE.TorusGeometry(POND_RADIUS + 0.15, 0.26, 6, 40));
     pondCurbGeo.rotateX(Math.PI / 2);
     const pondCurb = new THREE.Mesh(pondCurbGeo, stoneMat);
-    pondCurb.scale.set(1, 1, 0.56);
+    pondCurb.scale.set(1, 0.56, 1);
     pondCurb.position.set(POND_POSITION.x, 0.1, POND_POSITION.z);
     pondCurb.castShadow = false;
     pondCurb.receiveShadow = true;
@@ -830,8 +830,14 @@ export class PlazaTerrain {
         for (const side of [-1, 1]) {
           const lx = center.x + perp.x * offset * side;
           const lz = center.y + perp.y * offset * side;
-          // Exclude any lamp within 15m of any F1 Go-Kart track point
-          if (getMinDistToGoKartTrack(lx, lz) < GOKART_TRACK_CLEARANCE) continue;
+          // Exclude any lamp within 15m of any F1 Go-Kart track point / inner curb
+          if (getMinDistToGoKartTrack(lx, lz) < GOKART_TRACK_CLEARANCE + 1.5) continue;
+          // Exclude Buz Pisti (Ice Skating) rental chalet / kiosk footprint
+          const iceC = VENUES.iceskating.center;
+          if (lx >= iceC.x - 25.0 && lx <= iceC.x - 14.0 && lz >= iceC.z + 2.0 && lz <= iceC.z + 18.0) continue;
+          // Exclude Boxing Ring perimeter & NW corner clearance
+          const boxC = VENUES.boxing.center;
+          if (Math.hypot(lx - boxC.x, lz - boxC.z) < VENUES.boxing.radius + 4.0) continue;
           // Avoid overlapping an existing lamp
           if (lampSpots.some((s) => Math.hypot(s.x - lx, s.z - lz) < 6.0)) continue;
           const giveLight = side === -1 && i === 0 && realLightsAdded < maxPointLights;
@@ -1579,9 +1585,19 @@ export class PlazaTerrain {
     // CountdownTower plaza
     if (Math.hypot(x - TOWER_POSITION.x, z - TOWER_POSITION.z) < TOWER_DISC_RADIUS + 2.0 + pad) return true;
     // F1 Go-Kart circuit: exclude ALL trees, snowdrifts, boulders & lamps within 15m of ANY track point
-    if (getMinDistToGoKartTrack(x, z) < GOKART_TRACK_CLEARANCE + Math.min(pad, 2.5)) return true;
+    if (getMinDistToGoKartTrack(x, z) < GOKART_TRACK_CLEARANCE + Math.min(pad, 3.0)) return true;
     // Also keep the Go-Kart pit lane, pit garage & grandstand zone clear
     if (x >= -116 && x <= -54 && z >= 18 && z <= 64) return true;
+    // Keep Buz Pisti (Ice Skating) rental kiosk footprint clear of trees & boulders
+    const iceCenter = VENUES.iceskating.center;
+    if (x >= iceCenter.x - 26.5 - pad && x <= iceCenter.x - 13.5 + pad && z >= iceCenter.z + 1.5 - pad && z <= iceCenter.z + 18.5 + pad) {
+      return true;
+    }
+    // Keep Boxing Ring NW corner & perimeter extra clear
+    const boxCenter = VENUES.boxing.center;
+    if (x >= boxCenter.x - 13.0 - pad && x <= boxCenter.x + 11.0 + pad && z >= boxCenter.z - 13.0 - pad && z <= boxCenter.z + 11.0 + pad) {
+      return true;
+    }
     // Entire Parkour corridor (x in [0, 68], z in [-325, -72]) — ZERO random trees/boulders may block platforms
     if (x >= 0 && x <= 68 && z >= -325 && z <= -72) return true;
     // All other venues

@@ -26,7 +26,10 @@ interface LabelEntry {
   lastZIndex: string;
 }
 
-const DEFAULT_MAX_DIST = 18;
+const DEFAULT_MAX_DIST = 12;
+const MAX_VISIBLE_LABELS = 4;
+const SAFE_MARGIN_X = 90;
+const SAFE_MARGIN_Y = 60;
 
 export function isTouchInteractionDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -151,7 +154,7 @@ export class WorldLabelSystem {
     for (const entry of this.entries.values()) {
       const a = entry.anchor;
       if (hiddenId && a.id === hiddenId) continue;
-      const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
+      const maxDist = Math.min(a.maxDist ?? DEFAULT_MAX_DIST, DEFAULT_MAX_DIST);
       const maxDistSq = maxDist * maxDist;
       const distSq = playerPos.distanceToSquared(a.position);
       if (distSq > maxDistSq) continue;
@@ -170,7 +173,7 @@ export class WorldLabelSystem {
       for (const entry of this.entries.values()) {
         const a = entry.anchor;
         if (hiddenId && a.id === hiddenId) continue;
-        const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
+        const maxDist = Math.min(a.maxDist ?? DEFAULT_MAX_DIST, DEFAULT_MAX_DIST);
         const distSq = playerPos.distanceToSquared(a.position);
         if (distSq > maxDist * maxDist) continue;
         this.toAnchor.subVectors(a.position, camPos);
@@ -184,10 +187,66 @@ export class WorldLabelSystem {
 
     this.closestId = bestId;
 
+    const minX = Math.min(SAFE_MARGIN_X, width * 0.5);
+    const maxX = Math.max(width - SAFE_MARGIN_X, width * 0.5);
+    const minY = Math.min(SAFE_MARGIN_Y, height * 0.5);
+    const maxY = Math.max(height - SAFE_MARGIN_Y, height * 0.5);
+
+    // Collect in-range, in-frustum candidates so we can cap clutter to the top N closest anchors
+    const candidates: Array<{
+      entry: LabelEntry;
+      dist: number;
+      distSq: number;
+      sx: number;
+      sy: number;
+    }> = [];
+
+    for (const entry of this.entries.values()) {
+      const a = entry.anchor;
+      if (hiddenId && a.id === hiddenId) continue;
+
+      const maxDist = Math.min(a.maxDist ?? DEFAULT_MAX_DIST, DEFAULT_MAX_DIST);
+      const distSq = playerPos.distanceToSquared(a.position);
+      if (distSq > maxDist * maxDist) continue;
+
+      this.toAnchor.subVectors(a.position, camPos);
+      if (this.toAnchor.dot(this.camDir) <= 0.05) continue;
+
+      this.projVec.copy(a.position).project(camera);
+      if (
+        this.projVec.z < -1 ||
+        this.projVec.z > 1 ||
+        this.projVec.x < -1.08 ||
+        this.projVec.x > 1.08 ||
+        this.projVec.y < -1.12 ||
+        this.projVec.y > 1.12
+      ) {
+        continue;
+      }
+
+      const rawSx = (this.projVec.x * 0.5 + 0.5) * width;
+      const rawSy = (-this.projVec.y * 0.5 + 0.5) * height;
+      const sx = THREE.MathUtils.clamp(rawSx, minX, maxX);
+      const sy = THREE.MathUtils.clamp(rawSy, minY, maxY);
+
+      candidates.push({ entry, dist: Math.sqrt(distSq), distSq, sx, sy });
+    }
+
+    candidates.sort((a, b) => a.distSq - b.distSq);
+
+    const visibleMap = new Map<string, { dist: number; sx: number; sy: number }>();
+    const visibleLimit = Math.min(MAX_VISIBLE_LABELS, candidates.length);
+    for (let i = 0; i < visibleLimit; i++) {
+      const c = candidates[i];
+      visibleMap.set(c.entry.anchor.id, { dist: c.dist, sx: c.sx, sy: c.sy });
+    }
+
     // Pass 2: project onto screen space using GPU-composited translate3d
     for (const entry of this.entries.values()) {
       const a = entry.anchor;
-      if (hiddenId && a.id === hiddenId) {
+      const vis = visibleMap.get(a.id);
+
+      if (!vis) {
         if (entry.lastVisible) {
           entry.el.style.opacity = '0';
           entry.el.style.pointerEvents = 'none';
@@ -195,43 +254,9 @@ export class WorldLabelSystem {
         }
         continue;
       }
-      const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
-      const dist = playerPos.distanceTo(a.position);
 
-      let show = dist <= maxDist;
-      let sx = 0;
-      let sy = 0;
-
-      if (show) {
-        this.toAnchor.subVectors(a.position, camPos);
-        if (this.toAnchor.dot(this.camDir) <= 0.05) {
-          show = false;
-        } else {
-          this.projVec.copy(a.position).project(camera);
-          if (
-            this.projVec.z < -1 ||
-            this.projVec.z > 1 ||
-            this.projVec.x < -1.08 ||
-            this.projVec.x > 1.08 ||
-            this.projVec.y < -1.12 ||
-            this.projVec.y > 1.12
-          ) {
-            show = false;
-          } else {
-            sx = (this.projVec.x * 0.5 + 0.5) * width;
-            sy = (-this.projVec.y * 0.5 + 0.5) * height;
-          }
-        }
-      }
-
-      if (!show) {
-        if (entry.lastVisible) {
-          entry.el.style.opacity = '0';
-          entry.el.style.pointerEvents = 'none';
-          entry.lastVisible = false;
-        }
-        continue;
-      }
+      const maxDist = Math.min(a.maxDist ?? DEFAULT_MAX_DIST, DEFAULT_MAX_DIST);
+      const { dist, sx, sy } = vis;
 
       const isClosest = a.id === bestId;
       const fadeStart = maxDist * 0.72;
@@ -300,6 +325,9 @@ export class WorldLabelSystem {
     el.className = 'nc-world-pin';
     el.style.opacity = '0';
     el.style.pointerEvents = 'none';
+    el.style.background = 'rgba(20, 23, 28, 0.90)';
+    el.style.color = '#F4EFE6';
+    el.style.border = '1px solid rgba(212, 162, 89, 0.55)';
     el.dataset.anchorId = anchor.id;
 
     // Prevent taps on world labels from dragging the 3D camera underneath
@@ -325,9 +353,11 @@ export class WorldLabelSystem {
 
     const labelEl = document.createElement('span');
     labelEl.className = 'nc-world-pin-label';
+    labelEl.style.color = '#F4EFE6';
 
     const subEl = document.createElement('span');
     subEl.className = 'nc-world-pin-sub';
+    subEl.style.color = 'rgba(244, 239, 230, 0.80)';
 
     textWrap.appendChild(labelEl);
     textWrap.appendChild(subEl);

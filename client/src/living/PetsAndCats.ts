@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import type { PetType, Vec3 } from '@nilfcon/shared';
+import { getTerrainHeight } from '../world/PlazaTerrain';
+
+const PET_FOOT_OFFSET = 0.025;
+const FOUNTAIN_AVOID_RADIUS = 5.2;
 
 interface PetRig {
   root: THREE.Group;
@@ -382,8 +386,11 @@ function createPetRig(petType: Exclude<PetType, 'none'>, isCompanion = false): P
     const legGeo = new THREE.CylinderGeometry(0.04, 0.036, isCat ? 0.18 : 0.22, 8);
     const pawGeo = new THREE.SphereGeometry(0.04, 8, 6);
     const scarfGeo = new THREE.TorusGeometry(isCat ? 0.11 : 0.13, 0.03, 8, 16);
-    const tailGeo = new THREE.CapsuleGeometry(isFox ? 0.068 : isHusky ? 0.052 : 0.036, isCat ? 0.26 : isFox ? 0.28 : 0.22, 6, 10);
-    tailGeo.rotateX(Math.PI * 0.35);
+    const tailLen = isCat ? 0.26 : isFox ? 0.28 : 0.22;
+    const tailRadius = isFox ? 0.068 : isHusky ? 0.052 : 0.036;
+    const tailTilt = -Math.PI * 0.32;
+    const tailGeo = new THREE.CapsuleGeometry(tailRadius, tailLen, 6, 10);
+    tailGeo.rotateX(tailTilt);
 
     geometries.push(torsoGeo, chestGeo, underbellyGeo, headGeo, snoutGeo, noseGeo, eyeGeo, legGeo, pawGeo, scarfGeo, tailGeo);
 
@@ -423,19 +430,21 @@ function createPetRig(petType: Exclude<PetType, 'none'>, isCompanion = false): P
       }
     }
 
-    // Tabby dorsal & flank stripes for Tekir & Sarman
+    // Tabby dorsal & flank stripes for Tekir & Sarman (curved arcs hugging the rounded torso)
     if (isCat) {
-      const stripeGeo = new THREE.BoxGeometry(0.245, 0.032, 0.05);
-      const spineStripeGeo = new THREE.BoxGeometry(0.052, 0.025, 0.30);
-      geometries.push(stripeGeo, spineStripeGeo);
+      const spineStripeGeo = new THREE.CapsuleGeometry(0.015, 0.24, 4, 8);
+      spineStripeGeo.rotateX(Math.PI * 0.5);
+      const stripeArcGeo = new THREE.TorusGeometry(0.128, 0.013, 6, 16, Math.PI * 0.68);
+      geometries.push(spineStripeGeo, stripeArcGeo);
       const spine = new THREE.Mesh(spineStripeGeo, accentMat);
       spine.position.set(0, 0.122, -0.01);
       bodyGroup.add(freezeRigStatic(spine));
       const stripeCount = isTekir ? 4 : 3;
       for (let s = 0; s < stripeCount; s++) {
-        const stripe = new THREE.Mesh(stripeGeo, accentMat);
+        const stripe = new THREE.Mesh(stripeArcGeo, accentMat);
         const sz = isTekir ? -0.14 + s * 0.092 : -0.10 + s * 0.10;
-        stripe.position.set(0, 0.112, sz);
+        stripe.position.set(0, 0, sz);
+        stripe.rotation.z = Math.PI * 0.16;
         bodyGroup.add(freezeRigStatic(stripe));
       }
     }
@@ -631,29 +640,38 @@ function createPetRig(petType: Exclude<PetType, 'none'>, isCompanion = false): P
       legs.push(pivot);
     }
 
-    // Articulated wagging tail with species markings
-    tailGroup.position.set(0, 0.05, isCat ? -0.22 : -0.25);
+    // Articulated wagging tail with species markings (anchored cleanly at rump origin)
+    const dirY = Math.cos(tailTilt);
+    const dirZ = Math.sin(tailTilt);
+    tailGroup.position.set(0, 0.045, isCat ? -0.195 : -0.22);
     const tailMesh = new THREE.Mesh(tailGeo, isFox ? bodyMat : isHusky ? accentMat : bodyMat);
-    tailMesh.position.set(0, 0.09, -0.10);
+    tailMesh.position.set(0, tailLen * 0.5 * dirY, tailLen * 0.5 * dirZ);
     tailGroup.add(freezeRigStatic(tailMesh));
 
     if (isCat) {
-      // Tabby tail rings + dark/cream tip
-      const ringGeo = new THREE.TorusGeometry(0.036, 0.008, 6, 12);
+      // Tabby tail rings aligned along the tail axis
+      const ringGeo = new THREE.TorusGeometry(tailRadius + 0.002, 0.008, 6, 12);
       geometries.push(ringGeo);
       for (let ri = 0; ri < 2; ri++) {
+        const dist = tailLen * (ri === 0 ? 0.42 : 0.72);
         const ring = new THREE.Mesh(ringGeo, ri === 1 && isSarman ? bellyMat : accentMat);
-        ring.position.set(0, 0.075 + ri * 0.068, -0.09 - ri * 0.065);
-        ring.rotation.x = Math.PI * 0.35;
+        ring.position.set(0, dist * dirY, dist * dirZ);
+        ring.rotation.x = Math.PI * 0.5 + tailTilt;
         tailGroup.add(freezeRigStatic(ring));
       }
     }
 
     if (isFox || isHusky || isSarman) {
-      const tipGeo = new THREE.SphereGeometry(isFox ? 0.062 : isHusky ? 0.048 : 0.036, 8, 8);
+      const tipRadius = isFox ? tailRadius + 0.002 : isHusky ? tailRadius + 0.001 : tailRadius + 0.001;
+      const tipGeo = new THREE.SphereGeometry(tipRadius, 10, 8);
       geometries.push(tipGeo);
       const tip = new THREE.Mesh(tipGeo, bellyMat);
-      tip.position.set(0, isCat ? 0.19 : 0.18, isCat ? -0.21 : -0.22);
+      const tipDist = tailLen + (isFox ? 0.006 : 0.004);
+      tip.position.set(0, tipDist * dirY, tipDist * dirZ);
+      if (isFox) {
+        tip.scale.set(1.0, 1.24, 1.0);
+        tip.rotation.x = tailTilt;
+      }
       tailGroup.add(freezeRigStatic(tip));
     }
     bodyGroup.add(tailGroup);
@@ -779,17 +797,18 @@ export class PetsAndCats {
     ];
 
     for (const s of catSpots) {
+      const startY = getTerrainHeight(s.x, s.z) + PET_FOOT_OFFSET;
       const rig = createPetRig(s.kind);
-      rig.root.position.set(s.x, 0, s.z);
+      rig.root.position.set(s.x, startY, s.z);
       const yaw = Math.random() * Math.PI * 2;
       rig.root.rotation.y = yaw;
       this.group.add(rig.root);
 
       this.plazaCats.push({
         rig,
-        anchor: new THREE.Vector3(s.x, 0, s.z),
-        pos: new THREE.Vector3(s.x, 0, s.z),
-        target: new THREE.Vector3(s.x, 0, s.z),
+        anchor: new THREE.Vector3(s.x, startY, s.z),
+        pos: new THREE.Vector3(s.x, startY, s.z),
+        target: new THREE.Vector3(s.x, startY, s.z),
         yaw,
         state: s.state,
         stateTimer: 4 + Math.random() * 8,
@@ -820,10 +839,11 @@ export class PetsAndCats {
     const sideZ = -Math.sin(ownerRotY) * 1.15 - Math.cos(ownerRotY) * 0.95;
     const desiredX = ownerPos.x + sideX;
     const desiredZ = ownerPos.z + sideZ;
+    const desiredY = Math.max(getTerrainHeight(desiredX, desiredZ), ownerPos.y) + PET_FOOT_OFFSET;
 
     const existing = this.ownerPets.get(ownerId);
     if (existing && existing.petType === pet) {
-      existing.targetPos.set(desiredX, ownerPos.y, desiredZ);
+      existing.targetPos.set(desiredX, desiredY, desiredZ);
       existing.targetOwnerYaw = ownerRotY;
       existing.lastSeenAt = performance.now();
       if (existing.petName !== cleanName) {
@@ -842,7 +862,7 @@ export class PetsAndCats {
     }
 
     const rig = createPetRig(pet, true);
-    rig.root.position.set(desiredX, ownerPos.y, desiredZ);
+    rig.root.position.set(desiredX, desiredY, desiredZ);
     rig.root.rotation.y = ownerRotY;
 
     const labelTex = makePetLabelTexture(cleanName);
@@ -865,9 +885,9 @@ export class PetsAndCats {
       rig,
       labelSprite,
       labelTex,
-      pos: new THREE.Vector3(desiredX, ownerPos.y, desiredZ),
+      pos: new THREE.Vector3(desiredX, desiredY, desiredZ),
       yaw: ownerRotY,
-      targetPos: new THREE.Vector3(desiredX, ownerPos.y, desiredZ),
+      targetPos: new THREE.Vector3(desiredX, desiredY, desiredZ),
       targetOwnerYaw: ownerRotY,
       sitBlend: 0,
       runBlend: 0,
@@ -1127,6 +1147,8 @@ export class PetsAndCats {
       }
       entry.loveTimer = Math.max(0, entry.loveTimer - safeDt);
 
+      const groundY = getTerrainHeight(entry.pos.x, entry.pos.z) + PET_FOOT_OFFSET;
+      entry.pos.y = Math.max(entry.pos.y, groundY);
       entry.rig.root.position.copy(entry.pos);
       entry.rig.root.rotation.y = entry.yaw;
       this.animateRig(
@@ -1158,7 +1180,15 @@ export class PetsAndCats {
           cat.state = 'walk';
           const angle = Math.random() * Math.PI * 2;
           const dist = 1.2 + Math.random() * 2.8;
-          cat.target.set(cat.anchor.x + Math.cos(angle) * dist, 0, cat.anchor.z + Math.sin(angle) * dist);
+          let tx = cat.anchor.x + Math.cos(angle) * dist;
+          let tz = cat.anchor.z + Math.sin(angle) * dist;
+          const fountainDist = Math.hypot(tx, tz);
+          if (fountainDist < FOUNTAIN_AVOID_RADIUS) {
+            const safeDist = Math.max(0.01, fountainDist);
+            tx = (tx / safeDist) * FOUNTAIN_AVOID_RADIUS;
+            tz = (tz / safeDist) * FOUNTAIN_AVOID_RADIUS;
+          }
+          cat.target.set(tx, getTerrainHeight(tx, tz) + PET_FOOT_OFFSET, tz);
           cat.stateTimer = 3.5 + Math.random() * 4.5;
         }
       }
@@ -1201,6 +1231,7 @@ export class PetsAndCats {
       cat.sitBlend = THREE.MathUtils.lerp(cat.sitBlend, targetSit, 1 - Math.exp(-safeDt * 3.5));
       cat.sleepBlend = THREE.MathUtils.lerp(cat.sleepBlend, targetSleep, 1 - Math.exp(-safeDt * 2.4));
 
+      cat.pos.y = getTerrainHeight(cat.pos.x, cat.pos.z) + PET_FOOT_OFFSET;
       cat.rig.root.position.copy(cat.pos);
       cat.rig.root.rotation.y = cat.yaw;
       this.animateRig(

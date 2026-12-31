@@ -76,7 +76,7 @@ export const PASSPORT_STAMPS: PassportStampDef[] = [
 export function loadPassportStamps(): string[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(PASSPORT_STORAGE_KEY);
+    const raw = window.sessionStorage.getItem(PASSPORT_STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -100,7 +100,7 @@ export function grantPassportStamp(stampId: string): {
   const updated = [...current, stampId];
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(PASSPORT_STORAGE_KEY, JSON.stringify(updated));
+      window.sessionStorage.setItem(PASSPORT_STORAGE_KEY, JSON.stringify(updated));
     } catch {
       // Ignore storage quota errors cleanly
     }
