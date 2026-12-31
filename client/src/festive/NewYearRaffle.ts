@@ -3,7 +3,7 @@ import type { RaffleState, Vec3 } from '@nilfcon/shared';
 import type { SpatialCollision } from '@/engine/EngineCore';
 import { PBRTextureFactory } from '@/engine/PBRTextureFactory';
 
-const RAFFLE_POSITION: Vec3 = { x: 10, y: 0, z: 22 };
+const RAFFLE_POSITION: Vec3 = { x: 8.5, y: 0, z: 29.0 };
 const DROP_START_Y = 26;
 const DROP_LAND_Y = 0.42;
 
@@ -55,7 +55,7 @@ function drawStatusCanvas(
   let statusColor = '#F4EFE6';
 
   if (state.status === 'open') {
-    statusLine = 'KATILIM AÇIK [E]';
+    statusLine = 'KATILIM AÇIK (Sol Tık)';
     subLine = `${state.participants.length} Bilet Sepette`;
     statusColor = '#D4A259';
   } else if (state.status === 'drawing') {
@@ -388,7 +388,7 @@ export class NewYearRaffle {
       g.add(rope);
     }
 
-    this.parachuteGroup.position.set(RAFFLE_POSITION.x + 2.6, DROP_START_Y, RAFFLE_POSITION.z - 0.8);
+    this.parachuteGroup.position.set(RAFFLE_POSITION.x + 3.5, DROP_START_Y, RAFFLE_POSITION.z - 0.6);
     this.root.add(this.parachuteGroup);
   }
 
@@ -428,10 +428,10 @@ export class NewYearRaffle {
   getAnchor(): RaffleAnchor {
     const label =
       this.state.status === 'open'
-        ? `Yılbaşı Çekilişine Katıl (${this.state.participants.length}) [E]`
+        ? `Yılbaşı Çekilişine Katıl (${this.state.participants.length})`
         : this.state.status === 'drawing'
           ? 'Çekiliş Yapılıyor...'
-          : 'Yılbaşı Çekilişi [E]';
+          : 'Yılbaşı Çekilişi';
     return {
       id: 'new_year_raffle',
       label,

@@ -531,4 +531,47 @@ describe('Regression Fixes (Tickets, GameRegistry, Arcade, Tavla, IceSkating, Bo
     expect(rm.expireMiniEvent(ev.endsAtMs - 1)).toBeNull();
     expect(rm.expireMiniEvent(ev.endsAtMs + 1)?.active).toBe(false);
   });
+
+  it('v7: enforces one-time Parkour Sky Writing token per finish and extended parkour corridor bounds', () => {
+    const rm = new RoomManager('nilfcon2027');
+    const a = rm.join({ name: 'Kayra', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 1000 });
+    const b = rm.join({ name: 'Enes', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 1000 });
+
+    // Extended northern parkour corridor allows reaching summit at z = -285, y = 36
+    const summitMove = rm.movePlayer(
+      a.player.id,
+      {
+        position: { x: 32, y: 36, z: -285 },
+        rotationY: 0,
+        velocity: { x: 0, y: 0, z: 0 },
+        animState: 'idle',
+        equippedItemId: null,
+        onScooter: false,
+      },
+      2000
+    );
+    expect(summitMove?.position.z).toBeCloseTo(-285, 1);
+    expect(summitMove?.position.y).toBeCloseTo(36, 1);
+
+    // Cannot write to sky without finishing parkour first
+    expect(rm.setParkourSkyText(a.player.id, 'İlk Yazı', 3000).ok).toBe(false);
+    expect(rm.getSkyBanner()).toBeNull();
+
+    // Finishing parkour grants a single-use write token
+    expect(rm.grantParkourSkyWrite(a.player.id)).toBe(true);
+    const firstWrite = rm.setParkourSkyText(a.player.id, 'Mutlu Yıllar 2027!', 4000);
+    expect(firstWrite.ok).toBe(true);
+    expect(rm.getSkyBanner()?.text).toBe('Mutlu Yıllar 2027!');
+    expect(rm.getSkyBanner()?.authorName).toBe('Kayra');
+
+    // Token is consumed — player cannot edit again without finishing parkour again
+    expect(rm.setParkourSkyText(a.player.id, 'İkinci Deneme', 5000).ok).toBe(false);
+
+    // Another player finishing can overwrite the sky banner
+    expect(rm.grantParkourSkyWrite(b.player.id)).toBe(true);
+    const overwrite = rm.setParkourSkyText(b.player.id, 'Zirveden Selamlar!', 6000);
+    expect(overwrite.ok).toBe(true);
+    expect(rm.getSkyBanner()?.text).toBe('Zirveden Selamlar!');
+    expect(rm.getSkyBanner()?.authorName).toBe('Enes');
+  });
 });

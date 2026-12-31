@@ -52,9 +52,9 @@ export class VenuePropInteractions {
     const bx = VENUES.boxing.center.x;
     const bz = VENUES.boxing.center.z;
 
-    // Place clearly beside the architectural boxing ring without clipping existing props
-    this.gongPos = { x: bx - 5.9, y: 0, z: bz - 0.6 };
-    this.bagPos = { x: bx + 6.2, y: 0, z: bz + 3.6 };
+    // Place clearly beside the architectural boxing ring without clipping truss, stairs, or walkways
+    this.gongPos = { x: bx - 7.5, y: 0, z: bz - 2.5 };
+    this.bagPos = { x: bx + 9.0, y: 0, z: bz - 1.5 };
 
     this.buildBoxingBrassGong();
     this.buildSwingingHeavyBag();

@@ -21,7 +21,14 @@ export interface ScooterRecord {
   homePosition: Vec3;
   homeRotationY: number;
   mounted: boolean;
-  headlightMat: THREE.MeshStandardMaterial;
+  hasLed: boolean;
+  ledMat: THREE.MeshStandardMaterial | null;
+}
+
+export interface MountScooterResult {
+  mounted: boolean;
+  id: string | null;
+  hasLed: boolean;
 }
 
 interface BenchRecord {
@@ -90,7 +97,7 @@ export class PlazaInteractiveProps {
   private steamPuffs: SteamPuff[] = [];
   private coalGlows: CoalGlowRef[] = [];
   private customTextures: THREE.Texture[] = [];
-  private treePosition: Vec3 = { x: -17, y: 0, z: -8 };
+  private treePosition: Vec3 = { x: -13.5, y: 0, z: -5.0 };
   private worldAnchors: WorldAnchor[] = [];
   private glowTex: THREE.CanvasTexture;
   private steamTex: THREE.CanvasTexture;
@@ -402,22 +409,33 @@ export class PlazaInteractiveProps {
         position: new THREE.Vector3(st.position.x, 2.75, st.position.z),
         kind: st.kind,
       })),
-      ...this.scooters.map((sc) => ({
-        id: sc.id,
-        label: 'Elektrikli Scootera Bin',
-        position: new THREE.Vector3(sc.position.x, 1.45, sc.position.z),
-        kind: 'scooter',
-      })),
     ];
   }
 
   public getWorldAnchors(): WorldAnchor[] {
-    return this.worldAnchors.map((a) => ({
+    const anchors: WorldAnchor[] = this.worldAnchors.map((a) => ({
       id: a.id,
       label: a.label,
       position: a.position.clone(),
       kind: a.kind,
     }));
+
+    // Dynamically emit anchors ONLY for unmounted scooters at their LIVE world position
+    for (const sc of this.scooters) {
+      if (sc.mounted) continue;
+      anchors.push({
+        id: sc.id,
+        label: 'Elektrikli Scootera Bin',
+        position: new THREE.Vector3(
+          sc.group.position.x,
+          sc.group.position.y + 1.3,
+          sc.group.position.z
+        ),
+        kind: 'scooter',
+      });
+    }
+
+    return anchors;
   }
 
   private buildGrandChristmasTree(): void {
@@ -885,8 +903,8 @@ export class PlazaInteractiveProps {
     const stoolWoodMat = PBRTextureFactory.createMaterial('wood_dark', 1, 1);
 
     const locations: Vec3[] = [
-      { x: 16, y: 0, z: 18 },
-      { x: -16, y: 0, z: 22 },
+      { x: 19.5, y: 0, z: 17.5 },
+      { x: -12.0, y: 0, z: 29.0 },
     ];
 
     locations.forEach((loc, idx) => {
@@ -1135,21 +1153,19 @@ export class PlazaInteractiveProps {
     const deckGeo = new THREE.BoxGeometry(0.32, 0.068, 1.02);
     const gripPadGeo = new THREE.BoxGeometry(0.285, 0.012, 0.94);
     const sideTrimGeo = new THREE.BoxGeometry(0.018, 0.024, 0.96);
+    const ledStripGeo = new THREE.BoxGeometry(0.014, 0.016, 0.92);
     const stemGeo = new THREE.CylinderGeometry(0.028, 0.036, 1.04, 12);
     const barGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.62, 10);
     barGeo.rotateZ(Math.PI / 2);
     const gripGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.135, 10);
     gripGeo.rotateZ(Math.PI / 2);
-    const bezelOuterGeo = new THREE.CylinderGeometry(0.062, 0.056, 0.09, 14);
-    bezelOuterGeo.rotateX(Math.PI / 2);
-    const bezelRingGeo = new THREE.TorusGeometry(0.056, 0.009, 7, 16);
-    const lensGeo = new THREE.CircleGeometry(0.048, 14);
     const displayBodyGeo = new THREE.BoxGeometry(0.15, 0.032, 0.1);
     const displayFaceGeo = new THREE.PlaneGeometry(0.125, 0.082);
     displayFaceGeo.rotateX(-Math.PI / 2);
 
     placements.forEach((p, idx) => {
       const grp = new THREE.Group();
+      const hasLed = idx % 2 === 0;
       const accentMat = new THREE.MeshStandardMaterial({
         color: bodyColors[idx % bodyColors.length],
         roughness: 0.38,
@@ -1170,6 +1186,23 @@ export class PlazaInteractiveProps {
         const trim = new THREE.Mesh(sideTrimGeo, brassMat);
         trim.position.set(sx, 0.154, -0.02);
         grp.add(trim);
+      }
+
+      // Glowing deck side-edge LED strips ONLY on selected scooters (idx % 2 === 0)
+      let ledMat: THREE.MeshStandardMaterial | null = null;
+      if (hasLed) {
+        ledMat = new THREE.MeshStandardMaterial({
+          color: '#7CF6DF',
+          emissive: '#38E8C6',
+          emissiveIntensity: 1.2,
+          roughness: 0.16,
+          toneMapped: false,
+        });
+        for (const sx of [-0.168, 0.168]) {
+          const ledStrip = new THREE.Mesh(ledStripGeo, ledMat);
+          ledStrip.position.set(sx, 0.136, -0.02);
+          grp.add(ledStrip);
+        }
       }
 
       // Kickstand neatly tucked underneath left side
@@ -1251,22 +1284,6 @@ export class PlazaInteractiveProps {
       displayGroup.add(dispBody, dispFace);
       grp.add(displayGroup);
 
-      // Machined dark-iron headlight housing with antique brass bezel & glowing recessed lens
-      const headlightMat = new THREE.MeshStandardMaterial({
-        color: '#FFF4C4',
-        emissive: '#FFE8A3',
-        emissiveIntensity: 0.9,
-        roughness: 0.14,
-        toneMapped: false,
-      });
-      const lampHousing = new THREE.Mesh(bezelOuterGeo, metalMat);
-      lampHousing.position.set(0, 1.09, 0.40);
-      const lampBezel = new THREE.Mesh(bezelRingGeo, brassMat);
-      lampBezel.position.set(0, 1.09, 0.445);
-      const lampLens = new THREE.Mesh(lensGeo, headlightMat);
-      lampLens.position.set(0, 1.09, 0.446);
-      grp.add(lampHousing, lampBezel, lampLens);
-
       // Freeze static child transforms while keeping scooter root movable for mount/release
       grp.traverse((child) => {
         if (child !== grp) {
@@ -1287,7 +1304,8 @@ export class PlazaInteractiveProps {
         homePosition: { x: p.x, y: 0, z: p.z },
         homeRotationY: p.rotY,
         mounted: false,
-        headlightMat,
+        hasLed,
+        ledMat,
       });
     });
   }
@@ -1787,8 +1805,8 @@ export class PlazaInteractiveProps {
 
     makeStall(
       'stall_cekirdek',
-      { x: 18, y: 0, z: -4 },
-      Math.atan2(POND_POSITION.x - 18, POND_POSITION.z - -4),
+      { x: 16.5, y: 0, z: -3.5 },
+      Math.atan2(POND_POSITION.x - 16.5, POND_POSITION.z - -3.5),
       'Çekirdekçi (Taze Çekirdek Al)',
       'refill',
       'cekirdek',
@@ -1796,8 +1814,8 @@ export class PlazaInteractiveProps {
     );
     makeStall(
       'stall_salep',
-      { x: -20, y: 0, z: 10 },
-      Math.atan2(POND_POSITION.x - -20, POND_POSITION.z - 10),
+      { x: -21.0, y: 0, z: 16.0 },
+      Math.atan2(POND_POSITION.x - -21.0, POND_POSITION.z - 16.0),
       'Kestane & Salep (Sıcak Salep / Kestane Al)',
       'refill',
       'salep',
@@ -1814,13 +1832,13 @@ export class PlazaInteractiveProps {
     );
   }
 
-  public getNearestScooter(pos: Vec3, maxDist = 2.8): ScooterRecord | null {
+  public getNearestScooter(pos: Vec3, maxDist = 3.5): ScooterRecord | null {
     let best: ScooterRecord | null = null;
     let bestD2 = maxDist * maxDist;
     for (const sc of this.scooters) {
       if (sc.mounted) continue;
-      const dx = sc.position.x - pos.x;
-      const dz = sc.position.z - pos.z;
+      const dx = sc.group.position.x - pos.x;
+      const dz = sc.group.position.z - pos.z;
       const d2 = dx * dx + dz * dz;
       if (d2 < bestD2) {
         bestD2 = d2;
@@ -1830,17 +1848,65 @@ export class PlazaInteractiveProps {
     return best;
   }
 
-  public mountScooter(id: string): boolean {
-    const sc = this.scooters.find((s) => s.id === id);
-    if (!sc || sc.mounted) return false;
-    sc.mounted = true;
-    sc.group.visible = false;
-    return true;
+  public getMountedScooterHasLed(id?: string | null): boolean {
+    if (id) {
+      const sc = this.scooters.find((s) => s.id === id);
+      return Boolean(sc?.hasLed);
+    }
+    const mounted = this.scooters.find((s) => s.mounted);
+    return Boolean(mounted?.hasLed);
   }
 
-  public releaseScooter(id: string, dropPos?: Vec3, dropRotY?: number): void {
+  public getScooterHasLed(id: string): boolean {
     const sc = this.scooters.find((s) => s.id === id);
+    return Boolean(sc?.hasLed);
+  }
+
+  public mountScooter(id: string): boolean;
+  public mountScooter(playerPos: Vec3, maxDist?: number): MountScooterResult;
+  public mountScooter(
+    idOrPos: string | Vec3,
+    maxDist = 3.5
+  ): boolean | MountScooterResult {
+    if (typeof idOrPos === 'string') {
+      const sc = this.scooters.find((s) => s.id === idOrPos);
+      if (!sc || sc.mounted) return false;
+      sc.mounted = true;
+      sc.group.visible = false;
+      return true;
+    }
+
+    const nearest = this.getNearestScooter(idOrPos, maxDist);
+    if (!nearest) {
+      return { mounted: false, id: null, hasLed: false };
+    }
+    nearest.mounted = true;
+    nearest.group.visible = false;
+    return { mounted: true, id: nearest.id, hasLed: nearest.hasLed };
+  }
+
+  public releaseScooter(id: string, dropPos?: Vec3, dropRotY?: number): void;
+  public releaseScooter(dropPos: Vec3, dropRotY?: number): void;
+  public releaseScooter(
+    idOrPos: string | Vec3,
+    dropPosOrRotY?: Vec3 | number,
+    dropRotY?: number
+  ): void {
+    let sc: ScooterRecord | undefined;
+    let dropPos: Vec3 | undefined;
+    let yaw: number | undefined;
+
+    if (typeof idOrPos === 'string') {
+      sc = this.scooters.find((s) => s.id === idOrPos);
+      dropPos = typeof dropPosOrRotY === 'object' ? dropPosOrRotY : undefined;
+      yaw = dropRotY;
+    } else {
+      sc = this.scooters.find((s) => s.mounted);
+      dropPos = idOrPos;
+      yaw = typeof dropPosOrRotY === 'number' ? dropPosOrRotY : undefined;
+    }
     if (!sc) return;
+
     sc.mounted = false;
     if (dropPos) {
       sc.position = { x: dropPos.x, y: 0, z: dropPos.z };
@@ -1849,16 +1915,18 @@ export class PlazaInteractiveProps {
       sc.position = { ...sc.homePosition };
       sc.group.position.set(sc.homePosition.x, 0, sc.homePosition.z);
     }
-    if (typeof dropRotY === 'number') {
-      sc.rotationY = dropRotY;
-      sc.group.rotation.y = dropRotY;
+    if (typeof yaw === 'number') {
+      sc.rotationY = yaw;
+      sc.group.rotation.y = yaw;
     } else {
       sc.rotationY = sc.homeRotationY;
       sc.group.rotation.y = sc.homeRotationY;
     }
     sc.group.visible = true;
+    sc.group.updateMatrix();
+    sc.group.updateMatrixWorld(true);
     // Keep world label anchor synced to where the scooter was parked!
-    const anchor = this.worldAnchors.find((a) => a.id === id);
+    const anchor = this.worldAnchors.find((a) => a.id === sc.id);
     if (anchor) {
       anchor.position.set(sc.position.x, 1.3, sc.position.z);
     }
@@ -1895,9 +1963,13 @@ export class PlazaInteractiveProps {
           id: sc.id,
           kind: 'scooter',
           label: 'Elektrikli Scootera Bin',
-          position: { ...sc.position },
+          position: {
+            x: sc.group.position.x,
+            y: sc.group.position.y,
+            z: sc.group.position.z,
+          },
         },
-        2.6
+        3.5
       );
     }
 
@@ -2025,9 +2097,11 @@ export class PlazaInteractiveProps {
       p.mat.opacity = Math.sin(t * Math.PI) * 0.34;
     }
 
-    // Scooter headlight glow increases at night
+    // Deck side-edge LED strips glow brightly at dusk & night (only on scooters with hasLed)
     for (const sc of this.scooters) {
-      sc.headlightMat.emissiveIntensity = 0.35 + night * 2.1;
+      if (sc.ledMat) {
+        sc.ledMat.emissiveIntensity = 0.55 + night * 1.95;
+      }
     }
   }
 

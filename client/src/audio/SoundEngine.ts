@@ -116,6 +116,10 @@ export class SoundEngine {
   private recordDest: MediaStreamAudioDestinationNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private freqData: Uint8Array<ArrayBuffer> | null = null;
+  private scooterOsc: OscillatorNode | null = null;
+  private scooterHarmOsc: OscillatorNode | null = null;
+  private scooterFilter: BiquadFilterNode | null = null;
+  private scooterGain: GainNode | null = null;
 
   private masterVolume = 0.8;
   private muted = false;
@@ -552,7 +556,7 @@ export class SoundEngine {
   /**
    * Real turntable scratch: grabs the ACTUAL last 0.42s of playing DJ audio from the live ring buffer,
    * ducks the live groove so the track genuinely pauses/cuts, and scrubs forward & REVERSED slices of
-   * the real song with authentic vinyl pitch-curves + stylus friction!
+   * the real song layered with a crisp pitch-swept harmonic vinyl chirp + bandpass vinyl crackle/hiss.
    */
   playVinylScratch(style: 'forward' | 'back' | 'wikki' = 'wikki', velocity = 1.0): void {
     const ctx = this.ensureReady();
@@ -562,8 +566,8 @@ export class SoundEngine {
     const vel = Math.max(0.65, Math.min(2.2, Number.isFinite(velocity) ? velocity : 1.0));
 
     // Duck live DJ groove sharply so the song stops and yields to the scratched platter!
-    const totalDur = style === 'wikki' ? 0.42 : 0.17;
-    this.duckDjMusic(totalDur + 0.06, 0.04);
+    const totalDur = style === 'wikki' ? 0.38 : 0.16;
+    this.duckDjMusic(totalDur + 0.06, 0.05);
 
     // Extract ACTUAL captured live DJ audio from the rolling ring buffer
     const sliceSamples = Math.min(this.djRingFilled, Math.floor(ctx.sampleRate * 0.44));
@@ -636,69 +640,182 @@ export class SoundEngine {
       g.connect(dest);
       src.start(startTime, 0, Math.min(audioBuf.duration, dur * Math.max(rateStart, rateEnd) + 0.04));
       src.stop(startTime + dur + 0.02);
+    };
 
-      // Subtle vinyl stylus needle friction texture layered lightly
-      this.synthNoiseBurst(startTime, dur * 0.7, 2400 * ((rateStart + rateEnd) * 0.5), 0.14, dest);
+    // Crisp pitch-swept harmonic vinyl chirp + bandpass-filtered vinyl crackle/hiss
+    const playTurntableChirp = (levelScale: number) => {
+      const pitchScale = 0.85 + Math.min(0.45, (vel - 0.65) * 0.28);
+      const chirpDur = style === 'wikki' ? 0.36 : 0.14;
+
+      const mainOsc = ctx.createOscillator();
+      mainOsc.type = 'sawtooth';
+      const bodyOsc = ctx.createOscillator();
+      bodyOsc.type = 'triangle';
+
+      const formantBp = ctx.createBiquadFilter();
+      formantBp.type = 'bandpass';
+      formantBp.Q.value = 2.6;
+
+      const biteEq = ctx.createBiquadFilter();
+      biteEq.type = 'peaking';
+      biteEq.frequency.value = 1650;
+      biteEq.Q.value = 1.4;
+      biteEq.gain.value = 6.5;
+
+      const chirpGain = ctx.createGain();
+      const peakGain = 0.36 * levelScale;
+
+      if (style === 'wikki') {
+        // Rapid 3-stroke turntable rub: 180Hz -> 920Hz -> 240Hz -> 780Hz -> 160Hz over 0.36s
+        const f0 = 180 * pitchScale;
+        const f1 = 920 * pitchScale;
+        const f2 = 240 * pitchScale;
+        const f3 = 780 * pitchScale;
+        const f4 = 160 * pitchScale;
+
+        mainOsc.frequency.setValueAtTime(f0, t);
+        mainOsc.frequency.exponentialRampToValueAtTime(f1, t + 0.085);
+        mainOsc.frequency.exponentialRampToValueAtTime(f2, t + 0.165);
+        mainOsc.frequency.exponentialRampToValueAtTime(f3, t + 0.255);
+        mainOsc.frequency.exponentialRampToValueAtTime(f4, t + chirpDur);
+
+        bodyOsc.frequency.setValueAtTime(f0 * 0.5, t);
+        bodyOsc.frequency.exponentialRampToValueAtTime(f1 * 0.5, t + 0.085);
+        bodyOsc.frequency.exponentialRampToValueAtTime(f2 * 0.5, t + 0.165);
+        bodyOsc.frequency.exponentialRampToValueAtTime(f3 * 0.5, t + 0.255);
+        bodyOsc.frequency.exponentialRampToValueAtTime(f4 * 0.5, t + chirpDur);
+
+        formantBp.frequency.setValueAtTime(620, t);
+        formantBp.frequency.exponentialRampToValueAtTime(2200, t + 0.085);
+        formantBp.frequency.exponentialRampToValueAtTime(760, t + 0.165);
+        formantBp.frequency.exponentialRampToValueAtTime(1950, t + 0.255);
+        formantBp.frequency.exponentialRampToValueAtTime(540, t + chirpDur);
+
+        // Crisp stroke articulation with brief dips at hand-reversal inflection points
+        chirpGain.gain.setValueAtTime(0.001, t);
+        chirpGain.gain.linearRampToValueAtTime(peakGain, t + 0.014);
+        chirpGain.gain.linearRampToValueAtTime(peakGain * 0.32, t + 0.09);
+        chirpGain.gain.linearRampToValueAtTime(peakGain * 0.94, t + 0.115);
+        chirpGain.gain.linearRampToValueAtTime(peakGain * 0.3, t + 0.17);
+        chirpGain.gain.linearRampToValueAtTime(peakGain * 1.0, t + 0.205);
+        chirpGain.gain.linearRampToValueAtTime(peakGain * 0.45, t + 0.29);
+        chirpGain.gain.exponentialRampToValueAtTime(0.001, t + chirpDur);
+      } else if (style === 'forward') {
+        const f0 = 190 * pitchScale;
+        const f1 = 880 * pitchScale;
+        const f2 = 340 * pitchScale;
+
+        mainOsc.frequency.setValueAtTime(f0, t);
+        mainOsc.frequency.exponentialRampToValueAtTime(f1, t + 0.085);
+        mainOsc.frequency.exponentialRampToValueAtTime(f2, t + chirpDur);
+
+        bodyOsc.frequency.setValueAtTime(f0 * 0.5, t);
+        bodyOsc.frequency.exponentialRampToValueAtTime(f1 * 0.5, t + 0.085);
+        bodyOsc.frequency.exponentialRampToValueAtTime(f2 * 0.5, t + chirpDur);
+
+        formantBp.frequency.setValueAtTime(680, t);
+        formantBp.frequency.exponentialRampToValueAtTime(2150, t + 0.085);
+        formantBp.frequency.exponentialRampToValueAtTime(860, t + chirpDur);
+
+        chirpGain.gain.setValueAtTime(0.001, t);
+        chirpGain.gain.linearRampToValueAtTime(peakGain, t + 0.012);
+        chirpGain.gain.exponentialRampToValueAtTime(0.001, t + chirpDur);
+      } else {
+        const f0 = 840 * pitchScale;
+        const f1 = 210 * pitchScale;
+        const f2 = 150 * pitchScale;
+
+        mainOsc.frequency.setValueAtTime(f0, t);
+        mainOsc.frequency.exponentialRampToValueAtTime(f1, t + 0.09);
+        mainOsc.frequency.exponentialRampToValueAtTime(f2, t + chirpDur);
+
+        bodyOsc.frequency.setValueAtTime(f0 * 0.5, t);
+        bodyOsc.frequency.exponentialRampToValueAtTime(f1 * 0.5, t + 0.09);
+        bodyOsc.frequency.exponentialRampToValueAtTime(f2 * 0.5, t + chirpDur);
+
+        formantBp.frequency.setValueAtTime(2050, t);
+        formantBp.frequency.exponentialRampToValueAtTime(720, t + 0.09);
+        formantBp.frequency.exponentialRampToValueAtTime(520, t + chirpDur);
+
+        chirpGain.gain.setValueAtTime(0.001, t);
+        chirpGain.gain.linearRampToValueAtTime(peakGain, t + 0.012);
+        chirpGain.gain.exponentialRampToValueAtTime(0.001, t + chirpDur);
+      }
+
+      const bodyMix = ctx.createGain();
+      bodyMix.gain.value = 0.55;
+
+      mainOsc.connect(formantBp);
+      bodyOsc.connect(bodyMix);
+      bodyMix.connect(formantBp);
+      formantBp.connect(biteEq);
+      biteEq.connect(chirpGain);
+      chirpGain.connect(dest);
+
+      mainOsc.start(t);
+      bodyOsc.start(t);
+      mainOsc.stop(t + chirpDur + 0.02);
+      bodyOsc.stop(t + chirpDur + 0.02);
+
+      // Subtle bandpass-filtered vinyl crackle / stylus hiss layer
+      const hissSrc = this.makeNoiseSource();
+      if (hissSrc) {
+        const hissBp = ctx.createBiquadFilter();
+        hissBp.type = 'bandpass';
+        hissBp.Q.value = 3.2;
+        if (style === 'wikki') {
+          hissBp.frequency.setValueAtTime(1750, t);
+          hissBp.frequency.exponentialRampToValueAtTime(3600, t + 0.085);
+          hissBp.frequency.exponentialRampToValueAtTime(1600, t + 0.165);
+          hissBp.frequency.exponentialRampToValueAtTime(3300, t + 0.255);
+          hissBp.frequency.exponentialRampToValueAtTime(1450, t + chirpDur);
+        } else if (style === 'forward') {
+          hissBp.frequency.setValueAtTime(1650, t);
+          hissBp.frequency.exponentialRampToValueAtTime(3500, t + chirpDur);
+        } else {
+          hissBp.frequency.setValueAtTime(3400, t);
+          hissBp.frequency.exponentialRampToValueAtTime(1450, t + chirpDur);
+        }
+
+        const hissGain = ctx.createGain();
+        const hissPeak = 0.18 * levelScale;
+        hissGain.gain.setValueAtTime(0.001, t);
+        hissGain.gain.linearRampToValueAtTime(hissPeak, t + 0.015);
+        hissGain.gain.setValueAtTime(hissPeak * 0.85, t + Math.max(0.03, chirpDur - 0.05));
+        hissGain.gain.exponentialRampToValueAtTime(0.001, t + chirpDur);
+
+        hissSrc.connect(hissBp);
+        hissBp.connect(hissGain);
+        hissGain.connect(dest);
+        hissSrc.start(t, Math.random() * 0.4, chirpDur + 0.02);
+      }
+
+      // Micro vinyl groove crackle ticks
+      const crackleCount = style === 'wikki' ? 3 : 1;
+      for (let i = 0; i < crackleCount; i++) {
+        const dt = (i + 0.35) * (chirpDur / crackleCount) * 0.85;
+        this.synthNoiseBurst(t + dt, 0.014, 3800 + Math.random() * 1800, 0.09 * levelScale, dest);
+      }
     };
 
     if (hasLiveMusic && fwdBuffer && revBuffer) {
       if (style === 'forward') {
-        playRealSlice(fwdBuffer, t, 0.14, 1.85 * vel, 0.95 * vel, 1.35);
+        playRealSlice(fwdBuffer, t, 0.14, 1.85 * vel, 0.95 * vel, 1.25);
       } else if (style === 'back') {
-        playRealSlice(revBuffer, t, 0.14, 1.75 * vel, 0.85 * vel, 1.35);
+        playRealSlice(revBuffer, t, 0.14, 1.75 * vel, 0.85 * vel, 1.25);
       } else {
-        // Classic 3-stroke "baby scratch -> reverse pull -> forward drop" using the REAL song audio!
-        playRealSlice(fwdBuffer, t, 0.11, 1.75 * vel, 1.15 * vel, 1.35);
-        playRealSlice(revBuffer, t + 0.115, 0.115, 1.65 * vel, 0.9 * vel, 1.35);
-        playRealSlice(fwdBuffer, t + 0.235, 0.16, 2.05 * vel, 1.0, 1.4);
+        // Classic 3-stroke "forward -> reverse pull -> forward drop" using the REAL song audio
+        playRealSlice(fwdBuffer, t, 0.1, 1.8 * vel, 1.15 * vel, 1.25);
+        playRealSlice(revBuffer, t + 0.105, 0.11, 1.7 * vel, 0.9 * vel, 1.25);
+        playRealSlice(fwdBuffer, t + 0.22, 0.14, 2.05 * vel, 1.0, 1.3);
       }
+      // Layer subtle harmonic chirp + vinyl crackle so the turntable rub always pops cleanly
+      playTurntableChirp(0.5);
       return;
     }
 
-    // Fallback when YouTube mode is active (cross-origin PCM inaccessible):
-    // YouTubeAudioSync simultaneously seeks/whips the real YouTube audio while we layer tactile turntable groove friction!
-    const playStylusCut = (startTime: number, f0: number, f1: number, dur: number, vol: number) => {
-      const src = this.makeNoiseSource();
-      if (!src) return;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.Q.value = 5.5;
-      bp.frequency.setValueAtTime(f0, startTime);
-      bp.frequency.exponentialRampToValueAtTime(Math.max(180, f1), startTime + dur);
-
-      const body = ctx.createOscillator();
-      body.type = 'triangle';
-      body.frequency.setValueAtTime(f0 * 0.24, startTime);
-      body.frequency.exponentialRampToValueAtTime(Math.max(60, f1 * 0.24), startTime + dur);
-      const bodyG = ctx.createGain();
-      bodyG.gain.setValueAtTime(vol * 0.45, startTime);
-      bodyG.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
-
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.001, startTime);
-      g.gain.linearRampToValueAtTime(vol, startTime + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
-
-      src.connect(bp);
-      bp.connect(g);
-      g.connect(dest);
-      body.connect(bodyG);
-      bodyG.connect(dest);
-
-      src.start(startTime, Math.random() * 0.4, dur + 0.02);
-      body.start(startTime);
-      body.stop(startTime + dur + 0.02);
-    };
-
-    if (style === 'forward') {
-      playStylusCut(t, 720, 2350 * vel, 0.11, 0.58);
-    } else if (style === 'back') {
-      playStylusCut(t, 2200 * vel, 620, 0.11, 0.58);
-    } else {
-      playStylusCut(t, 700, 2400, 0.09, 0.62);
-      playStylusCut(t + 0.1, 2300, 620, 0.095, 0.6);
-      playStylusCut(t + 0.205, 760, 2800, 0.12, 0.64);
-    }
+    // Full-presence turntable scratch when YouTube mode is active or music is paused
+    playTurntableChirp(1.0);
   }
 
   // ==================== SFX METHODS ====================
@@ -756,6 +873,71 @@ export class SoundEngine {
     const t = ctx.currentTime;
     this.synthBell(t, 1850, 0.42, this.sfxGain, 0.16);
     this.synthBell(t + 0.1, 1860, 0.52, this.sfxGain, 0.18);
+  }
+
+  /**
+   * Gentle, low-volume electric scooter motor hum.
+   * Soft filtered triangle/sine oscillator (85Hz–210Hz) scaling with speedRatio (0..1),
+   * capped at <= 0.032 gain when moving and smoothly ramping to 0 when stopped or inactive.
+   */
+  updateScooterHum(speedRatio: number, active: boolean): void {
+    if (this.disposed) return;
+    const ratio = Number.isFinite(speedRatio) ? Math.max(0, Math.min(1, speedRatio)) : 0;
+    const moving = active && ratio > 0.015;
+
+    if (!moving) {
+      if (this.scooterGain && this.ctx) {
+        this.scooterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      }
+      return;
+    }
+
+    const ctx = this.ensureReady();
+    if (!ctx || !this.sfxGain || ctx.state !== 'running') return;
+
+    if (!this.scooterOsc || !this.scooterHarmOsc || !this.scooterFilter || !this.scooterGain) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = 85;
+
+      const harmOsc = ctx.createOscillator();
+      harmOsc.type = 'sine';
+      harmOsc.frequency.value = 127.5;
+
+      const harmMix = ctx.createGain();
+      harmMix.gain.value = 0.28;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 260;
+      filter.Q.value = 0.7;
+
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+
+      osc.connect(filter);
+      harmOsc.connect(harmMix);
+      harmMix.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+
+      osc.start();
+      harmOsc.start();
+
+      this.scooterOsc = osc;
+      this.scooterHarmOsc = harmOsc;
+      this.scooterFilter = filter;
+      this.scooterGain = gain;
+    }
+
+    const now = ctx.currentTime;
+    const baseFreq = 85 + ratio * 125; // 85Hz .. 210Hz
+    const targetGain = Math.min(0.032, 0.007 + ratio * 0.025);
+
+    this.scooterOsc.frequency.setTargetAtTime(baseFreq, now, 0.07);
+    this.scooterHarmOsc.frequency.setTargetAtTime(baseFreq * 1.5, now, 0.07);
+    this.scooterFilter.frequency.setTargetAtTime(240 + ratio * 240, now, 0.08);
+    this.scooterGain.gain.setTargetAtTime(targetGain, now, 0.09);
   }
 
   playSparkler(): void {
@@ -946,6 +1128,32 @@ export class SoundEngine {
   dispose(): void {
     this.disposed = true;
     this.stopScheduler();
+    if (this.scooterOsc) {
+      try {
+        this.scooterOsc.stop();
+        this.scooterOsc.disconnect();
+      } catch {}
+      this.scooterOsc = null;
+    }
+    if (this.scooterHarmOsc) {
+      try {
+        this.scooterHarmOsc.stop();
+        this.scooterHarmOsc.disconnect();
+      } catch {}
+      this.scooterHarmOsc = null;
+    }
+    if (this.scooterFilter) {
+      try {
+        this.scooterFilter.disconnect();
+      } catch {}
+      this.scooterFilter = null;
+    }
+    if (this.scooterGain) {
+      try {
+        this.scooterGain.disconnect();
+      } catch {}
+      this.scooterGain = null;
+    }
     if (this.djCaptureNode) {
       try {
         this.djCaptureNode.disconnect();

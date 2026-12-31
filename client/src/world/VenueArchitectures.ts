@@ -9,52 +9,73 @@ export const GOKART_TRACK_CENTER = {
   z: VENUES.gokart.center.z,
 } as const;
 
+export const BOXING_RING_ROTATION_Y = Math.PI / 4;
+export const BOXING_BAG_FRAME_LOCAL = { x: 6.2, z: 2.0 } as const;
+export const BOXING_BAG_HANG_OFFSET_X = -0.35;
+export const BOXING_BAG_CENTER_Y = 1.85;
+
 /**
- * Closed-loop centerline points for the HUGE iconic F1-style NilfCon Karting GP circuit.
- * Footprint (~127m × 102m outer barriers) centered around (-88, 0, 72),
- * keeping every point & barrier cleanly inside x ∈ [-154, -22], z ∈ [22, 138]
- * (zero overlap with Kahvehane, Arcade, or PLAZA_HALF = 160).
+ * Authoritative world position of the Boxing Ring heavy punching bag center.
+ * Shared so VenueArchitectures and BoxingController always reference the exact same spot.
+ */
+export function getBoxingHeavyBagPosition(): THREE.Vector3 {
+  const c = VENUES.boxing.center;
+  const w = localToWorld(
+    c.x,
+    c.z,
+    BOXING_RING_ROTATION_Y,
+    BOXING_BAG_FRAME_LOCAL.x + BOXING_BAG_HANG_OFFSET_X,
+    BOXING_BAG_FRAME_LOCAL.z
+  );
+  return new THREE.Vector3(w.x, BOXING_BAG_CENTER_Y, w.z);
+}
+
+/**
+ * Closed-loop centerline points for the extended iconic F1-style NilfCon Karting GP circuit (~505m lap).
+ * Flat at y = 0, centered around (-88, 0, 72) in the south/southwest outer zone
+ * (zero overlap with Kahvehane, Arcade, or central plaza buildings).
  *
  * Features:
  * - Long main start/finish straight along z = 38 (heading +X East)
- * - Turn 1 tight braking hairpin (NE corner)
+ * - Turn 1 heavy braking hairpin (NE corner)
  * - Sweeping high-speed S-curves / Esses (East-Mid)
- * - Fast back straight along z = 124 (South edge)
- * - Technical chicane complex (West side)
+ * - Fast back straight along z = 148 (South edge)
+ * - Technical chicane complex & sweeping final bends (West side)
  */
 export function getGoKartTrackPoints(segments = 64): THREE.Vector3[] {
   const cx = GOKART_TRACK_CENTER.x;
   const cz = GOKART_TRACK_CENTER.z;
 
   const controlOffsets: readonly [number, number][] = [
-    [0, -34],     // Start/Finish straight center (z = 38, heading +X East)
-    [22, -34],    // Main straight
-    [44, -34],    // T1 braking zone
-    [57, -23],    // T1 tight hairpin entry
-    [54, -6],     // T1 exit
-    [39, -2],     // T2 Esses entry
-    [32, 9],      // T3 Esses left apex
-    [45, 19],     // T4 Esses right apex
-    [56, 30],     // T5 fast sweeper
-    [51, 45],     // T6 onto back straight
-    [30, 52],     // Back straight east end
-    [0, 52],      // Back straight mid
-    [-30, 52],    // Back straight west end
-    [-51, 43],    // T7 braking into chicane
-    [-55, 24],    // T8 chicane left
-    [-43, 10],    // T9 chicane right apex
-    [-54, -7],    // T10 chicane exit left
-    [-53, -24],   // T11 final sweeping bend
-    [-40, -34],   // Exit onto main straight
-    [-20, -34],   // Main straight west half
+    [0, -34],      // Start/Finish straight center (z = 38, heading +X East)
+    [24, -34],     // Main straight east
+    [48, -34],     // T1 braking zone
+    [58, -22],     // T1 hairpin entry
+    [54, -4],      // T1 hairpin exit
+    [34, 4],       // T2 Esses entry
+    [24, 19],      // T3 Esses left apex
+    [46, 33],      // T4 Esses right apex
+    [60, 50],      // T5 fast sweeper
+    [52, 69],      // T6 onto fast back straight
+    [26, 76],      // Back straight east
+    [-4, 76],      // Back straight mid
+    [-34, 76],     // Back straight west
+    [-58, 67],     // T7 braking into west chicane
+    [-66, 47],     // T8 chicane outer left
+    [-40, 31],     // T9 technical chicane inner apex
+    [-63, 13],     // T10 chicane exit left
+    [-66, -12],    // T11 fast sweeping left
+    [-54, -28],    // T12 final corner onto main straight
+    [-36, -34],    // Main straight entry
+    [-18, -34],    // Main straight west half
   ];
 
   const ctrl = controlOffsets.map(([dx, dz]) => new THREE.Vector3(cx + dx, 0, cz + dz));
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal', 0.5);
 
   // Sample densely, apply 6 gentle Laplacian smoothing passes so even the tightest
-  // apex radius stays >= 6.2m (zero inner-edge asphalt fold for 10.2m track width!).
-  const sampleCount = 192;
+  // apex radius stays >= 6.5m (zero inner-edge asphalt fold for 10.2m track width!).
+  const sampleCount = 224;
   let dense = curve.getSpacedPoints(sampleCount).slice(0, sampleCount);
   for (let pass = 0; pass < 6; pass++) {
     dense = dense.map((p, i) => {
@@ -1684,10 +1705,10 @@ export class VenueArchitectures {
     const g = new THREE.Group();
     g.name = 'Venue_GoKart';
 
-    const pts = getGoKartTrackPoints(192);
+    const pts = getGoKartTrackPoints(224);
     const halfWidth = 5.1; // Generous 10.2m wide F1 racing lane!
     const asphaltMat = this.trackMat(
-      PBRTextureFactory.createMaterial('asphalt', 1, 64, {
+      PBRTextureFactory.createMaterial('asphalt', 1, 80, {
         roughness: 0.88,
         metalness: 0.04,
       })
@@ -1723,8 +1744,8 @@ export class VenueArchitectures {
 
       const left = p.clone().addScaledVector(perp, -halfWidth);
       const right = p.clone().addScaledVector(perp, halfWidth);
-      left.y = 0.05;
-      right.y = 0.14;
+      left.y = 0.06;
+      right.y = 0.06;
 
       positions.push(left.x, left.y, left.z, right.x, right.y, right.z);
       const vCoord = i / n;
@@ -1758,7 +1779,7 @@ export class VenueArchitectures {
 
     const tireGeo = this.trackGeo(new THREE.TorusGeometry(0.44, 0.19, 7, 12));
     tireGeo.rotateX(Math.PI / 2);
-    const maxTires = 480;
+    const maxTires = 640;
     const tireBlackInst = new THREE.InstancedMesh(tireGeo, tireBlackMat, maxTires);
     const tireRedInst = new THREE.InstancedMesh(tireGeo, tireAccentMat, maxTires);
     let tbIdx = 0;
@@ -1774,8 +1795,8 @@ export class VenueArchitectures {
       const perp = new THREE.Vector3(-tangent.z, 0, tangent.x);
       const yaw = Math.atan2(tangent.x, tangent.z);
 
-      // Leave clean inner curb opening along the pit lane apron on main straight (i near 176..191 and 0..16)
-      const isPitOpening = i >= 178 || i <= 14;
+      // Leave clean inner curb opening along the pit lane apron on main straight
+      const isPitOpening = i >= n - 18 || i <= 18;
       for (const side of [-1, 1]) {
         // Skip south/inside curb (side > 0) along pit lane entrance/exit apron
         if (side > 0 && isPitOpening) continue;
@@ -1817,6 +1838,33 @@ export class VenueArchitectures {
       inst.instanceMatrix.needsUpdate = true;
       inst.receiveShadow = true;
       g.add(inst);
+    }
+
+    // ─── 5 Trackside Sector / Checkpoint Marker Pylons aligned to the spline ─
+    const cpPostGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 3.2, 8));
+    const cpCapGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 0.32, 0.32));
+    for (let cp = 1; cp < 6; cp++) {
+      const idx = Math.floor((cp / 6) * n) % n;
+      const p = pts[idx];
+      const next = pts[(idx + 1) % n];
+      const prev = pts[(idx - 1 + n) % n];
+      const tan = next.clone().sub(prev).normalize();
+      const perp = new THREE.Vector3(-tan.z, 0, tan.x);
+      const cpYaw = Math.atan2(tan.x, tan.z);
+      for (const side of [-1, 1]) {
+        const mp = p.clone().addScaledVector(perp, side * (halfWidth + 1.05));
+        const post = new THREE.Mesh(cpPostGeo, steelMat);
+        post.position.set(mp.x, 1.6, mp.z);
+        post.rotation.y = cpYaw;
+        post.castShadow = true;
+        freezeObj(post);
+        g.add(post);
+
+        const cap = new THREE.Mesh(cpCapGeo, this.warmBulbMat);
+        cap.position.set(mp.x, 3.28, mp.z);
+        freezeObj(cap);
+        g.add(cap);
+      }
     }
 
     // Checkered Start/Finish line + F1 5-light gantry at pts[0] (long North main straight facing plaza!)
@@ -2571,7 +2619,7 @@ export class VenueArchitectures {
   // ─── 4. NİLFCON BOKS RİNGİ (-60, 0, -56) ──────────────────────────────────
   private buildBoxingRing(collision?: SpatialCollision): void {
     const c = VENUES.boxing.center;
-    const rotY = Math.PI / 4; // Face SE toward central plaza
+    const rotY = BOXING_RING_ROTATION_Y; // Face SE toward central plaza
     const g = new THREE.Group();
     g.name = 'Venue_Boxing';
     g.position.set(c.x, c.y, c.z);
@@ -2760,11 +2808,22 @@ export class VenueArchitectures {
     score.position.set(0, 7.25, 4.85);
     g.add(score);
 
-    // Solo training heavy punching bag stand cleanly outside the ring's SE corner (no rope/post/stair clipping!)
-    const bagLocal = { x: 6.2, z: 2.0 };
-    const bagHangX = -0.35;
+    // Dedicated Solo Training Corner right beside the ring's SE corner (no rope/post/stair clipping!)
+    const bagLocal = BOXING_BAG_FRAME_LOCAL;
+    const bagHangX = BOXING_BAG_HANG_OFFSET_X;
     const bagFrame = new THREE.Group();
+    bagFrame.name = 'BoxingTrainingCorner';
     bagFrame.position.set(bagLocal.x, 0, bagLocal.z);
+
+    // Dark rubberized gym mat grounding the dedicated training corner
+    const trainingMat = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(2.6, 0.06, 2.6)),
+      this.trackMat(new THREE.MeshStandardMaterial({ color: '#1A1E24', roughness: 0.92, metalness: 0.04 }))
+    );
+    trainingMat.position.set(-0.15, 0.03, 0);
+    trainingMat.receiveShadow = true;
+    bagFrame.add(trainingMat);
+
     const bfBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.75, 0.16, 1.75)), steelMat);
     bfBase.position.y = 0.08;
     bagFrame.add(bfBase);
@@ -2779,12 +2838,12 @@ export class VenueArchitectures {
     bfChain.position.set(bagHangX, 2.74, 0);
     bagFrame.add(bfChain);
     const heavyBag = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 1.38, 14)), redMat);
-    heavyBag.position.set(bagHangX, 1.85, 0);
+    heavyBag.name = 'BoxingHeavyBagStatic';
+    heavyBag.position.set(bagHangX, BOXING_BAG_CENTER_Y, 0);
     heavyBag.castShadow = true;
     bagFrame.add(heavyBag);
     g.add(bagFrame);
-    const bagW = localToWorld(c.x, c.z, rotY, bagLocal.x + bagHangX, bagLocal.z);
-    this.heavyBagPosition.set(bagW.x, 1.85, bagW.z);
+    this.heavyBagPosition.copy(getBoxingHeavyBagPosition());
 
     this.addWarmLight(g, '#F4EFE6', 3.4, 24, 0, 5.8, 0);
     this.group.add(g);
