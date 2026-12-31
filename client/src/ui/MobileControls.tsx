@@ -172,7 +172,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     if (onUseItem) {
       onUseItem();
     } else {
-      const itemId = hotbar[activeHotbarSlot];
+      const itemId = activeHotbarSlot !== null ? hotbar[activeHotbarSlot] : null;
       if (itemId) getGameActions().onUseItem?.(itemId);
     }
   };

@@ -262,7 +262,7 @@ export class RoomManager {
       { tableId: 'tavla-2', gameType: 'tavla', label: 'Tavla Masası 2', maxPlayers: 2 },
       { tableId: 'pisti-1', gameType: 'pisti', label: 'Pişti Masası', maxPlayers: 4 },
       { tableId: 'batak-1', gameType: 'batak', label: 'Batak Masası', maxPlayers: 4 },
-      { tableId: 'gokart-1', gameType: 'gokart', label: 'NilfCon Karting GP', maxPlayers: 6 },
+      { tableId: 'gokart-1', gameType: 'gokart', label: 'NilfCon Karting GP', maxPlayers: 8 },
       { tableId: 'iceskating-1', gameType: 'iceskating', label: 'Buz Pisti Yarışı', maxPlayers: 8 },
       { tableId: 'boxing-1', gameType: 'boxing', label: 'Boks Ringi', maxPlayers: 2 },
       { tableId: 'snowball_main', gameType: 'snowball', label: 'Kartopu Arenası', maxPlayers: 8 },

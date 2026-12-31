@@ -295,6 +295,7 @@ export class Arcade3DManager {
   private ahScoreTex: THREE.CanvasTexture | null = null;
   private ahScoreKey = '';
   private ahPuckTarget = new THREE.Vector3(0, AH_SURFACE_Y + 0.02, 0);
+  private ahPuckVel = new THREE.Vector3();
   private ahMallet0Target = new THREE.Vector3(0, AH_SURFACE_Y + 0.02, 0.7);
   private ahMallet1Target = new THREE.Vector3(0, AH_SURFACE_Y + 0.02, -0.7);
   private ahGoalFlash = 0;
@@ -312,6 +313,7 @@ export class Arcade3DManager {
   private fbScoreTex: THREE.CanvasTexture | null = null;
   private fbScoreKey = '';
   private fbBallTarget = new THREE.Vector3(0, FB_SURFACE_Y + 0.03, 0);
+  private fbBallVel = new THREE.Vector3();
   private fbGoalFlash = 0;
   private fbGoalFlashTeam: 0 | 1 = 1;
   private fbScorePop = 0;
@@ -900,6 +902,9 @@ export class Arcade3DManager {
         const lx = THREE.MathUtils.clamp(((s.puck.x / AH_W) - 0.5) * AH_TABLE_W, -AH_TABLE_W / 2, AH_TABLE_W / 2);
         const lz = THREE.MathUtils.clamp(((s.puck.y / AH_H) - 0.5) * AH_TABLE_L, -AH_TABLE_L / 2, AH_TABLE_L / 2);
         this.ahPuckTarget.set(lx, AH_SURFACE_Y + 0.012, lz);
+        const vx = Number.isFinite(s.puck.vx) ? (s.puck.vx / AH_W) * AH_TABLE_W : 0;
+        const vz = Number.isFinite(s.puck.vy) ? (s.puck.vy / AH_H) * AH_TABLE_L : 0;
+        this.ahPuckVel.set(vx, 0, vz);
       }
       if (s.paddles && s.paddles[0] && (mySeat !== 0 || nowMs - this.lastLocalAhInputMs > 160)) {
         const lx = THREE.MathUtils.clamp(((s.paddles[0].x / AH_W) - 0.5) * AH_TABLE_W, -AH_TABLE_W / 2 + 0.08, AH_TABLE_W / 2 - 0.08);
@@ -954,6 +959,9 @@ export class Arcade3DManager {
       const lx = THREE.MathUtils.clamp(((s.ball.x / FB_W) - 0.5) * FB_TABLE_L, -FB_TABLE_L / 2, FB_TABLE_L / 2);
       const lz = THREE.MathUtils.clamp(((s.ball.y / FB_H) - 0.5) * FB_TABLE_W, -FB_TABLE_W / 2, FB_TABLE_W / 2);
       this.fbBallTarget.set(lx, FB_SURFACE_Y + 0.028, lz);
+      const vx = Number.isFinite(s.ball.vx) ? (s.ball.vx / FB_W) * FB_TABLE_L : 0;
+      const vz = Number.isFinite(s.ball.vy) ? (s.ball.vy / FB_H) * FB_TABLE_W : 0;
+      this.fbBallVel.set(vx, 0, vz);
     }
 
     if (s.rods) {
@@ -1041,7 +1049,7 @@ export class Arcade3DManager {
     const now = performance.now();
 
     if (this.activeGame === 'airhockey') {
-      this.hitPlane.constant = -AH_SURFACE_Y;
+      this.hitPlane.constant = -(this.ahGroup.position.y + AH_SURFACE_Y);
       if (!this.raycaster.ray.intersectPlane(this.hitPlane, this.hitPoint)) return;
 
       const localX = this.hitPoint.x - this.ahGroup.position.x;
@@ -1073,7 +1081,7 @@ export class Arcade3DManager {
         this.ahMallet1Target.set(clampedX, AH_SURFACE_Y + 0.01, clampedZ);
       }
 
-      if (now - this.lastMoveSendMs >= 20) {
+      if (now - this.lastMoveSendMs >= 16) {
         this.lastMoveSendMs = now;
         this.callbacks.onGameAction?.('airhockey', this.activeTableId ?? 'airhockey-1', {
           type: 'move',
@@ -1085,7 +1093,7 @@ export class Arcade3DManager {
     }
 
     // Foosball smooth 1:1 clamped rod sliding along table width with deadzone dampening
-    this.hitPlane.constant = -(FB_SURFACE_Y + 0.115);
+    this.hitPlane.constant = -(this.fbGroup.position.y + FB_SURFACE_Y + 0.115);
     if (!this.raycaster.ray.intersectPlane(this.hitPlane, this.hitPoint)) return;
     const localZ = this.hitPoint.z - this.fbGroup.position.z;
     if (!Number.isFinite(localZ)) return;
@@ -1140,11 +1148,28 @@ export class Arcade3DManager {
     const dt = Math.min(0.05, Math.max(0.001, dtRaw));
     this.clockSec += dt;
 
-    // Smooth 60Hz interpolation for Air Hockey puck & mallets
-    const ahAlpha = Math.min(1, dt * 18);
-    this.ahPuckMesh.position.lerp(this.ahPuckTarget, ahAlpha);
-    this.ahMallet0.position.lerp(this.ahMallet0Target, Math.min(1, dt * 28));
-    this.ahMallet1.position.lerp(this.ahMallet1Target, Math.min(1, dt * 28));
+    // Silky 120Hz velocity dead-reckoning + exponential server reconciliation for Air Hockey puck & mallets
+    this.ahPuckTarget.x = THREE.MathUtils.clamp(
+      this.ahPuckTarget.x + this.ahPuckVel.x * dt,
+      -AH_TABLE_W / 2 + 0.04,
+      AH_TABLE_W / 2 - 0.04
+    );
+    this.ahPuckTarget.z = THREE.MathUtils.clamp(
+      this.ahPuckTarget.z + this.ahPuckVel.z * dt,
+      -AH_TABLE_L / 2 + 0.04,
+      AH_TABLE_L / 2 - 0.04
+    );
+    const puckAlpha = 1 - Math.exp(-32 * dt);
+    if (this.ahPuckMesh.position.distanceToSquared(this.ahPuckTarget) > 0.35) {
+      this.ahPuckMesh.position.copy(this.ahPuckTarget);
+    } else {
+      this.ahPuckMesh.position.lerp(this.ahPuckTarget, puckAlpha);
+    }
+    const localSeat = this.ahState?.mySeat ?? 0;
+    const malletLocalAlpha = 1 - Math.exp(-48 * dt);
+    const malletRemoteAlpha = 1 - Math.exp(-26 * dt);
+    this.ahMallet0.position.lerp(this.ahMallet0Target, localSeat === 0 ? malletLocalAlpha : malletRemoteAlpha);
+    this.ahMallet1.position.lerp(this.ahMallet1Target, localSeat === 1 ? malletLocalAlpha : malletRemoteAlpha);
 
     // Air Hockey LED goal strip strobe burst + bouncy scoreboard pop
     if (this.ahGoalFlash > 0) {
@@ -1175,9 +1200,20 @@ export class Arcade3DManager {
       this.ahScoreBox.scale.set(1, 1, 1);
     }
 
-    // Smooth 60Hz interpolation for Foosball ball & fast 8-rod spin kicks
-    this.fbBallMesh.position.lerp(this.fbBallTarget, Math.min(1, dt * 20));
-    const rodSlideAlpha = Math.min(1, dt * 30);
+    // Smooth 120Hz velocity dead-reckoning for Foosball ball & fast 8-rod spin kicks
+    this.fbBallTarget.x = THREE.MathUtils.clamp(
+      this.fbBallTarget.x + this.fbBallVel.x * dt,
+      -FB_TABLE_L / 2 + 0.03,
+      FB_TABLE_L / 2 - 0.03
+    );
+    this.fbBallTarget.z = THREE.MathUtils.clamp(
+      this.fbBallTarget.z + this.fbBallVel.z * dt,
+      -FB_TABLE_W / 2 + 0.03,
+      FB_TABLE_W / 2 - 0.03
+    );
+    const fbBallAlpha = 1 - Math.exp(-32 * dt);
+    this.fbBallMesh.position.lerp(this.fbBallTarget, fbBallAlpha);
+    const rodSlideAlpha = 1 - Math.exp(-34 * dt);
     for (const rv of this.fbRods) {
       const maxWorldZ = (rv.maxOffsetServer / FB_H) * FB_TABLE_W;
       rv.targetZ = THREE.MathUtils.clamp(rv.targetZ, -maxWorldZ, maxWorldZ);
@@ -1246,12 +1282,13 @@ export class Arcade3DManager {
     if (this.activeGame === 'airhockey') {
       const p = this.ahGroup.position;
       const side = (this.ahState?.mySeat ?? 0) === 0 ? 1 : -1;
-      targetPos.set(p.x, p.y + 2.38, p.z + side * 1.92);
+      targetPos.set(p.x, p.y + 2.48, p.z + side * 1.78);
       targetLook.set(p.x, p.y + 0.86, p.z);
     } else {
       const p = this.fbGroup.position;
-      targetPos.set(p.x, p.y + 2.42, p.z + 1.65);
-      targetLook.set(p.x, p.y + 0.86, p.z - 0.04);
+      const side = (this.fbState?.myTeam ?? 0) === 0 ? 1 : -1;
+      targetPos.set(p.x, p.y + 2.48, p.z + side * 1.56);
+      targetLook.set(p.x, p.y + 0.86, p.z - side * 0.04);
     }
 
     if (!this.camInitialized) {

@@ -175,6 +175,8 @@ export class WorldOrchestrator {
   private activeTableKind: 'kahvehane' | 'arcade' | 'fairground' | 'dj_deck' | null = null;
   private activeTableGameType: MiniGameType | null = null;
   private activeTableId: string | null = null;
+  private modeExitCooldownUntilMs = 0;
+  private snowballEnteredAtMs = 0;
 
   // 3D minigame controllers
   private goKart: GoKartController | null = null;
@@ -474,7 +476,8 @@ export class WorldOrchestrator {
       store.avatar.title
     );
 
-    const initialItemId = store.hotbar[store.activeHotbarSlot] ?? null;
+    const initialItemId =
+      store.activeHotbarSlot !== null ? (store.hotbar[store.activeHotbarSlot] ?? null) : null;
     this.localAvatar.setEquippedItem(initialItemId);
 
     // Camera Studio
@@ -628,6 +631,7 @@ export class WorldOrchestrator {
       store.settingsOpen ||
       store.directorOpen ||
       store.isDjPanelOpen ||
+      store.mapOpen ||
       store.uiPopupOpen ||
       store.activeGameModal !== null
     ) {
@@ -698,6 +702,17 @@ export class WorldOrchestrator {
         accent: '#D4A259',
       });
     });
+    // Karting GP spectator grandstand seats
+    for (const s of this.venues.grandstandSeats) {
+      anchors.push({
+        id: s.id,
+        label: `${s.label} · Otur`,
+        keyHint: 'E',
+        position: new THREE.Vector3(s.position.x, s.position.y + 0.9, s.position.z),
+        accent: '#D4A259',
+        maxDist: 14,
+      });
+    }
     // 3D Kahvehane tables
     for (const a of this.kahvehane3D.getTableAnchors()) {
       anchors.push({
@@ -852,10 +867,9 @@ export class WorldOrchestrator {
 
     this.network.on('player_left', (msg) => {
       useGameStore.getState().removePlayer(msg.playerId);
-      if (!msg.temporary) {
-        this.disposeRemoteAvatar(msg.playerId);
-        this.pets.removeOwnerPet(msg.playerId);
-      }
+      // Immediately hide disconnected players so stale/disconnected ghosts never linger like bots in the plaza!
+      this.disposeRemoteAvatar(msg.playerId);
+      this.pets.removeOwnerPet(msg.playerId);
     });
 
     this.network.on('chat_message', (msg) => {
@@ -1137,6 +1151,19 @@ export class WorldOrchestrator {
     });
     this.recordPassport('wish_lantern');
     useGameStore.getState().showToast('Dilek fenerin gökyüzüne yükseliyor!');
+  }
+
+  public unequipItem(): void {
+    const store = useGameStore.getState();
+    store.setActiveHotbarSlot(null);
+    this.localAvatar.setEquippedItem(null);
+    if (this.flashlightOn) {
+      this.flashlightOn = false;
+      this.localAvatar.setFlashlightOn(false);
+    }
+    if (store.cameraMode === 'handheld_pov' || store.cameraMode === 'handheld_vlog') {
+      this.setCameraMode('third_person');
+    }
   }
 
   public useItem(itemId: string): void {
@@ -1481,20 +1508,45 @@ export class WorldOrchestrator {
     s.setMusicMuted(muted);
   }
 
+  private positionBehindDjDesk(): void {
+    const anchor = this.djDeck.getDeckAnchor();
+    // Stand cleanly BEHIND the DJ desk (-Z side) on the elevated stage deck (y = 1.1) facing +Z toward the crowd!
+    this.playerPos.set(anchor.x, 1.1, anchor.z - 0.98);
+    this.playerVel.set(0, 0, 0);
+    this.playerRotY = 0;
+    this.lookYaw = 0;
+    this.sittingBenchId = null;
+    this.isDjActiveLocal = true;
+    this.animState = 'dj';
+    this.localAvatar.setDjMode(true);
+    this.localAvatar.setAnimation('dj');
+    this.localAvatar.group.visible = true;
+    this.localAvatar.group.position.copy(this.playerPos);
+    this.localAvatar.group.rotation.y = this.playerRotY;
+  }
+
   public open3DDjDeck(): void {
     this.sound.unlock();
-    const check = this.canUseDjBooth(6.5);
-    if (!check.ok) {
-      if (check.reason) useGameStore.getState().showToast(check.reason, 3600);
-      return;
-    }
     const store = useGameStore.getState();
+    const alreadyMine = store.djState.activeDjId === store.playerId;
+    if (!alreadyMine && this.activeTableKind !== 'dj_deck') {
+      const check = this.canUseDjBooth(6.5);
+      if (!check.ok) {
+        if (check.reason) store.showToast(check.reason, 3600);
+        return;
+      }
+    }
     store.setIsDjPanelOpen(false);
-    this.leaveActiveMode();
+    if (this.activeTableKind && this.activeTableKind !== 'dj_deck') {
+      this.leaveActiveMode();
+    }
     if (document.pointerLockElement) document.exitPointerLock();
+    this.positionBehindDjDesk();
     this.activeTableKind = 'dj_deck';
     store.setIn3DTableMode(true);
-    this.network.send({ type: 'dj_claim' });
+    if (!alreadyMine) {
+      this.network.send({ type: 'dj_claim' });
+    }
     for (const l of this.hudListeners) {
       l.onTableBarChange?.({
         kind: 'dj_deck',
@@ -1505,21 +1557,51 @@ export class WorldOrchestrator {
 
   public openDjPanelUI(): void {
     this.sound.unlock();
-    const check = this.canUseDjBooth(6.5);
-    if (!check.ok) {
-      if (check.reason) useGameStore.getState().showToast(check.reason, 3600);
-      return;
+    const store = useGameStore.getState();
+    const alreadyMine = store.djState.activeDjId === store.playerId;
+    if (!alreadyMine && this.activeTableKind !== 'dj_deck') {
+      const check = this.canUseDjBooth(6.5);
+      if (!check.ok) {
+        if (check.reason) store.showToast(check.reason, 3600);
+        return;
+      }
     }
     if (document.pointerLockElement) document.exitPointerLock();
-    if (this.activeTableKind === 'dj_deck') {
-      this.activeTableKind = null;
-      for (const l of this.hudListeners) l.onTableBarChange?.(null);
-    }
-    const store = useGameStore.getState();
-    if (!store.djState.activeDjId) {
+    // Stay behind the DJ desk & keep active DJ session — never kick the player off the desk!
+    this.positionBehindDjDesk();
+    this.activeTableKind = 'dj_deck';
+    store.setIn3DTableMode(true);
+    if (!alreadyMine) {
       this.network.send({ type: 'dj_claim' });
     }
     store.setIsDjPanelOpen(true);
+  }
+
+  public closeDjPanelKeepBooth(): void {
+    const store = useGameStore.getState();
+    store.setIsDjPanelOpen(false);
+    if (this.activeTableKind === 'dj_deck') {
+      for (const l of this.hudListeners) {
+        l.onTableBarChange?.({
+          kind: 'dj_deck',
+          title: '3D DJ Masası — Plakları sürükle (Scratch), pad ve sliderlara tıkla!',
+        });
+      }
+    }
+  }
+
+  public leaveDjBooth(): void {
+    useGameStore.getState().setIsDjPanelOpen(false);
+    if (this.activeTableKind === 'dj_deck') {
+      this.leaveActiveMode();
+    } else if (this.isDjActiveLocal) {
+      this.network.send({ type: 'dj_release' });
+      this.isDjActiveLocal = false;
+      this.activeDance = null;
+      this.animState = 'idle';
+      this.localAvatar.setDjMode(false);
+      this.localAvatar.setDanceStyle(null);
+    }
   }
 
   public djClaim(): void {
@@ -1566,6 +1648,15 @@ export class WorldOrchestrator {
     });
   }
 
+  public getLocalPlayerPose(): { x: number; z: number; rotationY: number; lookYaw: number } {
+    return {
+      x: this.playerPos.x,
+      z: this.playerPos.z,
+      rotationY: this.playerRotY,
+      lookYaw: this.lookYaw,
+    };
+  }
+
   public setMobileMove(input: MobileMoveInput): void {
     this.mobileMove = input;
   }
@@ -1577,11 +1668,23 @@ export class WorldOrchestrator {
     this.lookPitch = Math.max(-1.32, Math.min(1.12, this.lookPitch + dy * 0.0045));
   }
 
+  private standUpFromSeat(): void {
+    if (!this.sittingBenchId) return;
+    const wasTribune = this.sittingBenchId.startsWith('gp_tribune_');
+    this.sittingBenchId = null;
+    if (wasTribune) {
+      // Step cleanly onto the walkway right in front of the covered GP grandstand
+      this.playerPos.set(this.playerPos.x, 0, 28.15);
+      this.playerVel.set(0, 0, 0);
+      this.grounded = true;
+    }
+  }
+
   public triggerJump(): void {
     const owner = this.getInputOwner();
     if (owner !== 'world' && owner !== 'snowball') return;
     if (this.sittingBenchId) {
-      this.sittingBenchId = null;
+      this.standUpFromSeat();
       return;
     }
     if (this.activeScooterId) {
@@ -1609,7 +1712,11 @@ export class WorldOrchestrator {
       const dx = a.position.x - this.playerPos.x;
       const dz = a.position.z - this.playerPos.z;
       const dist = Math.hypot(dx, dz);
-      const maxR = a.id.startsWith('kart_car_') ? 5.8 : 4.8;
+      const maxR = a.id.startsWith('kart_car_')
+        ? 5.8
+        : a.id.startsWith('gp_tribune_')
+          ? 7.5
+          : 4.8;
       if (dist > maxR) continue;
       // Favor anchor player is actually looking at
       const toX = dx / Math.max(0.01, dist);
@@ -1624,6 +1731,17 @@ export class WorldOrchestrator {
     return bestId;
   }
 
+  private dismountScooter(): void {
+    if (!this.activeScooterId) return;
+    if (this.activeScooterId !== 'inventory_scooter') {
+      this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
+      this.rebuildWorldAnchors();
+    }
+    this.activeScooterId = null;
+    this.localAvatar.setOnScooter(false);
+    useGameStore.getState().showToast('Elektrikli scooterdan indin.');
+  }
+
   public interact(): void {
     this.sound.unlock();
     if (this.activeTableKind) {
@@ -1631,7 +1749,11 @@ export class WorldOrchestrator {
       return;
     }
     if (this.sittingBenchId) {
-      this.sittingBenchId = null;
+      this.standUpFromSeat();
+      return;
+    }
+    if (this.activeScooterId) {
+      this.dismountScooter();
       return;
     }
     // Check nearby joinable Chain Halay leader first!
@@ -1664,6 +1786,14 @@ export class WorldOrchestrator {
   private interactByAnchorId(id: string): void {
     const store = useGameStore.getState();
     this.sound.unlock();
+
+    // Prevent accidental instant re-entry right after exiting a Fairground booth, 3D table, or DJ desk!
+    if (
+      performance.now() < this.modeExitCooldownUntilMs &&
+      (id.startsWith('fair_') || id.startsWith('kahve_') || id.startsWith('arcade_') || id === 'dj_deck')
+    ) {
+      return;
+    }
 
     // Only exit Pointer Lock when entering a cursor-based 3D table/booth/DJ desk or modal!
     const needsCursor =
@@ -1742,18 +1872,38 @@ export class WorldOrchestrator {
       store.showToast('NilfCon 2027 Yılbaşı Ağacı parlıyor! ✨');
       return;
     }
+    if (id.startsWith('gp_tribune_')) {
+      const seat = this.venues.grandstandSeats.find((s) => s.id === id);
+      if (seat) {
+        this.playerPos.copy(seat.position);
+        this.playerVel.set(0, 0, 0);
+        this.playerRotY = seat.rotationY;
+        this.lookYaw = seat.rotationY;
+        this.sittingBenchId = id;
+        this.animState = 'sit';
+        this.grounded = true;
+        this.localAvatar.group.position.copy(this.playerPos);
+        this.localAvatar.group.rotation.y = this.playerRotY;
+        this.localAvatar.setAnimation('sit');
+        store.showToast(`${seat.label} — GP pistini izliyorsun! [W/A/S/D veya Space: Kalk]`);
+      }
+      return;
+    }
     if (id.startsWith('kahvehane_spectator_stool_')) {
       const stool = this.venueProps.getAnchors().find((a) => a.id === id);
       if (stool) {
-        this.playerPos.set(stool.position.x, 0.44, stool.position.z);
+        // Sit cleanly ON TOP of the stool cushion (y = 0.56 matches cushion top 0.54 + sit bob!)
+        this.playerPos.set(stool.position.x, 0.56, stool.position.z);
+        this.playerVel.set(0, 0, 0);
         this.playerRotY = Math.atan2(-64 - stool.position.x, 0 - stool.position.z);
         this.sittingBenchId = id;
         this.animState = 'sit';
+        this.grounded = true;
         this.localAvatar.group.position.copy(this.playerPos);
         this.localAvatar.group.rotation.y = this.playerRotY;
         this.localAvatar.setAnimation('sit');
         this.recordPassport('kahvehane_tea');
-        store.showToast('Kahvehane verandasına oturdun.');
+        store.showToast('Kahvehane taburesine oturdun.');
       }
       return;
     }
@@ -1858,6 +2008,8 @@ export class WorldOrchestrator {
       this.localAvatar.group.rotation.y = this.playerRotY;
       this.localAvatar.setAnimation('sit');
     }
+    // Hide local avatar during focused 3D table camera so player's head/body never glitches into the camera!
+    this.localAvatar.group.visible = false;
     if (document.pointerLockElement) document.exitPointerLock();
     this.network.send({ type: 'game_join', gameType, tableId });
     this.recordPassport('kahvehane_tea');
@@ -1885,6 +2037,8 @@ export class WorldOrchestrator {
       this.localAvatar.group.rotation.y = this.playerRotY;
       this.localAvatar.setAnimation('idle');
     }
+    // Hide local avatar during focused 3D Arcade camera so player's head never blocks the Air Hockey/Foosball table!
+    this.localAvatar.group.visible = false;
     if (document.pointerLockElement) document.exitPointerLock();
     this.network.send({ type: 'game_join', gameType, tableId });
     for (const l of this.hudListeners) {
@@ -1900,6 +2054,7 @@ export class WorldOrchestrator {
     this.leaveActiveMode();
     this.activeTableKind = 'fairground';
     useGameStore.getState().setIn3DTableMode(true);
+    this.localAvatar.group.visible = false;
     this.fairground3D.enterBooth(booth);
     for (const l of this.hudListeners) {
       l.onTableBarChange?.({
@@ -1938,11 +2093,20 @@ export class WorldOrchestrator {
       this.animState = 'idle';
       this.localAvatar.setDjMode(false);
       this.localAvatar.setDanceStyle(null);
+      useGameStore.getState().setIsDjPanelOpen(false);
     }
+    const hadTable = this.activeTableKind !== null;
     this.activeTableKind = null;
     this.activeTableGameType = null;
     this.activeTableId = null;
-    useGameStore.getState().setIn3DTableMode(false);
+    this.closestAnchorId = null;
+    if (hadTable) {
+      this.modeExitCooldownUntilMs = performance.now() + 700;
+      if (document.pointerLockElement) document.exitPointerLock();
+    }
+    const store = useGameStore.getState();
+    store.setIn3DTableMode(false);
+    this.localAvatar.group.visible = store.cameraMode !== 'handheld_pov' && store.cameraMode !== 'first_person';
     for (const l of this.hudListeners) l.onTableBarChange?.(null);
     this.leave3DGame(true);
   }
@@ -2059,6 +2223,7 @@ export class WorldOrchestrator {
         });
       }
       this.playerPos.set(VENUES.snowball.center.x, 0, VENUES.snowball.center.z + 10);
+      this.snowballEnteredAtMs = performance.now();
       store.setActive3DGame('snowball');
       if (sendJoin) this.network.send({ type: 'game_join', gameType: 'snowball', tableId: 'snowball_main' });
     }
@@ -2169,19 +2334,25 @@ export class WorldOrchestrator {
     if (!store.isAuthenticated) return;
 
     if (code === 'Escape') {
-      if (this.activeTableKind) {
+      if (store.isDjPanelOpen) {
+        this.leaveDjBooth();
+      } else if (this.activeTableKind) {
         this.leaveActiveMode();
       } else if (
         store.inventoryOpen ||
         store.avatarModalOpen ||
         store.settingsOpen ||
         store.directorOpen ||
-        store.isDjPanelOpen ||
+        store.mapOpen ||
         store.activeGameModal !== null
       ) {
         store.closeAllOverlays();
       } else if (store.active3DGame !== null) {
         this.leave3DGame(true);
+      } else if (this.sittingBenchId) {
+        this.standUpFromSeat();
+      } else if (this.activeScooterId) {
+        this.dismountScooter();
       }
       return;
     }
@@ -2204,6 +2375,8 @@ export class WorldOrchestrator {
     } else if (code === 'Space') {
       e.preventDefault();
       this.triggerJump();
+    } else if (code === 'Digit0') {
+      this.unequipItem();
     } else if (code.startsWith('Digit')) {
       const n = Number(code.slice(5));
       if (n >= 1 && n <= 6) {
@@ -2212,6 +2385,10 @@ export class WorldOrchestrator {
         const itemId = store.hotbar[idx];
         if (itemId) this.useItem(itemId);
       }
+    } else if (code === 'KeyM' && !e.repeat) {
+      const next = !store.mapOpen;
+      if (next && document.pointerLockElement) document.exitPointerLock();
+      store.setMapOpen(next);
     } else if (code === 'KeyI') {
       store.setInventoryOpen(!store.inventoryOpen);
     } else if (code === 'KeyC') {
@@ -2275,13 +2452,21 @@ export class WorldOrchestrator {
       return;
     }
 
-    // Left-click in world mode: direct DJ deck click OR interact with highlighted 3D object OR lock mouse
+    // Left-click in world mode: direct DJ deck click OR lock mouse (never auto-re-enter fairground/tables on world click!)
     if (owner === 'world' && e.button === 0) {
-      if (this.djDeck.handlePointerDown(ndc.x, ndc.y, this.engine.camera)) {
+      if (performance.now() >= this.modeExitCooldownUntilMs && this.djDeck.handlePointerDown(ndc.x, ndc.y, this.engine.camera)) {
         return;
       }
       const targetId = this.closestAnchorId ?? this.findBest3DAnchor();
-      if (this.pointerLocked && targetId) {
+      const isFocusModeAnchor =
+        Boolean(targetId) &&
+        (targetId!.startsWith('fair_') || targetId!.startsWith('kahve_') || targetId!.startsWith('arcade_') || targetId === 'dj_deck');
+      if (
+        this.pointerLocked &&
+        targetId &&
+        !isFocusModeAnchor &&
+        performance.now() >= this.modeExitCooldownUntilMs
+      ) {
         this.interactByAnchorId(targetId);
         return;
       }
@@ -2457,27 +2642,30 @@ export class WorldOrchestrator {
       eqBands = this.sound.getFrequencyBands(16);
     }
 
+    // Skip distant decorative world ticks during high-speed GoKart racing for rock-solid frame pacing!
+    const isHighSpeedRacing = store.active3DGame === 'gokart';
     this.venues.update(dt, this.elapsedTime, solar.nightFactor, eqBands, store.djState.strobeActive);
     this.djStage.update(dt, this.elapsedTime, store.djState);
     this.djDeck.update(dt, this.elapsedTime, store.djState);
-    this.pond.update(dt, this.elapsedTime, solar);
-    this.birds.update(dt, this.elapsedTime, { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z }, solar.nightFactor);
-    this.props.update(dt, this.elapsedTime, solar.nightFactor);
     this.itemEffects.update(dt);
     this.fireworks.update(dt, this.elapsedTime, this.engine.camera.position);
 
-    // Festive social world systems (use cached latestPlayersList — zero per-frame Object.values allocation!)
-    const allPlayers = this.latestPlayersList;
-    this.wishLanterns.update(dt, this.elapsedTime);
-    this.chainHalay.update(dt, this.elapsedTime, store.djState.bpm, allPlayers);
-    this.raffle.update(dt, this.elapsedTime);
-    this.memoryBoard.update(dt, this.elapsedTime);
-    this.venueProps.update(dt, this.elapsedTime);
-    this.scoreboards.update(dt, this.elapsedTime);
-    this.newYearBell.update(dt, this.elapsedTime);
-    this.peeStream.update(dt, getTerrainHeight);
-    // Theme acoustic jam automatically pauses when Music is muted OR whenever DJ plays a song!
-    const playThemeMusic = !store.musicMuted && !store.soundMuted && !store.djState.isPlaying;
+    if (!isHighSpeedRacing) {
+      this.pond.update(dt, this.elapsedTime, solar);
+      this.birds.update(dt, this.elapsedTime, { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z }, solar.nightFactor);
+      this.props.update(dt, this.elapsedTime, solar.nightFactor);
+      const allPlayers = this.latestPlayersList;
+      this.wishLanterns.update(dt, this.elapsedTime);
+      this.chainHalay.update(dt, this.elapsedTime, store.djState.bpm, allPlayers);
+      this.raffle.update(dt, this.elapsedTime);
+      this.memoryBoard.update(dt, this.elapsedTime);
+      this.venueProps.update(dt, this.elapsedTime);
+      this.scoreboards.update(dt, this.elapsedTime);
+      this.newYearBell.update(dt, this.elapsedTime);
+      this.peeStream.update(dt, getTerrainHeight);
+    }
+    // Theme acoustic jam pauses when Theme Music is muted, All Music is muted, or whenever DJ plays!
+    const playThemeMusic = !store.themeMusicMuted && !store.musicMuted && !store.soundMuted && !store.djState.isPlaying;
     this.fireJam.update(dt, serverNowMs, playThemeMusic ? 1 : 0, this.sound);
 
     // Hold-to-pee stream emission + network broadcast
@@ -2517,16 +2705,23 @@ export class WorldOrchestrator {
 
     // Active 3D table game cameras vs free movement
     if (this.activeTableKind === 'kahvehane') {
+      this.localAvatar.group.visible = false;
       this.kahvehane3D.update(dt, this.engine.camera);
       this.labels.setVisible(false);
     } else if (this.activeTableKind === 'arcade') {
+      this.localAvatar.group.visible = false;
       this.arcade3D.update(dt, this.engine.camera);
       this.labels.setVisible(false);
     } else if (this.activeTableKind === 'fairground') {
+      this.localAvatar.group.visible = false;
       this.fairground3D.update(dt, this.engine.camera);
       this.labels.setVisible(false);
     } else if (this.activeTableKind === 'dj_deck') {
-      // Frame the entire 3D DJ Desk right in front of the player's camera!
+      // Keep local avatar visibly DJing BEHIND the 3D DJ desk while framing the entire desk in front of the camera!
+      this.localAvatar.group.visible = true;
+      this.localAvatar.setAnimation('dj');
+      this.localAvatar.update(dt, nowPerf * 0.001, 0);
+      this.localNametag.update(dt);
       const anchor = this.djDeck.getDeckAnchor();
       this.tmpCamPos.set(anchor.x, anchor.y + 1.55, anchor.z + 2.85);
       this.tmpLookAt.set(anchor.x, anchor.y - 0.15, anchor.z - 0.05);
@@ -2538,7 +2733,9 @@ export class WorldOrchestrator {
       // Regular world / 3D minigames
       const active3D = store.active3DGame;
       this.minigameHudTimer += dt;
-      const emitHud = this.minigameHudTimer >= 0.06;
+      // Throttle GoKart HUD React pushes to ~8Hz (0.12s) so high-speed driving never triggers React render hitches!
+      const hudInterval = active3D === 'gokart' ? 0.12 : 0.06;
+      const emitHud = this.minigameHudTimer >= hudInterval;
       if (emitHud) this.minigameHudTimer = 0;
 
       if (active3D === 'gokart' && this.goKart) {
@@ -2579,17 +2776,27 @@ export class WorldOrchestrator {
         this.localAvatar.group.visible = !isFP;
         this.updateLocalPlayer(dt, nowPerf, serverNowMs);
         if (active3D === 'snowball' && this.snowball) {
-          this.snowball.update(
-            dt,
-            serverNowMs,
-            { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
-            this.lookYaw,
-            Math.max(-0.85, Math.min(1.05, 0.12 - this.lookPitch * 0.85)),
-            this.engine.camera
+          // Automatically end the Snowball match when the player walks outside the Snowball Arena!
+          const sbDist = Math.hypot(
+            this.playerPos.x - VENUES.snowball.center.x,
+            this.playerPos.z - VENUES.snowball.center.z
           );
-          if (emitHud) {
-            const sbSnap = this.snowball.getHudSnapshot();
-            for (const l of this.hudListeners) l.onSnowballHud?.(sbSnap);
+          if (nowPerf - this.snowballEnteredAtMs > 650 && sbDist > VENUES.snowball.radius + 2.5) {
+            this.leave3DGame(true);
+            store.showToast('Kartopu arenasından çıktın — kartopu savaşı sona erdi!', 2800);
+          } else {
+            this.snowball.update(
+              dt,
+              serverNowMs,
+              { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+              this.lookYaw,
+              Math.max(-0.85, Math.min(1.05, 0.12 - this.lookPitch * 0.85)),
+              this.engine.camera
+            );
+            if (emitHud) {
+              const sbSnap = this.snowball.getHudSnapshot();
+              for (const l of this.hudListeners) l.onSnowballHud?.(sbSnap);
+            }
           }
         }
       }
@@ -2698,7 +2905,8 @@ export class WorldOrchestrator {
         rotationY: this.playerRotY,
         velocity: { x: this.playerVel.x, y: this.playerVel.y, z: this.playerVel.z },
         animState: this.animState,
-        equippedItemId: store.hotbar[store.activeHotbarSlot] ?? null,
+        equippedItemId:
+          store.activeHotbarSlot !== null ? (store.hotbar[store.activeHotbarSlot] ?? null) : null,
         onScooter: Boolean(this.activeScooterId),
       });
       // Sync Snowball Arena PvP position directly to SnowballServer (skip while frozen to avoid 20Hz error spam!)
@@ -2732,7 +2940,23 @@ export class WorldOrchestrator {
       if (this.cameraStudio.isRecording()) {
         store.setRecordingSec(this.cameraStudio.getRecordingDurationSec());
       }
-      const nextVenue = djDist < 20 ? 'dj_stage' : 'plaza';
+      // Detect closest active venue across ALL 8 venues so Minimap label updates everywhere!
+      let nextVenue: VenueId = 'plaza';
+      if (store.active3DGame) {
+        nextVenue = store.active3DGame;
+      } else {
+        let bestDist = Infinity;
+        for (const vid of Object.keys(VENUES) as VenueId[]) {
+          if (vid === 'plaza') continue;
+          const v = VENUES[vid];
+          const d = Math.hypot(this.playerPos.x - v.center.x, this.playerPos.z - v.center.z);
+          const hitR = vid === 'gokart' ? 58 : Math.max(v.radius + 4, 16);
+          if (d <= hitR && d < bestDist) {
+            bestDist = d;
+            nextVenue = vid;
+          }
+        }
+      }
       if (nextVenue !== this.lastUiVenue) {
         this.lastUiVenue = nextVenue;
         store.setActiveVenue(nextVenue);
@@ -2770,7 +2994,7 @@ export class WorldOrchestrator {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
 
     if (this.sittingBenchId && owner === 'world' && !isFrozen && Math.hypot(moveX, moveZ) > 0.15) {
-      this.sittingBenchId = null;
+      this.standUpFromSeat();
     }
 
     if ((owner !== 'world' && owner !== 'snowball') || isFrozen || this.sittingBenchId) {
@@ -2833,6 +3057,22 @@ export class WorldOrchestrator {
         this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, 0, stopLerp);
         this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, stopLerp);
       }
+    }
+
+    // Keep player pinned cleanly on elevated GP grandstand seats & Kahvehane stools without gravity/collision drop-through
+    if (
+      this.sittingBenchId?.startsWith('gp_tribune_') ||
+      this.sittingBenchId?.startsWith('kahvehane_spectator_stool_')
+    ) {
+      this.playerVel.set(0, 0, 0);
+      this.grounded = true;
+      this.animState = 'sit';
+      this.localAvatar.group.position.copy(this.playerPos);
+      this.localAvatar.group.rotation.y = this.playerRotY;
+      this.localAvatar.setAnimation('sit');
+      this.localAvatar.update(dt, nowPerf * 0.001, 0);
+      this.localNametag.update(dt);
+      return;
     }
 
     const gravity = this.chaosState.active && this.chaosState.mode === 'low_gravity' ? 6.5 : 18;
@@ -2915,7 +3155,7 @@ export class WorldOrchestrator {
     if (checkAvatarDiff) this.remoteConfigCheckTimer = 0;
 
     for (const p of remotes) {
-      if (p.id === store.playerId) continue;
+      if (p.id === store.playerId || p.connected === false) continue;
       activeIds.add(p.id);
 
       let entry = this.remoteAvatars.get(p.id);

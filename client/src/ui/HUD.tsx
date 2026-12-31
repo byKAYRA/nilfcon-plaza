@@ -73,6 +73,8 @@ export const HUD: React.FC = () => {
   const settingsOpen = useGameStore((s) => s.settingsOpen);
   const inventoryOpen = useGameStore((s) => s.inventoryOpen);
   const isDjPanelOpen = useGameStore((s) => s.isDjPanelOpen);
+  const mapOpen = useGameStore((s) => s.mapOpen);
+  const in3DTableMode = useGameStore((s) => s.in3DTableMode);
   const toast = useGameStore((s) => s.toast);
 
   const setActiveHotbarSlot = useGameStore((s) => s.setActiveHotbarSlot);
@@ -81,6 +83,7 @@ export const HUD: React.FC = () => {
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
   const setDirectorOpen = useGameStore((s) => s.setDirectorOpen);
   const setIsDjPanelOpen = useGameStore((s) => s.setIsDjPanelOpen);
+  const setMapOpen = useGameStore((s) => s.setMapOpen);
   const toggleSoundMuted = useGameStore((s) => s.toggleSoundMuted);
   const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
   const setLastGroupPhotoUrl = useGameStore((s) => s.setLastGroupPhotoUrl);
@@ -166,6 +169,8 @@ export const HUD: React.FC = () => {
     settingsOpen ||
     activeGameModal !== null ||
     isDjPanelOpen ||
+    mapOpen ||
+    in3DTableMode ||
     active3DGame !== null;
 
   const showPointerHint = !isMobile && !isPointerLocked && !anyModalOpen;
@@ -486,7 +491,12 @@ export const HUD: React.FC = () => {
             )}
           </div>
 
-          <Minimap onClick={() => setSettingsOpen(true)} />
+          <Minimap
+            onClick={() => {
+              if (document.pointerLockElement) document.exitPointerLock();
+              setMapOpen(true);
+            }}
+          />
         </div>
 
         {/* Bottom-Center: Minimal 1-line DJ Dance & Prestige strip (near DJ stage) + 6-Slot Hotbar */}
@@ -554,8 +564,24 @@ export const HUD: React.FC = () => {
             </div>
           )}
 
-          {/* Compact 6-slot Hotbar + Inventory icon (no 2D interaction box!) */}
+          {/* Compact 6-slot Hotbar + Empty-Hand (0) + Inventory icon — hidden while at DJ desk / 3D table mode! */}
+          {!in3DTableMode && !isDjPanelOpen && (
           <div className="nc-hotbar nc-hud-interactive" role="toolbar" aria-label="Hızlı Erişim Çubuğu">
+            <button
+              type="button"
+              className={`nc-hotbar-slot ${activeHotbarSlot === null ? 'is-active' : ''}`}
+              title="El Boş (0) — Elindeki eşyayı bırak"
+              aria-label="El Boş"
+              onClick={() => {
+                setActiveHotbarSlot(null);
+                getGameActions().onUnequipItem?.();
+              }}
+            >
+              <span className="nc-hotbar-num">0</span>
+              <span className="nc-hotbar-icon" aria-hidden="true" style={{ fontSize: 15 }}>
+                ✋
+              </span>
+            </button>
             {hotbar.map((itemId, idx) => {
               const def = getItemDef(itemId);
               const qty = itemId ? getQty(itemId) : 0;
@@ -600,6 +626,7 @@ export const HUD: React.FC = () => {
               <Backpack size={18} color="var(--nc-brass)" />
             </button>
           </div>
+          )}
         </div>
       </div>
 

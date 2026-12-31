@@ -51,11 +51,14 @@ export const DJPanel: React.FC = () => {
   useEffect(() => {
     if (!isDjPanelOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsDjPanelOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        getGameActions().onLeaveDjBooth?.();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isDjPanelOpen, setIsDjPanelOpen]);
+  }, [isDjPanelOpen]);
 
   const isOccupiedByOther = Boolean(djState.activeDjId && djState.activeDjId !== playerId);
   if (!isDjPanelOpen || !nearDjDeck || isOccupiedByOther) return null;
@@ -77,7 +80,9 @@ export const DJPanel: React.FC = () => {
     <div
       className="nc-modal-backdrop"
       onClick={(e) => {
-        if (e.target === e.currentTarget) setIsDjPanelOpen(false);
+        if (e.target === e.currentTarget) {
+          actions.onCloseDjPanel ? actions.onCloseDjPanel() : setIsDjPanelOpen(false);
+        }
       }}
     >
       <div
@@ -112,7 +117,7 @@ export const DJPanel: React.FC = () => {
               type="button"
               className="nc-btn nc-btn-ghost nc-btn-icon"
               aria-label="DJ panelini kapat"
-              onClick={() => setIsDjPanelOpen(false)}
+              onClick={() => (actions.onCloseDjPanel ? actions.onCloseDjPanel() : setIsDjPanelOpen(false))}
             >
               <X size={18} />
             </button>
@@ -161,8 +166,12 @@ export const DJPanel: React.FC = () => {
                 </button>
               )}
               {isMine && (
-                <button type="button" className="nc-btn nc-btn-sm nc-btn-ghost" onClick={() => actions.onDjRelease?.()}>
-                  Kabini Bırak
+                <button
+                  type="button"
+                  className="nc-btn nc-btn-sm nc-btn-ghost"
+                  onClick={() => (actions.onLeaveDjBooth ? actions.onLeaveDjBooth() : actions.onDjRelease?.())}
+                >
+                  Kabini Bırak [ESC]
                 </button>
               )}
               {!isEmpty && !isMine && (

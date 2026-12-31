@@ -13,8 +13,22 @@ import type { SpatialCollision } from '@/engine/EngineCore';
 const TERRAIN_SIZE = 360;
 const GOKART_CENTER_X = VENUES.gokart.center.x;
 const GOKART_CENTER_Z = VENUES.gokart.center.z;
-const GOKART_FLAT_RX = 47.0;
-const GOKART_FLAT_RZ = 34.5;
+// Full 4x F1 GoKart circuit + tire barriers + pit garage + grandstand bounding box
+// Track spans x ∈ [-154, -22], z ∈ [22, 138]; keep generous flat margin around it!
+const GOKART_BOX_CX = GOKART_CENTER_X; // -88
+const GOKART_BOX_CZ = GOKART_CENTER_Z + 8.0; // 80 (covers z = 18..142)
+const GOKART_BOX_HX = 70.0; // x = -158..-18
+const GOKART_BOX_HZ = 62.0; // z = 18..142
+const GOKART_BOX_CORNER_R = 16.0;
+
+/** Signed distance outside the rounded-rectangle footprint of the entire Karting GP circuit. */
+function getGoKartTrackSD(x: number, z: number): number {
+  const qx = Math.abs(x - GOKART_BOX_CX) - (GOKART_BOX_HX - GOKART_BOX_CORNER_R);
+  const qz = Math.abs(z - GOKART_BOX_CZ) - (GOKART_BOX_HZ - GOKART_BOX_CORNER_R);
+  const outside = Math.hypot(Math.max(qx, 0), Math.max(qz, 0));
+  const inside = Math.min(Math.max(qx, qz), 0);
+  return outside + inside - GOKART_BOX_CORNER_R;
+}
 
 const MAIN_PLAZA_OUTER = 27.5;
 const TOWER_DISC_RADIUS = 11.8;
@@ -44,11 +58,9 @@ export function getTerrainHeight(x: number, z: number): number {
   const distOrigin = Math.hypot(x, z);
   const baseBlend = smoothstep(128, 152, distOrigin);
 
-  // Keep the entire 4x GoKart track & runoff area flat even near the SW edge
-  const gdx = (x - GOKART_CENTER_X) / GOKART_FLAT_RX;
-  const gdz = (z - GOKART_CENTER_Z) / GOKART_FLAT_RZ;
-  const gDist = Math.hypot(gdx, gdz);
-  const kartBlend = smoothstep(0.98, 1.32, gDist);
+  // Keep the entire 4x GoKart circuit, barriers, pit lane & grandstand 100% flat (y = 0)
+  const kartSD = getGoKartTrackSD(x, z);
+  const kartBlend = smoothstep(2.0, 24.0, kartSD);
 
   const blend = baseBlend * kartBlend;
   if (blend <= 0.0001) return 0;
@@ -240,7 +252,7 @@ export class PlazaTerrain {
       { origin: pond, venueId: 'iceskating', width: 5.6, stopOffset: 16.4 },
       { origin: pond, venueId: 'arcade', width: 5.8, stopOffset: 8.6 },
       { origin: pond, venueId: 'fairground', width: 5.2, stopOffset: 9.8 },
-      { origin: pond, venueId: 'gokart', width: 5.2, stopOffset: 38.5 },
+      { origin: pond, venueId: 'gokart', width: 5.2, stopOffset: 68.5 },
       { origin: tower, venueId: 'boxing', width: 5.0, stopOffset: 8.6 },
       { origin: tower, venueId: 'snowball', width: 5.0, stopOffset: 19.2 },
     ];
@@ -495,6 +507,7 @@ export class PlazaTerrain {
           const dist = (s + 0.5) * actualStep;
           const cx = w.from.x + dir.x * dist + perp.x * curbOffset;
           const cz = w.from.y + dir.y * dist + perp.y * curbOffset;
+          if (getGoKartTrackSD(cx, cz) < 3.0) continue;
           kerbPlacements.push({
             x: cx,
             y: -0.02,
@@ -1388,10 +1401,8 @@ export class PlazaTerrain {
     if (Math.hypot(x - POND_POSITION.x, z - POND_POSITION.z) < MAIN_PLAZA_OUTER + 2.5 + pad) return true;
     // CountdownTower plaza
     if (Math.hypot(x - TOWER_POSITION.x, z - TOWER_POSITION.z) < TOWER_DISC_RADIUS + 2.0 + pad) return true;
-    // 4x GoKart track full ellipse + tire barrier runoff
-    const gdx = (x - GOKART_CENTER_X) / (GOKART_FLAT_RX + pad);
-    const gdz = (z - GOKART_CENTER_Z) / (GOKART_FLAT_RZ + pad);
-    if (gdx * gdx + gdz * gdz < 1.0) return true;
+    // 4x GoKart track full rounded-rect footprint + runoff (zero snowdrifts, boulders, or trees on track!)
+    if (getGoKartTrackSD(x, z) < 5.0 + pad) return true;
     // All other venues
     for (const id of Object.keys(VENUES) as VenueId[]) {
       if (id === 'plaza' || id === 'gokart') continue;

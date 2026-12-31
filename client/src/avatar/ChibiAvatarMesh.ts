@@ -260,10 +260,11 @@ export class ChibiAvatarMesh {
 
     // Pre-allocate ONE persistent SpotLight (flashlight) and ONE persistent PointLight (glow/sparkler)
     // Intensity starts at 0 and lights are NEVER added/removed/disposed when switching items!
-    this.persistentFlashlightSpot = new THREE.SpotLight('#FFF1C7', 0, 18, Math.PI * 0.22, 0.48, 1.35);
-    this.persistentFlashlightSpot.position.set(0.04, 0.0, 0.32);
+    this.persistentFlashlightSpot = new THREE.SpotLight('#FFF1C7', 0, 20, Math.PI * 0.22, 0.48, 1.35);
+    this.persistentFlashlightSpot.position.set(0.04, -0.14, 0.18);
     this.persistentFlashlightTarget = new THREE.Object3D();
-    this.persistentFlashlightTarget.position.set(0.04, -0.2, 8.14);
+    // Compensates for rightArmPivot rArmX = -0.98 rad so the SpotLight shines straight forward (+Z) onto the path ahead!
+    this.persistentFlashlightTarget.position.set(0.04, -6.68, 4.39);
     this.persistentFlashlightSpot.target = this.persistentFlashlightTarget;
     this.rightHandSocket.add(this.persistentFlashlightSpot, this.persistentFlashlightTarget);
 
@@ -3105,7 +3106,9 @@ export class ChibiAvatarMesh {
         torch.add(cone);
 
         this.flashlightCone = cone;
-        torch.position.set(0.04, 0.0, 0.14);
+        // Compensate for raised arm pitch (rArmX = -0.98) so flashlight & beam point cleanly forward (+Z) instead of upward!
+        torch.position.set(0.04, -0.04, 0.10);
+        torch.rotation.x = 1.05;
         itemRoot.add(torch);
         break;
       }

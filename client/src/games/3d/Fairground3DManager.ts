@@ -474,11 +474,12 @@ export class Fairground3DManager {
         roughness: 0.35,
       })
     );
+    // Mount marquee header cleanly on FRONT awning fascia so awning never blocks it!
     const signBoard = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(2.6, 0.62, 0.1)),
       [darkWoodMat, darkWoodMat, darkWoodMat, darkWoodMat, this.shootSignMat, darkWoodMat]
     );
-    signBoard.position.set(0, 2.48, -0.62);
+    signBoard.position.set(0, 2.92, 1.26);
     this.shootingGroup.add(signBoard);
 
     // 3D Wooden Leaderboard board mounted prominently on the booth's right side
@@ -532,18 +533,18 @@ export class Fairground3DManager {
     this.shootStartHitMesh.position.set(-1.18, 1.1, 1.18);
     this.shootingGroup.add(this.shootStartHitMesh);
 
-    // Animated moving targets: ducks (row 0), snowflakes (row 1), golden NilfCon stars (bonus!)
+    // Animated moving targets: faster, skill-based ducks (row 0), snowflakes (row 1), golden NilfCon stars (bonus!)
     const configs: Array<{ kind: 'duck' | 'snowflake' | 'star'; row: number; baseX: number; speed: number; phase: number; pts: number; tickets: number }> = [
-      { kind: 'duck', row: 0, baseX: -1.1, speed: 1.05, phase: 0, pts: 10, tickets: 1 },
-      { kind: 'duck', row: 0, baseX: -0.35, speed: 1.05, phase: 1.4, pts: 10, tickets: 1 },
-      { kind: 'duck', row: 0, baseX: 0.4, speed: 1.05, phase: 2.8, pts: 10, tickets: 1 },
-      { kind: 'duck', row: 0, baseX: 1.1, speed: 1.05, phase: 4.2, pts: 10, tickets: 1 },
-      { kind: 'snowflake', row: 1, baseX: -0.95, speed: -1.35, phase: 0.5, pts: 20, tickets: 2 },
-      { kind: 'star', row: 1, baseX: 0.0, speed: 1.65, phase: 2.1, pts: 40, tickets: 4 },
-      { kind: 'snowflake', row: 1, baseX: 0.95, speed: -1.35, phase: 3.7, pts: 20, tickets: 2 },
+      { kind: 'duck', row: 0, baseX: -1.05, speed: 1.75, phase: 0, pts: 10, tickets: 1 },
+      { kind: 'duck', row: 0, baseX: -0.35, speed: -1.85, phase: 1.4, pts: 10, tickets: 1 },
+      { kind: 'duck', row: 0, baseX: 0.35, speed: 1.8, phase: 2.8, pts: 10, tickets: 1 },
+      { kind: 'duck', row: 0, baseX: 1.05, speed: -1.9, phase: 4.2, pts: 10, tickets: 1 },
+      { kind: 'snowflake', row: 1, baseX: -0.88, speed: -2.35, phase: 0.5, pts: 20, tickets: 2 },
+      { kind: 'star', row: 1, baseX: 0.0, speed: 2.85, phase: 2.1, pts: 40, tickets: 4 },
+      { kind: 'snowflake', row: 1, baseX: 0.88, speed: -2.25, phase: 3.7, pts: 20, tickets: 2 },
     ];
 
-    const hitSphereGeo = this.trackGeo(new THREE.SphereGeometry(0.24, 10, 8));
+    const hitSphereGeo = this.trackGeo(new THREE.SphereGeometry(0.155, 10, 8));
     const hitSphereMat = this.trackMat(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
 
     for (const cfg of configs) {
@@ -654,11 +655,12 @@ export class Fairground3DManager {
         roughness: 0.35,
       })
     );
+    // Mount Ring Toss marquee cleanly on FRONT awning fascia so awning never blocks it!
     const signBoard = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(2.55, 0.62, 0.1)),
       [darkWoodMat, darkWoodMat, darkWoodMat, darkWoodMat, this.tossSignMat, darkWoodMat]
     );
-    signBoard.position.set(0, 2.42, -0.82);
+    signBoard.position.set(0, 2.92, 1.24);
     this.ringTossGroup.add(signBoard);
 
     // Grid of 3 x 4 glowing glass bottles on counter
@@ -965,45 +967,46 @@ export class Fairground3DManager {
     this.aimLockedBottle = null;
   }
 
+  private lastAimNdc = new THREE.Vector2();
+
   private updateRingAimFromRay(ndcX: number, ndcY: number, camera: THREE.Camera): void {
+    this.lastAimNdc.set(ndcX, ndcY);
     this.pointerVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerVec, camera);
 
-    // Check bottle intersection first for magnetic, satisfying aim lock
-    const bottleMeshes = this.bottles.map((b) => b.hitMesh);
-    const hits = this.raycaster.intersectObjects(bottleMeshes, false);
-
-    let locked: GlassBottle | null = null;
-    if (hits.length > 0) {
-      locked = this.bottles.find((b) => b.hitMesh === hits[0].object) ?? null;
-    }
-
-    if (locked) {
-      this.aimEndLocal.set(locked.localPos.x, 1.16, locked.localPos.z);
-    } else if (this.raycaster.ray.intersectPlane(this.bottleHitPlane, this.hitPoint)) {
-      const lx = THREE.MathUtils.clamp(this.hitPoint.x - this.ringTossGroup.position.x, -1.3, 1.3);
-      const lz = THREE.MathUtils.clamp(this.hitPoint.z - this.ringTossGroup.position.z, -0.72, 0.72);
+    // Pure skill-based projection onto the counter plane + subtle live hand sway (NO easy auto-magnet!)
+    if (this.raycaster.ray.intersectPlane(this.bottleHitPlane, this.hitPoint)) {
+      const swayX = Math.sin(this.clockSec * 2.85) * 0.072 + Math.sin(this.clockSec * 4.7) * 0.024;
+      const swayZ = Math.cos(this.clockSec * 2.25) * 0.058 + Math.cos(this.clockSec * 3.9) * 0.02;
+      const lx = THREE.MathUtils.clamp(
+        this.hitPoint.x - this.ringTossGroup.position.x + swayX,
+        -1.35,
+        1.35
+      );
+      const lz = THREE.MathUtils.clamp(
+        this.hitPoint.z - this.ringTossGroup.position.z + swayZ,
+        -0.78,
+        0.78
+      );
       this.aimEndLocal.set(lx, 1.055, lz);
-      // Softly magnetize to nearest glowing bottle within 0.24m
-      let bestDist = 0.24;
-      for (const b of this.bottles) {
-        const d = Math.hypot(b.localPos.x - lx, b.localPos.z - lz);
-        if (d < bestDist) {
-          bestDist = d;
-          locked = b;
-        }
-      }
-      if (locked) {
-        this.aimEndLocal.set(locked.localPos.x, 1.16, locked.localPos.z);
-      }
     }
 
-    this.aimLockedBottle = locked;
+    // Strict bottleneck ring precision check (<= 0.088m center-to-center; zero magnetic snapping!)
+    let exactBottle: GlassBottle | null = null;
+    let bestDist = 0.088;
+    for (const b of this.bottles) {
+      const d = Math.hypot(b.localPos.x - this.aimEndLocal.x, b.localPos.z - this.aimEndLocal.z);
+      if (d < bestDist) {
+        bestDist = d;
+        exactBottle = b;
+      }
+    }
+    this.aimLockedBottle = exactBottle;
 
     // Power/arc lift subtly modulated by drag delta Y
     const dragPull = THREE.MathUtils.clamp((this.dragStartNdc.y - ndcY) * 0.65, -0.18, 0.42);
     const dist = this.tossStartLocal.distanceTo(this.aimEndLocal);
-    this.aimArcHeight = THREE.MathUtils.clamp(0.55 + dist * 0.19 + dragPull, 0.52, 1.35);
+    this.aimArcHeight = THREE.MathUtils.clamp(0.58 + dist * 0.2 + dragPull, 0.54, 1.38);
 
     this.updateArcPreviewGeometry();
   }
@@ -1054,6 +1057,11 @@ export class Fairground3DManager {
       const hits = this.raycaster.intersectObjects(activeHitMeshes, false);
       if (hits.length === 0) {
         this.shootStreak = 0;
+        if (this.shootRoundState === 'active') {
+          this.setStatus(
+            `Iska! Seri sıfırlandı · ${Math.ceil(this.shootTimeLeft)}s · Puan: ${this.shootScore}`
+          );
+        }
         return false;
       }
       const target = this.targets.find((t) => t.hitMesh === hits[0].object);
@@ -1065,7 +1073,7 @@ export class Fairground3DManager {
       }
 
       target.alive = false;
-      target.respawnTimer = target.kind === 'star' ? 3.2 : 2.1;
+      target.respawnTimer = target.kind === 'star' ? 3.8 : 1.85;
       this.shootStreak += 1;
       const bonus = this.shootStreak >= 3 ? 1 : 0;
       const earnedTickets = target.tickets + bonus;
@@ -1087,11 +1095,7 @@ export class Fairground3DManager {
     this.isDraggingRing = true;
     this.dragStartNdc.set(ndcX, ndcY);
     this.updateRingAimFromRay(ndcX, ndcY, camera);
-    this.setStatus(
-      this.aimLockedBottle
-        ? 'Kilitlendi! Bırak ve pirinç halkayı fırlat!'
-        : 'Sürükleyerek cam şişeye nişan al, bırakıp fırlat!'
-    );
+    this.setStatus('Sallantıyı dengele, şişe ağzına tam hizalayıp bırak!');
     return true;
   }
 
@@ -1107,10 +1111,26 @@ export class Fairground3DManager {
     this.updateRingAimFromRay(ndcX, ndcY, camera);
     this.isDraggingRing = false;
 
-    const endLocal = this.aimEndLocal.clone();
-    const landedBottle = this.aimLockedBottle;
+    // Slight realistic release scatter (±2.2cm) so scoring requires genuinely accurate timing
+    const scatterX = (Math.random() - 0.5) * 0.044;
+    const scatterZ = (Math.random() - 0.5) * 0.044;
+    const endLocal = new THREE.Vector3(
+      THREE.MathUtils.clamp(this.aimEndLocal.x + scatterX, -1.35, 1.35),
+      1.055,
+      THREE.MathUtils.clamp(this.aimEndLocal.z + scatterZ, -0.78, 0.78)
+    );
     const arcHeight = this.aimArcHeight;
     this.hideAimPreview();
+
+    let landedBottle: GlassBottle | null = null;
+    let bestDist = 0.088;
+    for (const b of this.bottles) {
+      const d = Math.hypot(b.localPos.x - endLocal.x, b.localPos.z - endLocal.z);
+      if (d < bestDist) {
+        bestDist = d;
+        landedBottle = b;
+      }
+    }
 
     if (landedBottle) {
       this.spawnRingToss(
@@ -1119,6 +1139,14 @@ export class Fairground3DManager {
         arcHeight
       );
     } else {
+      // Near miss wobbles the grazed bottle neck for tactile feedback
+      for (const b of this.bottles) {
+        const d = Math.hypot(b.localPos.x - endLocal.x, b.localPos.z - endLocal.z);
+        if (d <= 0.175) {
+          b.wobble = 0.65;
+          break;
+        }
+      }
       this.spawnRingToss(endLocal, null, arcHeight);
     }
   }
@@ -1188,17 +1216,28 @@ export class Fairground3DManager {
         this.shootRoundState === 'active' ? 0.18 : 0.45 + 0.35 * Math.sin(this.clockSec * 4.5);
     }
 
-    // Pulse landing target ring while dragging Ring Toss
+    // Continuously update live hand-sway aim preview while dragging Ring Toss
+    if (this.activeBooth === 'ringtoss' && this.isDraggingRing && this.activeCamera) {
+      this.updateRingAimFromRay(this.lastAimNdc.x, this.lastAimNdc.y, this.activeCamera);
+    }
     if (this.isDraggingRing && this.aimTargetRing?.visible) {
       const s = 1 + 0.12 * Math.sin(this.clockSec * 9);
       this.aimTargetRing.scale.setScalar(s);
     }
 
-    // Update animated shooting gallery targets
+    // Update animated shooting gallery targets (faster horizontal + upper-row vertical bobbing!)
     for (const t of this.targets) {
       if (t.alive) {
-        const travel = t.row === 0 ? 0.36 : 0.42;
-        t.mesh.position.x = t.baseX + Math.sin(this.clockSec * t.speed + t.phase) * travel;
+        const travel = t.row === 0 ? 0.56 : 0.68;
+        t.mesh.position.x = THREE.MathUtils.clamp(
+          t.baseX + Math.sin(this.clockSec * t.speed + t.phase) * travel,
+          -1.42,
+          1.42
+        );
+        t.mesh.position.y =
+          t.row === 1
+            ? t.baseY + Math.sin(this.clockSec * 3.1 + t.phase) * 0.11
+            : t.baseY;
         t.tiltAngle = THREE.MathUtils.lerp(t.tiltAngle, 0, Math.min(1, dt * 10));
         t.mesh.rotation.x = t.tiltAngle;
       } else {

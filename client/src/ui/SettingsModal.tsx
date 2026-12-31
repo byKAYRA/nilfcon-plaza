@@ -25,8 +25,10 @@ const KEY_LEGEND: { keys: string; desc: string }[] = [
   { keys: 'Shift', desc: 'Koş' },
   { keys: 'Space', desc: 'Zıpla' },
   { keys: 'E', desc: 'Etkileşim / Mekâna gir' },
+  { keys: '0', desc: 'Eli boşa al' },
   { keys: '1 – 6', desc: 'Hızlı slot kullan' },
   { keys: 'I', desc: 'Envanter çantası' },
+  { keys: 'M', desc: 'Büyük haritayı aç / kapat' },
   { keys: 'Enter', desc: 'Sohbeti aç / mesaj gönder' },
   { keys: 'Esc', desc: 'Açık paneli kapat' },
 ];
@@ -37,6 +39,7 @@ export const SettingsModal: React.FC = () => {
   const masterVolume = useGameStore((s) => s.masterVolume);
   const soundMuted = useGameStore((s) => s.soundMuted);
   const musicMuted = useGameStore((s) => s.musicMuted);
+  const themeMusicMuted = useGameStore((s) => s.themeMusicMuted);
   const solarState = useGameStore((s) => s.solarState);
   const touchControlsMode = useGameStore((s) => s.touchControlsMode);
   const fps = useGameStore((s) => s.fps);
@@ -46,6 +49,7 @@ export const SettingsModal: React.FC = () => {
   const setMasterVolume = useGameStore((s) => s.setMasterVolume);
   const toggleSoundMuted = useGameStore((s) => s.toggleSoundMuted);
   const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
+  const toggleThemeMusicMuted = useGameStore((s) => s.toggleThemeMusicMuted);
   const setTouchControlsMode = useGameStore((s) => s.setTouchControlsMode);
   const resetSession = useGameStore((s) => s.resetSession);
 
@@ -162,14 +166,24 @@ export const SettingsModal: React.FC = () => {
               <label htmlFor="nc-master-vol" className="nc-label" style={{ margin: 0 }}>
                 Ana Ses: <span className="nc-mono">{Math.round(masterVolume * 100)}%</span>
               </label>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`nc-btn nc-btn-sm ${themeMusicMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
+                  title="Yalnızca arka plan meydan tema müziğini aç/kapat (DJ müziği açık kalır)"
+                  onClick={toggleThemeMusicMuted}
+                >
+                  <Music size={13} />
+                  {themeMusicMuted ? 'Tema Müziği Kapalı' : 'Tema Müziği Açık'}
+                </button>
                 <button
                   type="button"
                   className={`nc-btn nc-btn-sm ${musicMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
+                  title="Tüm müzikleri (Tema + DJ) aç/kapat"
                   onClick={toggleMusicMuted}
                 >
                   <Music size={13} />
-                  {musicMuted ? 'Müzik Kapalı' : 'Müzik Açık'}
+                  {musicMuted ? 'Tüm Müzik Kapalı' : 'DJ & Müzik Açık'}
                 </button>
                 <button
                   type="button"

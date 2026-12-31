@@ -285,12 +285,13 @@ export class VenuePropInteractions {
     const cushionGeo = this.trackGeo(new THREE.CylinderGeometry(0.21, 0.22, 0.06, 14));
     const rimGeo = this.trackGeo(new THREE.TorusGeometry(0.23, 0.015, 6, 18));
 
-    // 4 spectator tabure flanking the Kahvehane front steps (East side facing plaza)
+    // 4 interior kahvehane tabure placed cleanly INSIDE the East front wall (wall is at dx = 7.0)
+    // flanking the doorway and well clear of the Okey/Tavla/Card tables
     const offsets = [
-      { dx: 7.1, dz: -3.6, label: 'Veranda Taburesi 1' },
-      { dx: 7.1, dz: -2.4, label: 'Veranda Taburesi 2' },
-      { dx: 7.1, dz: 2.4, label: 'Veranda Taburesi 3' },
-      { dx: 7.1, dz: 3.6, label: 'Veranda Taburesi 4' },
+      { dx: 5.4, dz: -6.2, label: 'Kahvehane Taburesi 1' },
+      { dx: 5.4, dz: -4.9, label: 'Kahvehane Taburesi 2' },
+      { dx: 5.4, dz: 4.9, label: 'Kahvehane Taburesi 3' },
+      { dx: 5.4, dz: 6.2, label: 'Kahvehane Taburesi 4' },
     ];
 
     offsets.forEach((o, idx) => {
@@ -327,12 +328,22 @@ export class VenuePropInteractions {
 
       this.root.add(stool);
 
+      // Walkable stool cushion surface so seated players rest cleanly ON TOP of the stool!
+      this.collision?.addCircle({
+        id: `kahvehane_stool_col_${idx + 1}`,
+        x: wx,
+        z: wz,
+        radius: 0.28,
+        maxY: 0.55,
+        walkable: true,
+      });
+
       this.stoolAnchors.push({
         id: `kahvehane_spectator_stool_${idx + 1}`,
         kind: 'stool',
         label: `Tabureye Otur (${o.label}) [E]`,
-        position: { x: wx, y: 0.52, z: wz },
-        rotationY: Math.PI / 2,
+        position: { x: wx, y: 0.55, z: wz },
+        rotationY: -Math.PI / 2,
         radius: 1.5,
       });
     });

@@ -1857,6 +1857,11 @@ export class PlazaInteractiveProps {
       sc.group.rotation.y = sc.homeRotationY;
     }
     sc.group.visible = true;
+    // Keep world label anchor synced to where the scooter was parked!
+    const anchor = this.worldAnchors.find((a) => a.id === id);
+    if (anchor) {
+      anchor.position.set(sc.position.x, 1.3, sc.position.z);
+    }
   }
 
   public getBenchSeat(id: string): { position: Vec3; rotationY: number } | null {

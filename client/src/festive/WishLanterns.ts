@@ -4,7 +4,7 @@ import type { SpatialCollision } from '@/engine/EngineCore';
 import { PBRTextureFactory } from '@/engine/PBRTextureFactory';
 
 const MAX_ACTIVE_LANTERNS = 40;
-const STAND_POSITION: Vec3 = { x: -11.5, y: 0, z: 5.5 };
+const STAND_POSITION: Vec3 = { x: -25.5, y: 0, z: -9.5 };
 const MAX_ALTITUDE = 48;
 const RISE_SPEED_BASE = 0.85;
 
@@ -183,7 +183,7 @@ export class WishLanterns {
     stand.name = 'WishLantern_Stand';
     stand.position.set(STAND_POSITION.x, STAND_POSITION.y, STAND_POSITION.z);
     // Face slightly toward center pond & plaza promenade
-    stand.rotation.y = Math.atan2(0 - STAND_POSITION.x, 12 - STAND_POSITION.z);
+    stand.rotation.y = Math.atan2(0 - STAND_POSITION.x, 0 - STAND_POSITION.z);
 
     const woodDarkMat = this.trackMat(PBRTextureFactory.createMaterial('wood_dark', 1, 2));
     const woodPlankMat = this.trackMat(PBRTextureFactory.createMaterial('wood_plank', 2, 1));

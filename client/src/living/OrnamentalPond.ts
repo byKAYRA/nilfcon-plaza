@@ -260,14 +260,22 @@ export class OrnamentalPond {
     this.group.position.set(POND_POSITION.x, POND_POSITION.y, POND_POSITION.z);
     this.scene.add(this.group);
 
-    // No invisible outer border around the pond! Only the sculpted central fountain tiers are climbable.
+    // Solid stone curb perimeter so players cannot walk or jump into the fountain water!
+    collision.addCircle({
+      id: 'ornamental_pond_basin',
+      x: POND_POSITION.x,
+      z: POND_POSITION.z,
+      radius: POND_RADIUS + 0.35,
+      maxY: 12,
+      walkable: false,
+    });
     collision.addCircle({
       id: 'ornamental_pond_pedestal',
       x: POND_POSITION.x,
       z: POND_POSITION.z,
       radius: 1.65,
       maxY: 1.25,
-      walkable: true,
+      walkable: false,
     });
     collision.addCircle({
       id: 'ornamental_pond_upper',
@@ -275,7 +283,7 @@ export class OrnamentalPond {
       z: POND_POSITION.z,
       radius: 0.95,
       maxY: 2.35,
-      walkable: true,
+      walkable: false,
     });
 
     const stoneMat = PBRTextureFactory.createMaterial('stone_wall', 2, 1, {

@@ -59,6 +59,7 @@ export interface PersistedProfile {
   masterVolume?: number;
   soundMuted?: boolean;
   musicMuted?: boolean;
+  themeMusicMuted?: boolean;
   touchControlsMode?: TouchControlsMode;
 }
 
@@ -73,6 +74,7 @@ export interface GameActionCallbacks {
   onLeavePlaza?: () => void;
   onSendChat?: (text: string, megaphone: boolean) => void;
   onUseItem?: (itemId: string) => void;
+  onUnequipItem?: () => void;
   onUpdateAvatar?: (avatar: AvatarConfig, nickname: string) => void;
   onSetCameraMode?: (mode: CameraMode) => void;
   onSelectTripod?: (tripodId: string | null) => void;
@@ -92,6 +94,8 @@ export interface GameActionCallbacks {
   onSetMusicMuted?: (muted: boolean) => void;
   onOpen3DDjDeck?: () => void;
   onOpenDjPanel?: () => void;
+  onCloseDjPanel?: () => void;
+  onLeaveDjBooth?: () => void;
   onDjClaim?: () => void;
   onDjRelease?: () => void;
   onDjTakeover?: () => void;
@@ -104,6 +108,7 @@ export interface GameActionCallbacks {
   onMobileJump?: () => void;
   onOpenVenueModal?: (venue: VenueId) => void;
   onRedeemItem?: (itemId: string, ticketCost: number) => void;
+  getLocalPlayerPose?: () => { x: number; z: number; rotationY: number; lookYaw: number };
 }
 
 const STORAGE_KEY = 'nilfcon_plaza_profile_v1';
@@ -134,6 +139,7 @@ function loadPersistedProfile(): Partial<PersistedProfile> {
           : undefined,
       soundMuted: typeof parsed.soundMuted === 'boolean' ? parsed.soundMuted : undefined,
       musicMuted: typeof parsed.musicMuted === 'boolean' ? parsed.musicMuted : undefined,
+      themeMusicMuted: typeof parsed.themeMusicMuted === 'boolean' ? parsed.themeMusicMuted : undefined,
       touchControlsMode: parsed.touchControlsMode,
     };
   } catch {
@@ -197,7 +203,7 @@ export interface GameStoreState {
   // Inventory & Hotbar
   inventory: InventorySlot[];
   hotbar: (string | null)[];
-  activeHotbarSlot: number;
+  activeHotbarSlot: number | null;
   inventoryOpen: boolean;
 
   // Modals / Panels
@@ -205,6 +211,7 @@ export interface GameStoreState {
   settingsOpen: boolean;
   directorOpen: boolean;
   isDjPanelOpen: boolean;
+  mapOpen: boolean;
   in3DTableMode: boolean;
   uiPopupOpen: boolean;
 
@@ -232,6 +239,7 @@ export interface GameStoreState {
   touchControlsMode: TouchControlsMode;
   soundMuted: boolean;
   musicMuted: boolean;
+  themeMusicMuted: boolean;
   masterVolume: number;
   fps: number;
 
@@ -277,13 +285,14 @@ export interface GameStoreState {
   redeemTicketItem: (itemId: string) => boolean;
   setHotbar: (hotbar: (string | null)[]) => void;
   assignToHotbar: (slotIndex: number, itemId: string | null) => void;
-  setActiveHotbarSlot: (slotIndex: number) => void;
+  setActiveHotbarSlot: (slotIndex: number | null) => void;
   setInventoryOpen: (open: boolean) => void;
 
   setAvatarModalOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setDirectorOpen: (open: boolean) => void;
   setIsDjPanelOpen: (open: boolean) => void;
+  setMapOpen: (open: boolean) => void;
   setIn3DTableMode: (inMode: boolean) => void;
   setUiPopupOpen: (open: boolean) => void;
   closeAllOverlays: () => void;
@@ -311,6 +320,8 @@ export interface GameStoreState {
   toggleSoundMuted: () => void;
   setMusicMuted: (muted: boolean) => void;
   toggleMusicMuted: () => void;
+  setThemeMusicMuted: (muted: boolean) => void;
+  toggleThemeMusicMuted: () => void;
   setMasterVolume: (volume: number) => void;
   setFps: (fps: number) => void;
 
@@ -350,13 +361,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   inventory: createDefaultInventory(),
   hotbar: [...DEFAULT_HOTBAR],
-  activeHotbarSlot: 0,
+  activeHotbarSlot: null,
   inventoryOpen: false,
 
   avatarModalOpen: false,
   settingsOpen: false,
   directorOpen: false,
   isDjPanelOpen: false,
+  mapOpen: false,
   in3DTableMode: false,
   uiPopupOpen: false,
 
@@ -385,6 +397,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   touchControlsMode: initialProfile.touchControlsMode ?? 'auto',
   soundMuted: initialProfile.soundMuted ?? false,
   musicMuted: initialProfile.musicMuted ?? false,
+  themeMusicMuted: initialProfile.themeMusicMuted ?? false,
   masterVolume: initialProfile.masterVolume ?? 0.72,
   fps: 60,
 
@@ -431,6 +444,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       masterVolume: s.masterVolume,
       soundMuted: s.soundMuted,
       musicMuted: s.musicMuted,
+      themeMusicMuted: s.themeMusicMuted,
       touchControlsMode: s.touchControlsMode,
     });
   },
@@ -536,6 +550,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
   setActiveHotbarSlot: (slotIndex) => {
+    if (slotIndex === null) {
+      set({ activeHotbarSlot: null });
+      return;
+    }
     if (slotIndex < 0 || slotIndex >= HOTBAR_SIZE) return;
     set({ activeHotbarSlot: slotIndex });
   },
@@ -545,6 +563,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setDirectorOpen: (directorOpen) => set({ directorOpen }),
   setIsDjPanelOpen: (isDjPanelOpen) => set({ isDjPanelOpen }),
+  setMapOpen: (mapOpen) => set({ mapOpen }),
   setIn3DTableMode: (in3DTableMode) => set({ in3DTableMode }),
   setUiPopupOpen: (uiPopupOpen) => set({ uiPopupOpen }),
   closeAllOverlays: () =>
@@ -554,6 +573,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       settingsOpen: false,
       directorOpen: false,
       isDjPanelOpen: false,
+      mapOpen: false,
       activeGameModal: null,
     }),
 
@@ -616,6 +636,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const next = !get().musicMuted;
     set({ musicMuted: next });
     actionCallbacks.onSetMusicMuted?.(next);
+    get().persistProfile();
+  },
+  setThemeMusicMuted: (themeMusicMuted) => {
+    set({ themeMusicMuted });
+    get().persistProfile();
+  },
+  toggleThemeMusicMuted: () => {
+    set((s) => ({ themeMusicMuted: !s.themeMusicMuted }));
     get().persistProfile();
   },
   setMasterVolume: (masterVolume) => {

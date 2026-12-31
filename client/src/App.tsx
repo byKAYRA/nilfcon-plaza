@@ -158,6 +158,7 @@ export const App: React.FC = () => {
       onLeavePlaza: () => orch.leavePlaza(),
       onSendChat: (text, megaphone) => orch.sendChat(text, megaphone),
       onUseItem: (itemId) => orch.useItem(itemId),
+      onUnequipItem: () => orch.unequipItem(),
       onUpdateAvatar: (avatar, n) => orch.updateAvatar(avatar, n),
       onSetCameraMode: (mode) => orch.setCameraMode(mode),
       onSelectTripod: (id) => orch.selectTripod(id),
@@ -177,6 +178,8 @@ export const App: React.FC = () => {
       onSetMusicMuted: (m) => orch.setMusicMuted(m),
       onOpen3DDjDeck: () => orch.open3DDjDeck(),
       onOpenDjPanel: () => orch.openDjPanelUI(),
+      onCloseDjPanel: () => orch.closeDjPanelKeepBooth(),
+      onLeaveDjBooth: () => orch.leaveDjBooth(),
       onDjClaim: () => orch.djClaim(),
       onDjRelease: () => orch.djRelease(),
       onDjTakeover: () => orch.requestDjTakeover(),
@@ -188,6 +191,7 @@ export const App: React.FC = () => {
       onMobileLook: (dx, dy) => orch.applyMobileLook(dx, dy),
       onMobileJump: () => orch.triggerJump(),
       onOpenVenueModal: (venue) => orch.openVenue(venue),
+      getLocalPlayerPose: () => orch.getLocalPlayerPose(),
     });
 
     return () => {
@@ -344,7 +348,14 @@ export const App: React.FC = () => {
               </button>
             </>
           )}
-          <button className="nc-btn nc-btn-sm nc-btn-ghost" onClick={() => orchestratorRef.current?.leaveActiveMode()}>
+          <button
+            className="nc-btn nc-btn-sm nc-btn-ghost"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              orchestratorRef.current?.leaveActiveMode();
+            }}
+          >
             Kalk [ESC]
           </button>
         </div>

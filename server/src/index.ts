@@ -679,14 +679,14 @@ const snapshotTimer = setInterval(() => {
   });
 }, SNAPSHOT_INTERVAL_MS);
 
-// 30 Hz authoritative real-time game physics & rules tick
+// 60 Hz authoritative real-time game physics & rules tick (silky-smooth Air Hockey / Foosball / Snowball)
 let lastGameTickMs = Date.now();
 const gameTickTimer = setInterval(() => {
   const nowMs = Date.now();
   const dtSec = Math.min(0.1, Math.max(0.001, (nowMs - lastGameTickMs) / 1000));
   lastGameTickMs = nowMs;
   gameRegistry.tick(dtSec, nowMs, gameCallbacks);
-}, 33);
+}, 16);
 
 // 250ms authoritative clock check: midnight broadcast ONCE + 90s disconnect expiry
 const clockCheckTimer = setInterval(() => {

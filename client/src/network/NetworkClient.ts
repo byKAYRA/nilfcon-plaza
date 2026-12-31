@@ -194,7 +194,7 @@ export class NetworkClient {
   updateRemoteSnapshots(players: PlayerState[]): void {
     const aliveIds = new Set<string>();
     for (const p of players) {
-      if (p.id === this.playerId) continue;
+      if (p.id === this.playerId || p.connected === false) continue;
       aliveIds.add(p.id);
       this.remoteTargets.set(p.id, p);
       if (!this.remoteRendered.has(p.id)) {
@@ -393,7 +393,7 @@ export class NetworkClient {
       this.setStatus('auth_error');
     } else if (msg.type === 'players_snapshot') {
       this.updateRemoteSnapshots(msg.players);
-    } else if (msg.type === 'player_left' && !msg.temporary) {
+    } else if (msg.type === 'player_left') {
       this.remoteTargets.delete(msg.playerId);
       this.remoteRendered.delete(msg.playerId);
     }

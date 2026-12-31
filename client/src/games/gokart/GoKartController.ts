@@ -8,6 +8,8 @@ export const GOKART_LIVERY_COLORS: readonly string[] = [
   '#3A5A78', // Boğaz Çeliği
   '#9C4A2F', // Bakır Kestane
   '#F4EFE6', // Kış Fildişi
+  '#6B3FA0', // Gece Moru
+  '#2A9D8F', // Kış Turkuazı
 ];
 
 export const GOKART_TOTAL_LAPS = 3;
@@ -1430,10 +1432,13 @@ export class GoKartController {
     }
   }
 
+  private readonly tmpVec3 = new THREE.Vector3();
+  private readonly hudPosScratch = new THREE.Vector3();
+
   private spawnDriveParticles(dt: number): void {
     if (this.phase !== 'racing') return;
     this.particleSpawnAccum += dt;
-    if (this.particleSpawnAccum < 0.032) return;
+    if (this.particleSpawnAccum < 0.04) return;
     this.particleSpawnAccum = 0;
 
     const sinY = Math.sin(this.yaw);
@@ -1454,7 +1459,8 @@ export class GoKartController {
           -cosY * 2.4 + (Math.random() - 0.5) * 2.2
         );
         this.spawnParticle('spark', this.tmpVec, this.tmpVec2, 0.28, 0.6, 0.1);
-        this.spawnParticle('snow', this.tmpVec, this.tmpVec2.clone().multiplyScalar(0.5), 0.45, 0.9, 2.2);
+        this.tmpVec3.copy(this.tmpVec2).multiplyScalar(0.5);
+        this.spawnParticle('snow', this.tmpVec, this.tmpVec3, 0.45, 0.9, 2.2);
       }
     } else if (this.isTouchingCurb && Math.abs(this.speed) > 5) {
       this.tmpVec.set(
@@ -1567,9 +1573,11 @@ export class GoKartController {
       this.camLook.copy(this.tmpVec2);
       this.camInitialized = true;
     } else {
-      const smooth = Math.min(1, dt * (this.phase === 'racing' ? 7.5 : 4.2));
-      this.camPos.lerp(this.tmpVec, smooth);
-      this.camLook.lerp(this.tmpVec2, smooth);
+      // Frame-rate-independent exponential damping eliminates high-speed camera rubber-band stutter!
+      const posSmooth = 1 - Math.exp(-(this.phase === 'racing' ? 14.0 : 5.5) * dt);
+      const lookSmooth = 1 - Math.exp(-(this.phase === 'racing' ? 18.0 : 6.5) * dt);
+      this.camPos.lerp(this.tmpVec, posSmooth);
+      this.camLook.lerp(this.tmpVec2, lookSmooth);
     }
 
     const shakeX = this.camShake > 0 ? (Math.random() - 0.5) * this.camShake : 0;
@@ -1577,17 +1585,18 @@ export class GoKartController {
     camera.position.set(this.camPos.x + shakeX, this.camPos.y + shakeY, this.camPos.z);
     camera.lookAt(this.camLook);
 
-    const targetFov = this.isBoosting ? 68 : 56 + clamp(Math.abs(this.speed) / 26, 0, 1) * 6;
-    if (Math.abs(camera.fov - targetFov) > 0.08) {
-      camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6));
+    const targetFov = this.isBoosting ? 67 : 56 + clamp(Math.abs(this.speed) / 26, 0, 1) * 5.5;
+    if (Math.abs(camera.fov - targetFov) > 0.22) {
+      camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-7 * dt));
       camera.updateProjectionMatrix();
     }
   }
 
   public getHudSnapshot(): GoKartHudSnapshot {
+    this.hudPosScratch.copy(this.pos);
     return {
       speedKmh: Math.round(Math.abs(this.speed) * SPEED_DISPLAY_SCALE),
-      nitro: this.nitro,
+      nitro: Math.round(this.nitro),
       isDrifting: this.isDrifting,
       isBoosting: this.isBoosting,
       wrongWay: this.wrongWay,
@@ -1595,7 +1604,7 @@ export class GoKartController {
       lap: this.lap,
       nextCheckpoint: this.nextCheckpoint,
       progress: this.progress,
-      position: this.pos.clone(),
+      position: this.hudPosScratch,
       rotationY: this.yaw,
       isTouchingCurb: this.isTouchingCurb,
     };

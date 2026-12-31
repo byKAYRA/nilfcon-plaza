@@ -23,7 +23,7 @@ export interface IGameModule {
   tick?(dtSec: number, nowMs: number): { tableId: string; playerIds: string[] }[];
 }
 
-export const GOKART_MAX_PLAYERS = 6;
+export const GOKART_MAX_PLAYERS = 8;
 export const GOKART_TOTAL_LAPS = 3;
 export const GOKART_CHECKPOINT_COUNT = 6;
 export const GOKART_SEAT_GRACE_MS = 90_000;
@@ -42,6 +42,8 @@ export const GOKART_LIVERY_COLORS: readonly string[] = [
   '#3A5A78', // Boğaz Çeliği
   '#9C4A2F', // Bakır Kestane
   '#F4EFE6', // Kış Fildişi
+  '#6B3FA0', // Gece Moru
+  '#2A9D8F', // Kış Turkuazı
 ];
 
 export type GoKartPhase = 'waiting' | 'countdown' | 'racing' | 'finished';

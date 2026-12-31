@@ -526,6 +526,12 @@ export class VenueArchitectures {
 
   public readonly parkedKarts: THREE.Group[] = [];
   public readonly parkedKartPositions: THREE.Vector3[] = [];
+  public readonly grandstandSeats: {
+    id: string;
+    label: string;
+    position: THREE.Vector3;
+    rotationY: number;
+  }[] = [];
   public readonly deckCenter = new THREE.Vector3(0, 1.12, -68.6);
   public gongPosition = new THREE.Vector3();
   public heavyBagPosition = new THREE.Vector3();
@@ -1322,9 +1328,10 @@ export class VenueArchitectures {
     roof.castShadow = true;
     g.add(roof);
 
-    const roofSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.95, 1.8, 4)), snowMat);
+    // Properly sloped snow blanket hugging the exact roof pitch (no flat horizontal overhang!)
+    const roofSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.86, 4.34, 4)), snowMat);
     roofSnow.scale.set(1.12, 1, 0.88);
-    roofSnow.position.set(0, 11.1, 0);
+    roofSnow.position.set(0, 9.91, 0);
     roofSnow.rotation.y = Math.PI / 4;
     g.add(roofSnow);
 
@@ -1403,7 +1410,7 @@ export class VenueArchitectures {
     g.add(chimCap);
     this.spawnSmokeCluster(g, new THREE.Vector3(-6.6, 11.65, -5.0), 6, '#F4EFE6', 1.45, 5.2);
 
-    // Crisp red-brass 3D sign above front doorway
+    // Crisp red-brass 3D sign mounted cleanly on the front veranda fascia (unobstructed by awning & cumba!)
     const sign = this.createSignBoard(
       'NİLFCON KAHVEHANESİ',
       'Okey · Tavla · Pişti · Batak',
@@ -1411,7 +1418,7 @@ export class VenueArchitectures {
       1.85,
       { bg: '#6E1F1B', bgBottom: '#3C100F', border: '#D4A259', titleColor: '#F4EFE6' }
     );
-    sign.position.set(0, 5.05, halfD + 1.55);
+    sign.position.set(0, 4.55, halfD + 2.98);
     g.add(sign);
 
     this.addWarmLight(g, '#FFBE6B', 3.4, 24, 0, 3.6, 1.5);
@@ -1981,21 +1988,34 @@ export class VenueArchitectures {
     pitWallCap.position.set(pitCenterX, 0.71, startPt.z + halfWidth + 0.48);
     g.add(pitWallCap);
 
-    // Painted pit stall divider lines
+    // Painted pit stall divider lines (8 pit boxes across the 50m pit lane)
     const stallLineGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.02, 4.6));
-    for (let s = 0; s < 5; s++) {
+    for (let s = 0; s < 9; s++) {
       const line = new THREE.Mesh(stallLineGeo, curbWhiteMat);
-      line.position.set(pitCenterX - 10.0 + s * 5.0, 0.11, pitLaneZ + 1.4);
+      line.position.set(pitCenterX - 18.0 + s * 4.5, 0.11, pitLaneZ + 1.3);
       g.add(line);
     }
 
-    // ─── 4 Detailed Parked 3D Go-Karts Right Beside the Pit Lane ────────────
-    const kartColors = ['#C24136', '#2D5447', '#D4A259', '#324A5F'];
+    // ─── 8 Detailed Parked 3D F1 Go-Karts Lined Along the Pit Lane ─────────
+    const kartColors = [
+      '#C24136', // NilfCon Kırmızısı
+      '#2D5447', // Çam Yeşili
+      '#D4A259', // Antik Pirinç
+      '#324A5F', // Boğaz Çeliği
+      '#9C4A2F', // Bakır Kestane
+      '#F4EFE6', // Kış Fildişi
+      '#6B3FA0', // Gece Moru
+      '#2A9D8F', // Kış Turkuazı
+    ];
     const pitKartSlots: readonly [number, number][] = [
-      [pitCenterX - 7.5, pitLaneZ + 1.4],
-      [pitCenterX - 2.5, pitLaneZ + 1.4],
-      [pitCenterX + 2.5, pitLaneZ + 1.4],
-      [pitCenterX + 7.5, pitLaneZ + 1.4],
+      [pitCenterX - 15.75, pitLaneZ + 1.3],
+      [pitCenterX - 11.25, pitLaneZ + 1.3],
+      [pitCenterX - 6.75, pitLaneZ + 1.3],
+      [pitCenterX - 2.25, pitLaneZ + 1.3],
+      [pitCenterX + 2.25, pitLaneZ + 1.3],
+      [pitCenterX + 6.75, pitLaneZ + 1.3],
+      [pitCenterX + 11.25, pitLaneZ + 1.3],
+      [pitCenterX + 15.75, pitLaneZ + 1.3],
     ];
     pitKartSlots.forEach(([kx, kz], kIdx) => {
       const pos = new THREE.Vector3(kx, 0.1, kz);
@@ -2109,6 +2129,19 @@ export class VenueArchitectures {
       backrest.position.set(0, ry + 0.46, rz - 0.28);
       freezeObj(backrest);
       grandstand.add(backrest);
+
+      // Register interactive spectator seats on rows 0, 1, 2 facing South (+Z) toward the main straight
+      if (row <= 2) {
+        const seatCols = row === 0 ? [-6.0, 0, 6.0] : row === 1 ? [-4.0, 4.0] : [0];
+        seatCols.forEach((lx, cIdx) => {
+          this.grandstandSeats.push({
+            id: `gp_tribune_r${row + 1}_c${cIdx + 1}`,
+            label: `GP Tribünü · Sıra ${row + 1}`,
+            position: new THREE.Vector3(gsX + lx, ry + 0.22, gsZ + rz),
+            rotationY: 0, // Face South (+Z) directly overlooking the main straight & start gantry
+          });
+        });
+      }
     }
 
     // Back wall windshield & steel framing
@@ -2473,9 +2506,9 @@ export class VenueArchitectures {
     cRoof.rotation.y = Math.PI / 4;
     cRoof.castShadow = true;
     chalet.add(cRoof);
-    const cSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(5.1, 0.95, 4)), snowMat);
+    const cSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(5.04, 2.22, 4)), snowMat);
     cSnow.scale.set(1.12, 1, 0.85);
-    cSnow.position.y = 4.9;
+    cSnow.position.y = 4.38;
     cSnow.rotation.y = Math.PI / 4;
     chalet.add(cSnow);
 
@@ -2499,14 +2532,22 @@ export class VenueArchitectures {
     this.pushIcicleLine(chIcicles, 3.9, 3.16, -2.7, 3.9, 3.16, 2.7, 8, 14);
     chalet.add(this.createIcicleInstancedMesh(chIcicles));
 
+    // Mount Buz Pisti sign cleanly forward outside the scaled/rotated chalet roof eave (eave reaches z ≈ 3.96m!)
     const sign = this.createSignBoard('NİLFCON BUZ PİSTİ', 'Paten Kiralama & Serbest Kayış', 5.8, 1.45, {
       bg: '#1C2128',
       bgBottom: '#14171C',
       border: '#D4A259',
       titleColor: '#F4EFE6',
     });
-    sign.position.set(0, 3.45, 2.45);
+    sign.position.set(0, 3.68, 4.28);
     chalet.add(sign);
+    const chSignBeamGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.16, 2.2));
+    for (const bx of [-2.4, 2.4]) {
+      const bm = new THREE.Mesh(chSignBeamGeo, darkWoodMat);
+      bm.position.set(bx, 3.68, 3.16);
+      freezeObj(bm);
+      chalet.add(bm);
+    }
 
     const bench = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.2, 0.14, 0.6)), darkWoodMat);
     bench.position.set(0, 0.48, 3.55);
@@ -3148,13 +3189,14 @@ export class VenueArchitectures {
       bulb.position.set(Math.cos(a) * 3.8, 2.7 + Math.sin(a) * 3.8, rz + 0.72);
       g.add(bulb);
     }
+    // Mount main Fairground sign cleanly ABOVE & IN FRONT of the entrance arch + light bulbs (arch top y=6.78, bulbs z=rz+0.72)
     const sign = this.createSignBoard('NİLFCON KIŞ PANAYIRI', 'Atış Poligonu & Halka Atma', 6.8, 1.5, {
       bg: '#6E1F1B',
       bgBottom: '#3C100F',
       border: '#D4A259',
       titleColor: '#F4EFE6',
     });
-    sign.position.set(0, 6.85, rz + 0.6);
+    sign.position.set(0, 7.52, rz + 1.15);
     g.add(sign);
 
     // Ornate brass plaque corner rosettes & crown surround on main fairground sign
@@ -3162,12 +3204,12 @@ export class VenueArchitectures {
     for (const rxOff of [-3.52, 3.52]) {
       for (const ryOff of [-0.84, 0.84]) {
         const ros = new THREE.Mesh(rosetteGeo, brassMat);
-        ros.position.set(rxOff, 6.85 + ryOff, rz + 0.68);
+        ros.position.set(rxOff, 7.52 + ryOff, rz + 1.23);
         freezeObj(ros);
         g.add(ros);
       }
       const sidePil = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 1.88, 0.22)), darkWoodMat);
-      sidePil.position.set(rxOff, 6.85, rz + 0.58);
+      sidePil.position.set(rxOff, 7.52, rz + 1.13);
       freezeObj(sidePil);
       g.add(sidePil);
     }
@@ -3218,7 +3260,7 @@ export class VenueArchitectures {
       width: 320,
       height: 80,
     });
-    scPlaque.position.set(0, 2.94, 0.85);
+    scPlaque.position.set(0, 2.86, 1.24);
     shooter.add(scPlaque);
     for (let t = -1; t <= 1; t++) {
       const target = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14)), redMat);
@@ -3481,20 +3523,20 @@ export class VenueArchitectures {
     freezeObj(kick);
     g.add(kick);
 
-    // Steeply pitched overhanging chalet slate roof with thick snow cap
+    // Steeply pitched overhanging chalet slate roof with properly sloped snow blanket
     const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.8, 4.5, 4)), slateMat);
     roof.scale.set(1.12, 1, 0.88);
     roof.position.y = 6.9;
     roof.rotation.y = Math.PI / 4;
     roof.castShadow = true;
     g.add(roof);
-    const roofSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(14.0, 1.85, 4)), snowMat);
+    const roofSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.86, 4.44, 4)), snowMat);
     roofSnow.scale.set(1.12, 1, 0.88);
-    roofSnow.position.y = 8.22;
+    roofSnow.position.y = 7.01;
     roofSnow.rotation.y = Math.PI / 4;
     g.add(roofSnow);
 
-    // Marquee sign above awning (Editorial Craft emerald + brass!) with ornate brass plaque framing
+    // Marquee sign mounted cleanly forward outside the scaled/rotated chalet roof eave (eave reaches z ≈ 10.2m!)
     const sign = this.createSignBoard('NİLFCON ARCADE SALONU', 'Langırt & Hava Hokeyi', 7.4, 1.65, {
       bg: '#2D5447',
       bgBottom: '#14171C',
@@ -3502,22 +3544,28 @@ export class VenueArchitectures {
       titleColor: '#F4EFE6',
       subtitleColor: '#D4A259',
     });
-    sign.position.set(0, 5.25, halfD + 1.35);
+    sign.position.set(0, 5.25, halfD + 3.65);
     g.add(sign);
 
-    // Ornate brass corner rosettes & dark timber framing pilasters around Arcade marquee
+    // Ornate brass corner rosettes, framing pilasters & horizontal timber mounting beams back to facade
     const aRosGeo = this.trackGeo(new THREE.SphereGeometry(0.14, 8, 6));
+    const aMountBeamGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.18, 2.2));
     for (const sx of [-3.84, 3.84]) {
       for (const sy of [-0.92, 0.92]) {
         const ros = new THREE.Mesh(aRosGeo, brassMat);
-        ros.position.set(sx, 5.25 + sy, halfD + 1.44);
+        ros.position.set(sx, 5.25 + sy, halfD + 3.74);
         freezeObj(ros);
         g.add(ros);
       }
       const pil = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.2, 2.02, 0.24)), darkWoodMat);
-      pil.position.set(sx, 5.25, halfD + 1.32);
+      pil.position.set(sx, 5.25, halfD + 3.62);
       freezeObj(pil);
       g.add(pil);
+
+      const mountBeam = new THREE.Mesh(aMountBeamGeo, darkWoodMat);
+      mountBeam.position.set(sx, 5.25, halfD + 2.52);
+      freezeObj(mountBeam);
+      g.add(mountBeam);
     }
 
     for (const lx of [-2.95, 2.95]) {
@@ -4113,6 +4161,7 @@ export class VenueArchitectures {
     this.rinkBulbInsts.length = 0;
     this.parkedKarts.length = 0;
     this.parkedKartPositions.length = 0;
+    this.grandstandSeats.length = 0;
     this.djSignCanvas = null;
     this.djSignTexture = null;
     this.sharedIcicleMat = null;

@@ -62,7 +62,8 @@ export const AH_PRACTICE_WALL_Y = 128;
 export const AH_TARGET_HALF_W = 86;
 
 const AH_MAX_PUCK_SPEED = 1420;
-const AH_MAX_MALLET_SPEED = 1480;
+const AH_MAX_MALLET_SPEED = 2100;
+const AH_SUBSTEPS = 4; // 4×240Hz continuous swept sub-steps -> zero puck-through-mallet tunneling!
 const AH_FRICTION_PER_SEC = 0.22; // gentle air-cushion drag (exp decay)
 const AH_WALL_RESTITUTION = 0.9;
 const AH_PADDLE_RESTITUTION = 0.96;
@@ -522,10 +523,10 @@ export class ArcadeServer implements IGameModule {
         if (table.mode === 'solo_practice' || table.status === 'waiting') {
           this.startAirHockeyMatch(table, 'pvp');
         }
-      } else {
-        if (table.mode === 'pvp' && table.status === 'playing') {
-          table.status = 'waiting';
-          table.puck = { x: AH_WIDTH / 2, y: AH_HEIGHT / 2, vx: 0, vy: 0 };
+      } else if (table.seats.length === 1) {
+        // Automatically launch solo_practice for a lone player so the puck & mallet work immediately!
+        if (table.status === 'waiting' || table.mode === 'pvp') {
+          this.startAirHockeyMatch(table, 'solo_practice');
         }
       }
       return;
@@ -537,6 +538,11 @@ export class ArcadeServer implements IGameModule {
     if (hasTeam0 && hasTeam1) {
       if (table.mode === 'solo_practice' || table.status === 'waiting') {
         this.startFoosballMatch(table, 'pvp');
+      }
+    } else if (table.seats.length === 1) {
+      // Automatically launch solo_practice for a lone player so the ball & rods work immediately!
+      if (table.status === 'waiting' || table.mode === 'pvp') {
+        this.startFoosballMatch(table, 'solo_practice');
       }
     } else if (table.mode === 'pvp' && table.status === 'playing') {
       table.status = 'waiting';
@@ -1023,45 +1029,36 @@ export class ArcadeServer implements IGameModule {
       table.puck.vy = 0;
     }
 
-    // Smoothly track paddles to their targets with strict player-half clamping & deadzone
     const activePaddleCount = table.mode === 'solo_practice' ? 1 : 2;
     const minPX = AH_MALLET_RADIUS + 4;
     const maxPX = AH_WIDTH - AH_MALLET_RADIUS - 4;
-    for (let i = 0; i < activePaddleCount; i++) {
-      const p = table.paddles[i];
-      const minPY = i === 0 ? AH_HEIGHT / 2 + AH_MALLET_RADIUS : AH_MALLET_RADIUS + 4;
-      const maxPY = i === 0 ? AH_HEIGHT - AH_MALLET_RADIUS - 4 : AH_HEIGHT / 2 - AH_MALLET_RADIUS;
-
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
-        p.x = AH_WIDTH / 2;
-        p.y = i === 0 ? AH_HEIGHT - 120 : 120;
-        p.vx = 0;
-        p.vy = 0;
-      }
-      p.targetX = clamp(p.targetX, minPX, maxPX);
-      p.targetY = clamp(p.targetY, minPY, maxPY);
-
-      const dx = p.targetX - p.x;
-      const dy = p.targetY - p.y;
-      const dist = Math.hypot(dx, dy);
-      const maxStep = AH_MAX_MALLET_SPEED * dt;
-      if (dist > 0.65) {
-        const move = Math.min(dist, maxStep);
-        const nx = (dx / dist) * move;
-        const ny = (dy / dist) * move;
-        p.vx = clamp(nx / dt, -AH_MAX_MALLET_SPEED, AH_MAX_MALLET_SPEED);
-        p.vy = clamp(ny / dt, -AH_MAX_MALLET_SPEED, AH_MAX_MALLET_SPEED);
-        p.x = clamp(p.x + nx, minPX, maxPX);
-        p.y = clamp(p.y + ny, minPY, maxPY);
-      } else {
-        p.x = p.targetX;
-        p.y = p.targetY;
-        p.vx = 0;
-        p.vy = 0;
-      }
-    }
+    const goalMinX = (AH_WIDTH - AH_GOAL_WIDTH) / 2;
+    const goalMaxX = (AH_WIDTH + AH_GOAL_WIDTH) / 2;
+    const minDist = r + AH_MALLET_RADIUS;
 
     if (table.goalPauseSec > 0) {
+      // Still track paddles smoothly during goal pause
+      for (let i = 0; i < activePaddleCount; i++) {
+        const p = table.paddles[i];
+        const minPY = i === 0 ? AH_HEIGHT / 2 + AH_MALLET_RADIUS : AH_MALLET_RADIUS + 4;
+        const maxPY = i === 0 ? AH_HEIGHT - AH_MALLET_RADIUS - 4 : AH_HEIGHT / 2 - AH_MALLET_RADIUS;
+        p.targetX = clamp(p.targetX, minPX, maxPX);
+        p.targetY = clamp(p.targetY, minPY, maxPY);
+        const dx = p.targetX - p.x;
+        const dy = p.targetY - p.y;
+        const dist = Math.hypot(dx, dy);
+        const maxStep = AH_MAX_MALLET_SPEED * dt;
+        if (dist > 0.5) {
+          const move = Math.min(dist, maxStep);
+          p.x = clamp(p.x + (dx / dist) * move, minPX, maxPX);
+          p.y = clamp(p.y + (dy / dist) * move, minPY, maxPY);
+        } else {
+          p.x = p.targetX;
+          p.y = p.targetY;
+        }
+        p.vx = 0;
+        p.vy = 0;
+      }
       table.goalPauseSec = Math.max(0, table.goalPauseSec - dt);
       if (table.goalPauseSec === 0) {
         const concedeSeat =
@@ -1072,166 +1069,205 @@ export class ArcadeServer implements IGameModule {
     }
 
     const puck = table.puck;
-    puck.x += puck.vx * dt;
-    puck.y += puck.vy * dt;
+    const subDt = dt / AH_SUBSTEPS;
+    const subDrag = Math.exp(-AH_FRICTION_PER_SEC * subDt);
 
-    // Gentle air-table friction
-    const drag = Math.exp(-AH_FRICTION_PER_SEC * dt);
-    puck.vx *= drag;
-    puck.vy *= drag;
+    // 4 sub-steps (240 Hz effective continuous collision) so fast mallets & pucks NEVER tunnel!
+    for (let step = 0; step < AH_SUBSTEPS; step++) {
+      // Advance mallets toward target
+      for (let i = 0; i < activePaddleCount; i++) {
+        const p = table.paddles[i];
+        const minPY = i === 0 ? AH_HEIGHT / 2 + AH_MALLET_RADIUS : AH_MALLET_RADIUS + 4;
+        const maxPY = i === 0 ? AH_HEIGHT - AH_MALLET_RADIUS - 4 : AH_HEIGHT / 2 - AH_MALLET_RADIUS;
 
-    const goalMinX = (AH_WIDTH - AH_GOAL_WIDTH) / 2;
-    const goalMaxX = (AH_WIDTH + AH_GOAL_WIDTH) / 2;
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+          p.x = AH_WIDTH / 2;
+          p.y = i === 0 ? AH_HEIGHT - 120 : 120;
+          p.vx = 0;
+          p.vy = 0;
+        }
+        p.targetX = clamp(p.targetX, minPX, maxPX);
+        p.targetY = clamp(p.targetY, minPY, maxPY);
 
-    // Rounded corner kick-out bumpers so the puck never sticks in corners
-    const ahCorner = 48;
-    const minCornerY = table.mode === 'solo_practice' ? AH_PRACTICE_WALL_Y : 0;
-    if (puck.x < ahCorner && puck.y < minCornerY + ahCorner && puck.x + (puck.y - minCornerY) < ahCorner) {
-      puck.vx = Math.max(puck.vx, 120);
-      puck.vy = Math.max(puck.vy, 120);
-    } else if (puck.x > AH_WIDTH - ahCorner && puck.y < minCornerY + ahCorner && (AH_WIDTH - puck.x) + (puck.y - minCornerY) < ahCorner) {
-      puck.vx = Math.min(puck.vx, -120);
-      puck.vy = Math.max(puck.vy, 120);
-    } else if (puck.x < ahCorner && puck.y > AH_HEIGHT - ahCorner && puck.x + (AH_HEIGHT - puck.y) < ahCorner) {
-      puck.vx = Math.max(puck.vx, 120);
-      puck.vy = Math.min(puck.vy, -120);
-    } else if (puck.x > AH_WIDTH - ahCorner && puck.y > AH_HEIGHT - ahCorner && (AH_WIDTH - puck.x) + (AH_HEIGHT - puck.y) < ahCorner) {
-      puck.vx = Math.min(puck.vx, -120);
-      puck.vy = Math.min(puck.vy, -120);
-    }
+        const dx = p.targetX - p.x;
+        const dy = p.targetY - p.y;
+        const dist = Math.hypot(dx, dy);
+        const maxStep = AH_MAX_MALLET_SPEED * subDt;
+        if (dist > 0.35) {
+          const move = Math.min(dist, maxStep);
+          const nx = (dx / dist) * move;
+          const ny = (dy / dist) * move;
+          p.vx = clamp(nx / subDt, -AH_MAX_MALLET_SPEED, AH_MAX_MALLET_SPEED);
+          p.vy = clamp(ny / subDt, -AH_MAX_MALLET_SPEED, AH_MAX_MALLET_SPEED);
+          p.x = clamp(p.x + nx, minPX, maxPX);
+          p.y = clamp(p.y + ny, minPY, maxPY);
+        } else {
+          p.x = p.targetX;
+          p.y = p.targetY;
+          p.vx *= 0.5;
+          p.vy *= 0.5;
+        }
+      }
 
-    // Side walls
-    if (puck.x - r < 0) {
-      puck.x = r;
-      puck.vx = Math.abs(puck.vx) * AH_WALL_RESTITUTION;
-      this.emitEvent(table, 'wall', Math.hypot(puck.vx, puck.vy) / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
-    } else if (puck.x + r > AH_WIDTH) {
-      puck.x = AH_WIDTH - r;
-      puck.vx = -Math.abs(puck.vx) * AH_WALL_RESTITUTION;
-      this.emitEvent(table, 'wall', Math.hypot(puck.vx, puck.vy) / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
-    }
+      // Advance puck
+      puck.x += puck.vx * subDt;
+      puck.y += puck.vy * subDt;
+      puck.vx *= subDrag;
+      puck.vy *= subDrag;
 
-    // Top boundary: Rebound Practice Wall in solo mode, or Goal 0 scoring wall in PvP
-    if (table.mode === 'solo_practice') {
-      if (puck.y - r < AH_PRACTICE_WALL_Y) {
-        puck.y = AH_PRACTICE_WALL_Y + r;
-        const incomingSpeed = Math.abs(puck.vy);
-        puck.vy = Math.max(260, incomingSpeed * 0.96);
-        const isTargetHit = Math.abs(puck.x - AH_WIDTH / 2) <= AH_TARGET_HALF_W;
-        if (isTargetHit) {
-          table.scores[0] += 1;
-          table.practiceHits += 1;
-          table.practiceStreak += 1;
-          if (table.practiceStreak > table.practiceBestStreak) {
-            table.practiceBestStreak = table.practiceStreak;
+      // Paddle collisions with solid separation & momentum transfer
+      for (let i = 0; i < activePaddleCount; i++) {
+        const p = table.paddles[i];
+        const dx = puck.x - p.x;
+        const dy = puck.y - p.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < minDist) {
+          const nx = dist > 0.0001 ? dx / dist : 0;
+          const ny = dist > 0.0001 ? dy / dist : i === 0 ? -1 : 1;
+
+          // Push puck cleanly outside mallet radius
+          const overlap = minDist - dist;
+          puck.x += nx * (overlap + 0.75);
+          puck.y += ny * (overlap + 0.75);
+
+          // Relative velocity along contact normal
+          const rvx = puck.vx - p.vx;
+          const rvy = puck.vy - p.vy;
+          const relNormal = rvx * nx + rvy * ny;
+
+          if (relNormal < 0) {
+            const impulse = -(1 + AH_PADDLE_RESTITUTION) * relNormal;
+            puck.vx += impulse * nx + p.vx * 0.22;
+            puck.vy += impulse * ny + p.vy * 0.22;
+          } else {
+            const pushSpeed = Math.max(240, Math.hypot(p.vx, p.vy) * 0.85);
+            puck.vx += nx * pushSpeed * 0.35;
+            puck.vy += ny * pushSpeed * 0.35;
           }
-          puck.vx += randomSignedFloat(20, 75);
-          this.emitEvent(table, 'practice_target', 0.95, { seat: 0, x: puck.x, y: AH_PRACTICE_WALL_Y });
-        } else {
-          table.practiceHits += 1;
-          this.emitEvent(table, 'wall', incomingSpeed / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
+
+          // Ensure crisp minimum separation velocity away from mallet
+          const outNormal = (puck.vx - p.vx) * nx + (puck.vy - p.vy) * ny;
+          if (outNormal < 120) {
+            puck.vx += nx * (120 - outNormal);
+            puck.vy += ny * (120 - outNormal);
+          }
+
+          const hitSpeed = Math.hypot(puck.vx, puck.vy);
+          this.emitEvent(table, 'hit', hitSpeed / AH_MAX_PUCK_SPEED, { seat: i, x: puck.x, y: puck.y });
         }
       }
-    } else if (puck.y - r < 0) {
-      if (puck.x > goalMinX + r * 0.25 && puck.x < goalMaxX - r * 0.25) {
-        // Seat 0 scored into top goal!
-        this.scoreAirHockeyGoal(table, 0);
-        return;
-      }
-      puck.y = r;
-      puck.vy = Math.abs(puck.vy) * AH_WALL_RESTITUTION;
-      this.emitEvent(table, 'wall', Math.hypot(puck.vx, puck.vy) / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
-    }
 
-    // Bottom boundary: Seat 0 goal
-    if (puck.y + r > AH_HEIGHT) {
-      if (puck.x > goalMinX + r * 0.25 && puck.x < goalMaxX - r * 0.25) {
-        if (table.mode === 'solo_practice') {
-          table.practiceStreak = 0;
-          table.lastScorerSeat = 1;
-          table.goalPauseSec = 0.85;
-          puck.x = AH_WIDTH / 2;
-          puck.y = AH_HEIGHT * 0.5;
-          puck.vx = 0;
-          puck.vy = 0;
-          this.emitEvent(table, 'wall', 0.5, { x: AH_WIDTH / 2, y: AH_HEIGHT });
-        } else {
-          this.scoreAirHockeyGoal(table, 1);
+      // Rounded corner kick-out bumpers so the puck never sticks in corners
+      const ahCorner = 48;
+      const minCornerY = table.mode === 'solo_practice' ? AH_PRACTICE_WALL_Y : 0;
+      if (puck.x < ahCorner && puck.y < minCornerY + ahCorner && puck.x + (puck.y - minCornerY) < ahCorner) {
+        puck.vx = Math.max(puck.vx, 120);
+        puck.vy = Math.max(puck.vy, 120);
+      } else if (puck.x > AH_WIDTH - ahCorner && puck.y < minCornerY + ahCorner && (AH_WIDTH - puck.x) + (puck.y - minCornerY) < ahCorner) {
+        puck.vx = Math.min(puck.vx, -120);
+        puck.vy = Math.max(puck.vy, 120);
+      } else if (puck.x < ahCorner && puck.y > AH_HEIGHT - ahCorner && puck.x + (AH_HEIGHT - puck.y) < ahCorner) {
+        puck.vx = Math.max(puck.vx, 120);
+        puck.vy = Math.min(puck.vy, -120);
+      } else if (puck.x > AH_WIDTH - ahCorner && puck.y > AH_HEIGHT - ahCorner && (AH_WIDTH - puck.x) + (AH_HEIGHT - puck.y) < ahCorner) {
+        puck.vx = Math.min(puck.vx, -120);
+        puck.vy = Math.min(puck.vy, -120);
+      }
+
+      // Side walls
+      if (puck.x - r < 0) {
+        puck.x = r;
+        puck.vx = Math.abs(puck.vx) * AH_WALL_RESTITUTION;
+        this.emitEvent(table, 'wall', Math.hypot(puck.vx, puck.vy) / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
+      } else if (puck.x + r > AH_WIDTH) {
+        puck.x = AH_WIDTH - r;
+        puck.vx = -Math.abs(puck.vx) * AH_WALL_RESTITUTION;
+        this.emitEvent(table, 'wall', Math.hypot(puck.vx, puck.vy) / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
+      }
+
+      // Top boundary: Rebound Practice Wall in solo mode, or Goal 0 scoring wall in PvP
+      if (table.mode === 'solo_practice') {
+        if (puck.y - r < AH_PRACTICE_WALL_Y) {
+          puck.y = AH_PRACTICE_WALL_Y + r;
+          const incomingSpeed = Math.abs(puck.vy);
+          puck.vy = Math.max(260, incomingSpeed * 0.96);
+          const isTargetHit = Math.abs(puck.x - AH_WIDTH / 2) <= AH_TARGET_HALF_W;
+          if (isTargetHit) {
+            table.scores[0] += 1;
+            table.practiceHits += 1;
+            table.practiceStreak += 1;
+            if (table.practiceStreak > table.practiceBestStreak) {
+              table.practiceBestStreak = table.practiceStreak;
+            }
+            puck.vx += randomSignedFloat(20, 75);
+            this.emitEvent(table, 'practice_target', 0.95, { seat: 0, x: puck.x, y: AH_PRACTICE_WALL_Y });
+          } else {
+            table.practiceHits += 1;
+            this.emitEvent(table, 'wall', incomingSpeed / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
+          }
         }
-        return;
-      }
-      puck.y = AH_HEIGHT - r;
-      puck.vy = -Math.abs(puck.vy) * AH_WALL_RESTITUTION;
-      this.emitEvent(table, 'wall', Math.hypot(puck.vx, puck.vy) / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
-    }
-
-    // Paddle collisions with momentum transfer
-    for (let i = 0; i < activePaddleCount; i++) {
-      const p = table.paddles[i];
-      const dx = puck.x - p.x;
-      const dy = puck.y - p.y;
-      const dist = Math.hypot(dx, dy);
-      const minDist = r + AH_MALLET_RADIUS;
-
-      if (dist < minDist) {
-        const nx = dist > 0.0001 ? dx / dist : 0;
-        const ny = dist > 0.0001 ? dy / dist : i === 0 ? -1 : 1;
-
-        // Separate puck from mallet
-        const overlap = minDist - dist;
-        puck.x += nx * (overlap + 0.5);
-        puck.y += ny * (overlap + 0.5);
-
-        // Relative velocity along normal
-        const rvx = puck.vx - p.vx;
-        const rvy = puck.vy - p.vy;
-        const relNormal = rvx * nx + rvy * ny;
-
-        if (relNormal < 0) {
-          const impulse = -(1 + AH_PADDLE_RESTITUTION) * relNormal;
-          puck.vx += impulse * nx;
-          puck.vy += impulse * ny;
-          // Extra crisp mallet swing feel
-          puck.vx += p.vx * 0.24;
-          puck.vy += p.vy * 0.24;
-        } else {
-          const pushSpeed = Math.max(220, Math.hypot(p.vx, p.vy) * 0.85);
-          puck.vx += nx * pushSpeed * 0.3;
-          puck.vy += ny * pushSpeed * 0.3;
+      } else if (puck.y - r < 0) {
+        if (puck.x > goalMinX + r * 0.25 && puck.x < goalMaxX - r * 0.25) {
+          this.scoreAirHockeyGoal(table, 0);
+          return;
         }
+        puck.y = r;
+        puck.vy = Math.abs(puck.vy) * AH_WALL_RESTITUTION;
+        this.emitEvent(table, 'wall', Math.hypot(puck.vx, puck.vy) / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
+      }
 
-        const hitSpeed = Math.hypot(puck.vx, puck.vy);
-        this.emitEvent(table, 'hit', hitSpeed / AH_MAX_PUCK_SPEED, { seat: i, x: puck.x, y: puck.y });
+      // Bottom boundary: Seat 0 goal
+      if (puck.y + r > AH_HEIGHT) {
+        if (puck.x > goalMinX + r * 0.25 && puck.x < goalMaxX - r * 0.25) {
+          if (table.mode === 'solo_practice') {
+            table.practiceStreak = 0;
+            table.lastScorerSeat = 1;
+            table.goalPauseSec = 0.85;
+            puck.x = AH_WIDTH / 2;
+            puck.y = AH_HEIGHT * 0.5;
+            puck.vx = 0;
+            puck.vy = 0;
+            this.emitEvent(table, 'wall', 0.5, { x: AH_WIDTH / 2, y: AH_HEIGHT });
+          } else {
+            this.scoreAirHockeyGoal(table, 1);
+          }
+          return;
+        }
+        puck.y = AH_HEIGHT - r;
+        puck.vy = -Math.abs(puck.vy) * AH_WALL_RESTITUTION;
+        this.emitEvent(table, 'wall', Math.hypot(puck.vx, puck.vy) / AH_MAX_PUCK_SPEED, { x: puck.x, y: puck.y });
+      }
+
+      // Re-clamp puck strictly inside walls and resolve any wall-mallet pinch cleanly
+      if (puck.x < r) {
+        puck.x = r;
+        if (puck.vx < 0) puck.vx = Math.abs(puck.vx) * 0.7;
+      } else if (puck.x > AH_WIDTH - r) {
+        puck.x = AH_WIDTH - r;
+        if (puck.vx > 0) puck.vx = -Math.abs(puck.vx) * 0.7;
+      }
+      const minYBound = table.mode === 'solo_practice' ? AH_PRACTICE_WALL_Y + r : r;
+      const inGoalX = puck.x > goalMinX + r * 0.25 && puck.x < goalMaxX - r * 0.25;
+      if (!inGoalX) {
+        puck.y = clamp(puck.y, minYBound, AH_HEIGHT - r);
+      }
+
+      // Clamp max puck speed per sub-step
+      const stepSpeed = Math.hypot(puck.vx, puck.vy);
+      if (stepSpeed > AH_MAX_PUCK_SPEED) {
+        const scale = AH_MAX_PUCK_SPEED / stepSpeed;
+        puck.vx *= scale;
+        puck.vy *= scale;
       }
     }
 
-    // Re-clamp puck strictly inside side walls so mallet overlap can never push puck out of bounds
-    if (puck.x < r) {
-      puck.x = r;
-      if (puck.vx < 0) puck.vx = Math.abs(puck.vx) * 0.7;
-    } else if (puck.x > AH_WIDTH - r) {
-      puck.x = AH_WIDTH - r;
-      if (puck.vx > 0) puck.vx = -Math.abs(puck.vx) * 0.7;
-    }
-    const minYBound = table.mode === 'solo_practice' ? AH_PRACTICE_WALL_Y + r : r;
-    const inGoalX = puck.x > goalMinX + r * 0.25 && puck.x < goalMaxX - r * 0.25;
-    if (!inGoalX) {
-      puck.y = clamp(puck.y, minYBound, AH_HEIGHT - r);
-    }
-
-    // Clamp max puck speed & guard NaN
+    // Guard NaN & anti-stuck gentle nudge
     if (!Number.isFinite(puck.vx) || !Number.isFinite(puck.vy)) {
       puck.vx = 0;
       puck.vy = 0;
     }
     const speed = Math.hypot(puck.vx, puck.vy);
-    if (speed > AH_MAX_PUCK_SPEED) {
-      const scale = AH_MAX_PUCK_SPEED / speed;
-      puck.vx *= scale;
-      puck.vy *= scale;
-    }
-
-    // Anti-stuck gentle nudge if puck sits nearly still
     if (speed < 18) {
       table.stuckTimerSec += dt;
       if (table.stuckTimerSec > 2.4) {
