@@ -214,6 +214,10 @@ export class WorldOrchestrator {
   private lastFrameMs = 0;
   private elapsedTime = 0;
   private netSendTimer = 0;
+  private lastNetIdleSendTime = 0;
+  private lastSentPos = new THREE.Vector3(999, 999, 999);
+  private lastSentRotY = 999;
+  private lastSentAnim: AnimationState = 'idle';
   private uiSyncTimer = 0;
   private stepSoundTimer = 0;
   private lightCullTimer = 0;
@@ -3122,18 +3126,29 @@ export class WorldOrchestrator {
     this.pets.update(dt, this.elapsedTime, { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z });
 
     this.netSendTimer += dt;
-    if (this.netSendTimer >= 0.05) {
+    if (this.netSendTimer >= 0.066) {
       this.netSendTimer = 0;
-      this.network.send({
-        type: 'player_move',
-        position: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
-        rotationY: this.playerRotY,
-        velocity: { x: this.playerVel.x, y: this.playerVel.y, z: this.playerVel.z },
-        animState: this.animState,
-        equippedItemId:
-          store.activeHotbarSlot !== null ? (store.hotbar[store.activeHotbarSlot] ?? null) : null,
-        onScooter: Boolean(this.activeScooterId),
-      });
+      const moved =
+        this.playerPos.distanceToSquared(this.lastSentPos) > 0.0004 ||
+        Math.abs(this.playerRotY - this.lastSentRotY) > 0.01 ||
+        this.animState !== this.lastSentAnim ||
+        this.elapsedTime - this.lastNetIdleSendTime >= 0.5;
+      if (moved) {
+        this.lastSentPos.copy(this.playerPos);
+        this.lastSentRotY = this.playerRotY;
+        this.lastSentAnim = this.animState;
+        this.lastNetIdleSendTime = this.elapsedTime;
+        this.network.send({
+          type: 'player_move',
+          position: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+          rotationY: this.playerRotY,
+          velocity: { x: this.playerVel.x, y: this.playerVel.y, z: this.playerVel.z },
+          animState: this.animState,
+          equippedItemId:
+            store.activeHotbarSlot !== null ? (store.hotbar[store.activeHotbarSlot] ?? null) : null,
+          onScooter: Boolean(this.activeScooterId),
+        });
+      }
       // Sync Snowball Arena PvP position directly to SnowballServer (skip while frozen to avoid 20Hz error spam!)
       if (store.active3DGame === 'snowball' && serverNowMs >= this.frozenUntilMs) {
         this.sendGameAction('snowball', 'snowball_main', {

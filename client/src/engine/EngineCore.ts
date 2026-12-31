@@ -271,8 +271,8 @@ export class EngineCore {
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
       this.setupPostProcessing(true, false);
     } else if (preset === 'balanced') {
-      this.maxDprCap = Math.min(window.devicePixelRatio || 1, isMobile ? 1.0 : 1.25);
-      this.minDprCap = Math.min(this.maxDprCap, 0.75);
+      this.maxDprCap = Math.min(window.devicePixelRatio || 1, 1.0);
+      this.minDprCap = Math.min(this.maxDprCap, 0.65);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
       this.setupPostProcessing(false, false);
@@ -326,19 +326,19 @@ export class EngineCore {
       this.fpsWarmupFrames++;
       this.currentFps = Math.round(this.smoothedFps);
 
-      // Hysteresis-based dynamic resolution scaling (only triggers on sustained low FPS < 36 so high-FPS GPUs never stall from canvas resize)
+      // Hysteresis-based dynamic resolution scaling: reacts quickly if FPS drops below 44
       if (this.scaleCooldown > 0) {
         this.scaleCooldown = Math.max(0, this.scaleCooldown - dt);
-      } else if (this.fpsWarmupFrames >= 45) {
+      } else if (this.fpsWarmupFrames >= 30) {
         let nextDpr = this.dprCap;
-        if (this.smoothedFps < 36 && this.dprCap > this.minDprCap + 0.005) {
+        if (this.smoothedFps < 44 && this.dprCap > this.minDprCap + 0.005) {
           this.scaleDownHold += dt;
           this.scaleUpHold = 0;
-          if (this.scaleDownHold >= 3.0) {
-            const step = this.smoothedFps < 26 ? 0.15 : 0.08;
+          if (this.scaleDownHold >= 1.2) {
+            const step = this.smoothedFps < 30 ? 0.16 : 0.09;
             nextDpr = Math.max(this.minDprCap, Math.round((this.dprCap - step) * 100) / 100);
             this.scaleDownHold = 0;
-            this.scaleCooldown = 4.0;
+            this.scaleCooldown = 2.5;
           }
         } else if (this.smoothedFps >= 58 && this.dprCap < this.maxDprCap - 0.005) {
           this.scaleUpHold += dt;
@@ -364,19 +364,19 @@ export class EngineCore {
       }
     }
 
-    // Throttle dynamic shadow map refreshes (~20 Hz) to cut GPU shadow-pass cost dramatically
+    // Throttle dynamic shadow map refreshes (~12 Hz) to cut GPU shadow-pass cost dramatically
     if (this.renderer.shadowMap.enabled) {
       this.shadowRefreshTimer += dt;
-      if (this.shadowRefreshTimer >= 0.05) {
+      if (this.shadowRefreshTimer >= 0.085) {
         this.shadowRefreshTimer = 0;
         this.renderer.shadowMap.needsUpdate = true;
       }
     }
 
-    // Throttle dynamic shadow map refreshes (~20 Hz) to cut GPU shadow-pass cost dramatically
+    // Throttle dynamic shadow map refreshes (~12 Hz) to cut GPU shadow-pass cost dramatically
     if (this.renderer.shadowMap.enabled) {
       this.shadowRefreshTimer += dt;
-      if (this.shadowRefreshTimer >= 0.05) {
+      if (this.shadowRefreshTimer >= 0.085) {
         this.shadowRefreshTimer = 0;
         this.renderer.shadowMap.needsUpdate = true;
       }

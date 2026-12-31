@@ -91,7 +91,7 @@ export const gameRegistry = new GameRegistry((playerId, untilMs) => {
 
 const PORT = Number(process.env.PORT || 3001);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN;
-const SNAPSHOT_INTERVAL_MS = 50; // 20 Hz
+const SNAPSHOT_INTERVAL_MS = 75; // ~13.3 Hz (smooth client interpolation with ~33% less WS bandwidth)
 const CLOCK_CHECK_INTERVAL_MS = 250;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const REHEARSAL_COOLDOWN_MS = 8_000;

@@ -41,12 +41,12 @@ interface ConfettiPiece {
   phase: number;
 }
 
-const SNOW_COUNT = 1200;
+const SNOW_COUNT = 520;
 const SNOW_BOX_X = 96;
 const SNOW_BOX_Z = 96;
 const SNOW_BOX_Y = 34;
 
-const MAX_SPARKS = 1800;
+const MAX_SPARKS = 900;
 const MAX_CONFETTI = 180;
 
 // Plaza street lamp lantern positions (matching PlazaTerrain street lamp lanterns at y = 4.86)
