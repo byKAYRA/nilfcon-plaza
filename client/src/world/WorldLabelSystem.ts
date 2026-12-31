@@ -28,6 +28,31 @@ interface LabelEntry {
 
 const DEFAULT_MAX_DIST = 18;
 
+export function isTouchInteractionDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) {
+    return true;
+  }
+  return 'ontouchstart' in window && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
+}
+
+export function formatInteractionHint(
+  keyHint: string | undefined,
+  isTouch: boolean = isTouchInteractionDevice()
+): string {
+  if (!keyHint) return '';
+  const trimmed = keyHint.trim();
+  if (!trimmed) return '';
+  const upper = trimmed.toUpperCase();
+  if (upper === 'E' || upper === '[E]') {
+    return isTouch ? 'Dokun' : 'Sol Tık';
+  }
+  if (/\[E\]/i.test(trimmed)) {
+    return trimmed.replace(/\[E\]/gi, isTouch ? 'Dokun' : 'Sol Tık');
+  }
+  return trimmed;
+}
+
 export class WorldLabelSystem {
   private container: HTMLElement | null = null;
   private layerEl: HTMLDivElement | null = null;
@@ -331,23 +356,31 @@ export class WorldLabelSystem {
 
   private syncEntryContent(entry: LabelEntry): void {
     const { label, sublabel, keyHint, accent } = entry.anchor;
-    const sig = `${label}|${sublabel ?? ''}|${keyHint ?? ''}|${accent ?? ''}`;
+    const isTouch = isTouchInteractionDevice();
+    const formattedKeyHint = formatInteractionHint(keyHint, isTouch);
+    const formattedSublabel = sublabel
+      ? sublabel.replace(/\[E\]/gi, isTouch ? 'Dokun' : 'Sol Tık')
+      : undefined;
+    const sig = `${label}|${formattedSublabel ?? ''}|${formattedKeyHint}|${accent ?? ''}`;
     if (sig === entry.lastTextSig) return;
     entry.lastTextSig = sig;
 
     entry.labelEl.textContent = label;
-    entry.el.setAttribute('aria-label', sublabel ? `${label} — ${sublabel}` : label);
+    entry.el.setAttribute(
+      'aria-label',
+      formattedSublabel ? `${label} — ${formattedSublabel}` : label
+    );
 
-    if (sublabel) {
-      entry.subEl.textContent = sublabel;
+    if (formattedSublabel) {
+      entry.subEl.textContent = formattedSublabel;
       entry.subEl.style.display = '';
     } else {
       entry.subEl.textContent = '';
       entry.subEl.style.display = 'none';
     }
 
-    if (keyHint) {
-      entry.keyEl.textContent = keyHint;
+    if (formattedKeyHint) {
+      entry.keyEl.textContent = formattedKeyHint;
       entry.keyEl.style.display = '';
     } else {
       entry.keyEl.textContent = '';

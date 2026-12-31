@@ -246,6 +246,12 @@ export interface ChaosState {
   endsAtMs: number;
 }
 
+export interface SkyBannerState {
+  text: string;
+  authorName: string;
+  updatedAt: number;
+}
+
 export const BELL_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes per player
 export const CHAOS_DURATION_MS = 25 * 1000; // 25 seconds
 

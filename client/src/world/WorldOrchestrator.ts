@@ -106,6 +106,7 @@ export interface MinigameHudListener {
   onTableBarChange?: (bar: { kind: 'kahvehane' | 'arcade' | 'fairground' | 'dj_deck'; title: string; gameType?: string } | null) => void;
   onYouTubeInputRequest?: () => void;
   onWishLanternRequest?: () => void;
+  onParkourSkyWriteReady?: () => void;
   onRaffleUpdate?: (state: RaffleState) => void;
   onMiniEventUpdate?: (ev: PlazaMiniEventState) => void;
 }
@@ -262,8 +263,12 @@ export class WorldOrchestrator {
   private readonly onVisibilityChangeBound: () => void;
   private raffleJoinedLocal = false;
 
-  constructor(container: HTMLElement) {
+  constructor(
+    container: HTMLElement,
+    onProgress?: (progress: number, status: string) => void
+  ) {
     const store = useGameStore.getState();
+    onProgress?.(12, '3B motor ve ışıklandırma başlatılıyor...');
 
     this.engine = new EngineCore(container, store.qualityPreset);
     this.sound = new SoundEngine();
@@ -274,6 +279,7 @@ export class WorldOrchestrator {
     this.ytSync.setMasterVolume(store.masterVolume, store.soundMuted || store.musicMuted);
 
     // Build expanded 320m 3D world
+    onProgress?.(30, 'Karlı meydan, koruluk ve gökyüzü inşa ediliyor...');
     this.sky = new DynamicSkySystem(this.engine.scene);
     this.terrain = new PlazaTerrain(this.engine.collision);
     this.engine.scene.add(this.terrain.group);
@@ -281,11 +287,13 @@ export class WorldOrchestrator {
     this.tower = new CountdownTower(this.engine.collision);
     this.engine.scene.add(this.tower.group);
 
+    onProgress?.(55, 'Mekanlar, F1 karting pisti ve parkur kuruluyor...');
     this.venues = new VenueArchitectures(this.engine.collision);
     this.engine.scene.add(this.venues.group);
 
     this.parkour = new ParkourCourse(this.engine.scene);
 
+    onProgress?.(72, 'Süs havuzu, kuşlar, evcil hayvanlar ve etkileşimler ekleniyor...');
     this.fireworks = new WeatherAndFireworks(this.engine.scene);
     this.pond = new OrnamentalPond(this.engine.scene, this.engine.collision);
     this.birds = new FlockingBirds(this.engine.scene);
@@ -477,12 +485,14 @@ export class WorldOrchestrator {
     const initialItemId = store.hotbar[store.activeHotbarSlot] ?? null;
     this.localAvatar.setEquippedItem(initialItemId);
 
-    // Camera Studio
+    // Camera Studio (with renderer for live 256x144 first-person camcorder LCD viewfinder)
+    onProgress?.(90, 'Kamera stüdyosu ve ağ bağlantısı hazırlanıyor...');
     this.cameraStudio = new CameraStudioSystem(
       this.engine.scene,
       this.engine.camera,
       () => this.engine.getCanvas(),
-      () => this.sound.getRecordAudioStream()
+      () => this.sound.getRecordAudioStream(),
+      this.engine.renderer
     );
     const mimeInfo = this.cameraStudio.getSupportedMimeInfo();
     store.setRecordingFormatLabel(
@@ -529,12 +539,14 @@ export class WorldOrchestrator {
       this.keys.clear();
       this.isPeeing = false;
       this.isPointerDragging = false;
+      this.cameraStudio.setFirstPersonZoom(false);
     };
     this.onVisibilityChangeBound = () => {
       if (document.hidden) {
         this.keys.clear();
         this.isPeeing = false;
         this.isPointerDragging = false;
+        this.cameraStudio.setFirstPersonZoom(false);
       }
     };
 
@@ -987,6 +999,18 @@ export class WorldOrchestrator {
       useGameStore.getState().showToast(msg.message, 4000);
     });
 
+    this.network.on('sky_text_sync', (msg) => {
+      if (msg.banner) {
+        this.parkour.setSkyBanner(msg.banner.text, msg.banner.authorName);
+      } else {
+        this.parkour.setSkyBanner('', '');
+      }
+    });
+
+    this.network.on('sky_write_ready', () => {
+      for (const l of this.hudListeners) l.onParkourSkyWriteReady?.();
+    });
+
     this.network.on('leaderboard_sync', (msg) => {
       const danceList = msg.entries['dance'] ?? Object.values(msg.entries)[0] ?? [];
       this.scoreboards.setLeaderboard('Dans & Prestij Liderleri', danceList);
@@ -1190,10 +1214,14 @@ export class WorldOrchestrator {
           this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
           this.activeScooterId = null;
           this.localAvatar.setOnScooter(false);
+          this.localAvatar.setScooterLed(false);
+          this.sound.updateScooterHum(0, false);
+          this.rebuildWorldAnchors();
         } else {
           this.activeScooterId = 'inventory_scooter';
           this.sittingBenchId = null;
           this.localAvatar.setOnScooter(true);
+          this.localAvatar.setScooterLed(true);
           this.sound.playScooterBell();
         }
         return;
@@ -1658,6 +1686,9 @@ export class WorldOrchestrator {
       this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
       this.activeScooterId = null;
       this.localAvatar.setOnScooter(false);
+      this.localAvatar.setScooterLed(false);
+      this.sound.updateScooterHum(0, false);
+      this.rebuildWorldAnchors();
     }
   }
 
@@ -1795,11 +1826,16 @@ export class WorldOrchestrator {
         this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
         this.activeScooterId = null;
         this.localAvatar.setOnScooter(false);
+        this.localAvatar.setScooterLed(false);
+        this.sound.updateScooterHum(0, false);
+        this.rebuildWorldAnchors();
       } else if (this.props.mountScooter(prop.id)) {
         this.activeScooterId = prop.id;
         this.sittingBenchId = null;
         this.localAvatar.setOnScooter(true);
+        this.localAvatar.setScooterLed(this.props.getScooterHasLed(prop.id));
         this.sound.playScooterBell();
+        this.rebuildWorldAnchors();
         store.showToast('Elektrikli scootera bindin! [Space] zil · [E] in');
       }
       return;
@@ -1858,6 +1894,7 @@ export class WorldOrchestrator {
       this.localAvatar.group.rotation.y = this.playerRotY;
       this.localAvatar.setAnimation('sit');
     }
+    this.localAvatar.group.visible = false;
     if (document.pointerLockElement) document.exitPointerLock();
     this.network.send({ type: 'game_join', gameType, tableId });
     this.recordPassport('kahvehane_tea');
@@ -1885,6 +1922,7 @@ export class WorldOrchestrator {
       this.localAvatar.group.rotation.y = this.playerRotY;
       this.localAvatar.setAnimation('idle');
     }
+    this.localAvatar.group.visible = false;
     if (document.pointerLockElement) document.exitPointerLock();
     this.network.send({ type: 'game_join', gameType, tableId });
     for (const l of this.hudListeners) {
@@ -1900,6 +1938,7 @@ export class WorldOrchestrator {
     this.leaveActiveMode();
     this.activeTableKind = 'fairground';
     useGameStore.getState().setIn3DTableMode(true);
+    this.localAvatar.group.visible = false;
     this.fairground3D.enterBooth(booth);
     for (const l of this.hudListeners) {
       l.onTableBarChange?.({
@@ -1942,9 +1981,17 @@ export class WorldOrchestrator {
     this.activeTableKind = null;
     this.activeTableGameType = null;
     this.activeTableId = null;
+    const camMode = useGameStore.getState().cameraMode;
+    this.localAvatar.group.visible = camMode !== 'handheld_pov' && camMode !== 'first_person';
     useGameStore.getState().setIn3DTableMode(false);
     for (const l of this.hudListeners) l.onTableBarChange?.(null);
     this.leave3DGame(true);
+  }
+
+  public submitParkourSkyText(text: string): void {
+    const clean = text.trim();
+    if (!clean) return;
+    this.network.send({ type: 'parkour_sky_write', text: clean });
   }
 
   public openVenue(venueId: VenueId): void {
@@ -1980,6 +2027,9 @@ export class WorldOrchestrator {
       this.props.releaseScooter(this.activeScooterId, this.playerPos.clone(), this.playerRotY);
       this.activeScooterId = null;
       this.localAvatar.setOnScooter(false);
+      this.localAvatar.setScooterLed(false);
+      this.sound.updateScooterHum(0, false);
+      this.rebuildWorldAnchors();
     }
 
     if (game === 'gokart') {
@@ -2041,6 +2091,7 @@ export class WorldOrchestrator {
           network: this.network,
           tableId: 'boxing-1',
           myPlayerId: store.playerId,
+          heavyBagPosition: this.venues.heavyBagPosition,
         });
       }
       if (sendJoin) this.boxing.joinRing();
@@ -2265,6 +2316,20 @@ export class WorldOrchestrator {
       return;
     }
 
+    // Go-Kart mode: allow Pointer Lock on canvas click so mouse stays locked inside driving view
+    if (owner === 'gokart' && e.button === 0) {
+      if (e.pointerType === 'mouse' && !detectIsMobile() && document.pointerLockElement !== this.engine.getCanvas()) {
+        this.engine.getCanvas().requestPointerLock?.();
+      }
+      return;
+    }
+
+    // First-person handheld camcorder: hold Right-Click to zoom in & view live viewfinder
+    if (owner === 'world' && e.button === 2 && store.cameraMode === 'first_person') {
+      this.cameraStudio.setFirstPersonZoom(true);
+      return;
+    }
+
     // FPS Snowball Arena: Left-Click charges & releases snowball (no button needed!)
     if (owner === 'snowball' && e.button === 0) {
       if (this.network.getServerNowMs() < this.frozenUntilMs) return;
@@ -2344,6 +2409,9 @@ export class WorldOrchestrator {
     this.kahvehane3D.handlePointerUp(nx, ny, this.engine.camera);
     this.fairground3D.handlePointerUp(nx, ny, this.engine.camera);
     this.djDeck.handlePointerUp();
+    if (!e || e.button === 2) {
+      this.cameraStudio.setFirstPersonZoom(false);
+    }
     if (this.getInputOwner() === 'snowball' && (!e || e.button === 0)) {
       this.snowball?.releaseCharge();
     }
@@ -2842,8 +2910,8 @@ export class WorldOrchestrator {
     this.playerPos.z += this.playerVel.z * dt;
 
     // True 3D climbable/walkable surface collision (no invisible tall borders!)
-    const inParkourCorridor = this.playerPos.z < -78 && this.playerPos.x > 4 && this.playerPos.x < 60;
-    const maxBound = inParkourCorridor ? 228 : 152;
+    const inParkourCorridor = this.playerPos.z < -76 && this.playerPos.x > -2 && this.playerPos.x < 68;
+    const maxBound = inParkourCorridor ? 305 : 152;
     const resolved = this.engine.collision.resolve3D(
       this.playerPos.x,
       this.playerPos.y,
@@ -2866,10 +2934,11 @@ export class WorldOrchestrator {
         this.playerPos.y += parkourStep.carryDy;
         this.playerPos.z += parkourStep.carryDz;
       }
-      if (parkourStep.reachedFinish) {
+      if (parkourStep.reachedFinish || parkourStep.finishedSummit) {
         this.fireworks.launchFirework({ x: this.playerPos.x, y: this.playerPos.y + 1, z: this.playerPos.z }, 'gold');
         this.sound.playPartyHorn();
-        useGameStore.getState().showToast('🏆 Parkur Zirvesine Ulaştın! Tebrikler!', 4500);
+        this.network.send({ type: 'parkour_finish' });
+        useGameStore.getState().showToast('🏆 Parkur Zirvesine Ulaştın! Gökyüzüne tek seferlik mesaj yazabilirsin!', 5000);
       }
     }
 
@@ -2887,6 +2956,7 @@ export class WorldOrchestrator {
     }
 
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    this.sound.updateScooterHum(Math.min(1, horizSpeed / 12.5), Boolean(this.activeScooterId));
     if (this.emoteTimer > 0) this.emoteTimer -= dt;
     else if (this.sittingBenchId) this.animState = 'sit';
     else if (this.isDjActiveLocal) this.animState = 'dj';

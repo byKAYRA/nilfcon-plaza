@@ -9,12 +9,61 @@ import {
 } from '@nilfcon/shared';
 import { PBRTextureFactory } from '@/engine/PBRTextureFactory';
 import type { SpatialCollision } from '@/engine/EngineCore';
+import { getGoKartTrackPoints } from './VenueArchitectures';
 
 const TERRAIN_SIZE = 360;
-const GOKART_CENTER_X = VENUES.gokart.center.x;
-const GOKART_CENTER_Z = VENUES.gokart.center.z;
-const GOKART_FLAT_RX = 47.0;
-const GOKART_FLAT_RZ = 34.5;
+const GOKART_TRACK_CLEARANCE = 15.0;
+
+// Sample 200 points along the F1 Go-Kart circuit once for fast terrain & obstacle exclusion
+const GOKART_TRACK_SAMPLES: readonly { x: number; z: number }[] = getGoKartTrackPoints(200).map((p) => ({
+  x: p.x,
+  z: p.z,
+}));
+
+const GOKART_TRACK_BOUNDS = (() => {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of GOKART_TRACK_SAMPLES) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  return { minX, maxX, minZ, maxZ };
+})();
+
+function getMinDistToGoKartTrack(x: number, z: number): number {
+  const pad = 32;
+  if (
+    x < GOKART_TRACK_BOUNDS.minX - pad ||
+    x > GOKART_TRACK_BOUNDS.maxX + pad ||
+    z < GOKART_TRACK_BOUNDS.minZ - pad ||
+    z > GOKART_TRACK_BOUNDS.maxZ + pad
+  ) {
+    return Infinity;
+  }
+  let bestSq = Infinity;
+  for (let i = 0; i < GOKART_TRACK_SAMPLES.length; i++) {
+    const p = GOKART_TRACK_SAMPLES[i];
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestSq) bestSq = d2;
+  }
+  return Math.sqrt(bestSq);
+}
+
+/**
+ * Centerline X of the extended northern Sky Parkour corridor for flanking koruluk placement.
+ */
+function getParkourCenterlineX(z: number): number {
+  if (z >= -86) return 24;
+  if (z <= -145) return 33;
+  const t = (-86 - z) / (-86 - -145);
+  return 24 + (33 - 24) * (t * t * (3 - 2 * t));
+}
 
 const MAIN_PLAZA_OUTER = 27.5;
 const TOWER_DISC_RADIUS = 11.8;
@@ -44,13 +93,20 @@ export function getTerrainHeight(x: number, z: number): number {
   const distOrigin = Math.hypot(x, z);
   const baseBlend = smoothstep(128, 152, distOrigin);
 
-  // Keep the entire 4x GoKart track & runoff area flat even near the SW edge
-  const gdx = (x - GOKART_CENTER_X) / GOKART_FLAT_RX;
-  const gdz = (z - GOKART_CENTER_Z) / GOKART_FLAT_RZ;
-  const gDist = Math.hypot(gdx, gdz);
-  const kartBlend = smoothstep(0.98, 1.32, gDist);
+  // Keep the entire F1 Go-Kart circuit (15m clearance around all 200 track points) & pit infield 100% flat at y = 0
+  const trackDist = getMinDistToGoKartTrack(x, z);
+  if (trackDist <= GOKART_TRACK_CLEARANCE) return 0;
+  const kartBlend = smoothstep(GOKART_TRACK_CLEARANCE, GOKART_TRACK_CLEARANCE + 12.0, trackDist);
 
-  const blend = baseBlend * kartBlend;
+  // Keep the extended northern Parkour & Koruluk corridor flat at y = 0
+  let parkourBlend = 1.0;
+  if (z <= -70 && z >= -340 && x >= -16 && x <= 84) {
+    const cx = getParkourCenterlineX(Math.max(-305, Math.min(-86, z)));
+    const lat = Math.abs(x - cx);
+    parkourBlend = smoothstep(30.0, 46.0, lat);
+  }
+
+  const blend = baseBlend * kartBlend * parkourBlend;
   if (blend <= 0.0001) return 0;
 
   const wave1 = Math.sin(x * 0.032 + 0.4) * Math.cos(z * 0.028 - 0.3) * 6.4;
@@ -87,6 +143,7 @@ export class PlazaTerrain {
   private readonly lampHalos: { sprite: THREE.Sprite; baseOpacity: number; phase: number }[] = [];
   private readonly baseLampIntensities: number[] = [];
   private readonly walkways: WalkwaySegment[] = [];
+  private readonly placedBoulders: { x: number; z: number; radius: number }[] = [];
   private readonly twinkleMat: THREE.MeshStandardMaterial;
   private readonly lanternGlassMat: THREE.MeshStandardMaterial;
   private readonly heroPineBaubleMat: THREE.MeshStandardMaterial;
@@ -286,6 +343,21 @@ export class PlazaTerrain {
     mesh.receiveShadow = true;
     mesh.name = 'SnowTerrainMesh';
     this.group.add(mesh);
+
+    // Seamless snowy valley floor extension under the extended northern Parkour Koruluk (z in [-338, -176])
+    const extGeo = this.trackGeo(new THREE.PlaneGeometry(140, 164, 1, 1));
+    extGeo.rotateX(-Math.PI / 2);
+    const extMat = this.trackMat(
+      PBRTextureFactory.createMaterial('snow', 14, 16, {
+        roughness: 0.9,
+        metalness: 0.02,
+      })
+    );
+    const extMesh = new THREE.Mesh(extGeo, extMat);
+    extMesh.position.set(33, -0.01, -258);
+    extMesh.receiveShadow = true;
+    extMesh.name = 'ParkourKorulukFloor';
+    this.group.add(extMesh);
   }
 
   private buildCobblePlazaAndWalkways(): void {
@@ -725,16 +797,16 @@ export class PlazaTerrain {
     );
 
     const lampSpots: { x: number; z: number; hasLight: boolean }[] = [
-      // Central plaza ring around pond
-      { x: -16.5, z: 22.0, hasLight: true },
-      { x: 16.5, z: 22.0, hasLight: true },
-      { x: -20.5, z: 5.5, hasLight: true },
+      // Central plaza ring around pond (verified clear of boulevards & firepits)
+      { x: -18.5, z: 19.5, hasLight: true },
+      { x: 20.5, z: 22.0, hasLight: true },
+      { x: -22.5, z: 3.0, hasLight: true },
       { x: 20.5, z: 5.5, hasLight: true },
-      // Grand north boulevard (Pond -> Tower)
+      // Grand north boulevard (Pond -> Tower, verified clear of balustrade posts)
       { x: -4.8, z: -4.0, hasLight: true },
       { x: 4.8, z: -4.0, hasLight: true },
-      { x: -4.8, z: -13.5, hasLight: false },
-      { x: 4.8, z: -13.5, hasLight: false },
+      { x: -4.8, z: -11.5, hasLight: false },
+      { x: 4.8, z: -11.5, hasLight: false },
     ];
 
     // Add flanking boulevard lamps along all radiating spokes to distant venues
@@ -757,6 +829,8 @@ export class PlazaTerrain {
         for (const side of [-1, 1]) {
           const lx = center.x + perp.x * offset * side;
           const lz = center.y + perp.y * offset * side;
+          // Exclude any lamp within 15m of any F1 Go-Kart track point
+          if (getMinDistToGoKartTrack(lx, lz) < GOKART_TRACK_CLEARANCE) continue;
           // Avoid overlapping an existing lamp
           if (lampSpots.some((s) => Math.hypot(s.x - lx, s.z - lz) < 6.0)) continue;
           const giveLight = side === -1 && i === 0 && realLightsAdded < maxPointLights;
@@ -1120,6 +1194,7 @@ export class PlazaTerrain {
       dummy.updateMatrix();
       capInst.setMatrixAt(bPlaced, dummy.matrix);
 
+      this.placedBoulders.push({ x, z, radius: s * 0.9 });
       if (Math.abs(x) < PLAZA_HALF - 4 && Math.abs(z) < PLAZA_HALF - 4) {
         collision?.addCircle({
           id: `boulder_${bPlaced}`,
@@ -1206,6 +1281,15 @@ export class PlazaTerrain {
 
       if (Math.abs(x) > 172 || Math.abs(z) > 172) continue;
       if (this.isInsideExclusion(x, z, 4.2)) continue;
+      // Avoid clipping into any placed snow boulder
+      let hitsBoulder = false;
+      for (const b of this.placedBoulders) {
+        if (Math.hypot(x - b.x, z - b.z) < b.radius + 1.8) {
+          hitsBoulder = true;
+          break;
+        }
+      }
+      if (hitsBoulder) continue;
       // Keep direct sightline corridor from central pond through CountdownTower to DJ stage clear
       if (Math.abs(x) < 16 && z > -76 && z < 20) continue;
 
@@ -1323,6 +1407,111 @@ export class PlazaTerrain {
     populatePineRing(innerTrees, true);
     populatePineRing(outerTrees, false);
 
+    // ─── Scenic Parkour Pine Grove ('Koruluk') + Warm Wooden Trail Lanterns ───
+    // Flanks BOTH sides of the parkour corridor at 12m..26m from the platform centerline
+    // with zero trees blocking any platform, and cozy wooden trail lanterns below.
+    const korulukRand = seededRandom(20270101);
+    const korulukPines: PinePlacement[] = [];
+    for (let z = -92; z >= -302; z -= 6.2) {
+      const cx = getParkourCenterlineX(z);
+      for (const side of [-1, 1]) {
+        // Two staggered rows per side for a lush, layered winter pine forest corridor
+        const rowOffsets = [13.2 + korulukRand() * 4.8, 19.0 + korulukRand() * 6.8];
+        for (const lat of rowOffsets) {
+          const tx = cx + side * lat;
+          const tz = z + (korulukRand() - 0.5) * 4.4;
+          // Stay clear of Snowball Arena & DJ Stage near the southern entrance
+          if (tz > -86) continue;
+          if (Math.hypot(tx - VENUES.snowball.center.x, tz - VENUES.snowball.center.z) < VENUES.snowball.radius + 5.5) continue;
+          if (Math.hypot(tx - VENUES.dj_stage.center.x, tz - VENUES.dj_stage.center.z) < VENUES.dj_stage.radius + 6.5) continue;
+          const ty = getTerrainHeight(tx, tz);
+          const scale = 0.95 + korulukRand() * 0.95;
+          korulukPines.push({
+            x: tx,
+            y: ty,
+            z: tz,
+            scale,
+            rotY: korulukRand() * Math.PI * 2,
+            tone: 0.78 + korulukRand() * 0.4,
+            dist: Math.hypot(tx, tz),
+          });
+          collision?.addCircle({
+            id: `koruluk_pine_${korulukPines.length}`,
+            x: tx,
+            z: tz,
+            radius: 0.55 * scale,
+          });
+        }
+      }
+    }
+    populatePineRing(korulukPines, false);
+
+    // Warm wooden trail lanterns along the ground path underneath the parkour koruluk
+    const woodPostMat = this.trackMat(
+      PBRTextureFactory.createMaterial('wood_dark', 1, 2, { roughness: 0.85, metalness: 0.05 })
+    );
+    const lanternCapMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#1C2128', roughness: 0.48, metalness: 0.74 })
+    );
+    const kPostGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 2.55, 0.18));
+    const kArmGeo = this.trackGeo(new THREE.BoxGeometry(0.62, 0.12, 0.12));
+    const kGlassGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.11, 0.34, 6));
+    const kRoofGeo = this.trackGeo(new THREE.ConeGeometry(0.24, 0.18, 6));
+    const kHaloTex = this.createWarmHaloTexture();
+    const kHaloBaseMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: kHaloTex,
+        color: '#FFD38A',
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+
+    let lanternIdx = 0;
+    for (let z = -94; z >= -292; z -= 16) {
+      const cx = getParkourCenterlineX(z);
+      for (const side of [-1, 1]) {
+        const lx = cx + side * 7.6;
+        const lz = z + (side === 1 ? 4.0 : 0);
+        const ly = getTerrainHeight(lx, lz);
+        const lg = new THREE.Group();
+        lg.position.set(lx, ly, lz);
+
+        const post = new THREE.Mesh(kPostGeo, woodPostMat);
+        post.position.y = 1.275;
+        lg.add(post);
+
+        const arm = new THREE.Mesh(kArmGeo, woodPostMat);
+        arm.position.set(-side * 0.24, 2.42, 0);
+        lg.add(arm);
+
+        const glass = new THREE.Mesh(kGlassGeo, this.lanternGlassMat);
+        glass.position.set(-side * 0.46, 2.16, 0);
+        lg.add(glass);
+
+        const roof = new THREE.Mesh(kRoofGeo, lanternCapMat);
+        roof.position.set(-side * 0.46, 2.4, 0);
+        lg.add(roof);
+
+        const haloMat = kHaloBaseMat.clone();
+        this.trackMat(haloMat);
+        const halo = new THREE.Sprite(haloMat);
+        halo.scale.set(2.1, 2.1, 1);
+        halo.position.set(-side * 0.46, 2.16, 0);
+        lg.add(halo);
+        this.lampHalos.push({
+          sprite: halo,
+          baseOpacity: 0.54,
+          phase: 100 + lanternIdx * 0.91,
+        });
+
+        this.group.add(lg);
+        lanternIdx++;
+      }
+    }
+
     // Warm subtle golden bauble glints on inner plaza hero pines (single InstancedMesh = 1 draw call!)
     const heroPines = innerTrees.filter((t) => t.dist <= heroBaubleRadius);
     if (heroPines.length > 0) {
@@ -1388,10 +1577,12 @@ export class PlazaTerrain {
     if (Math.hypot(x - POND_POSITION.x, z - POND_POSITION.z) < MAIN_PLAZA_OUTER + 2.5 + pad) return true;
     // CountdownTower plaza
     if (Math.hypot(x - TOWER_POSITION.x, z - TOWER_POSITION.z) < TOWER_DISC_RADIUS + 2.0 + pad) return true;
-    // 4x GoKart track full ellipse + tire barrier runoff
-    const gdx = (x - GOKART_CENTER_X) / (GOKART_FLAT_RX + pad);
-    const gdz = (z - GOKART_CENTER_Z) / (GOKART_FLAT_RZ + pad);
-    if (gdx * gdx + gdz * gdz < 1.0) return true;
+    // F1 Go-Kart circuit: exclude ALL trees, snowdrifts, boulders & lamps within 15m of ANY track point
+    if (getMinDistToGoKartTrack(x, z) < GOKART_TRACK_CLEARANCE + Math.min(pad, 2.5)) return true;
+    // Also keep the Go-Kart pit lane, pit garage & grandstand zone clear
+    if (x >= -116 && x <= -54 && z >= 18 && z <= 64) return true;
+    // Entire Parkour corridor (x in [0, 68], z in [-325, -72]) — ZERO random trees/boulders may block platforms
+    if (x >= 0 && x <= 68 && z >= -325 && z <= -72) return true;
     // All other venues
     for (const id of Object.keys(VENUES) as VenueId[]) {
       if (id === 'plaza' || id === 'gokart') continue;

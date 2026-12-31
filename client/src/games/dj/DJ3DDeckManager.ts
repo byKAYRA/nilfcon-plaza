@@ -117,6 +117,7 @@ const CROSSFADER_SPAN = 0.78;
 const VOLUME_SLIDER_SPAN = 0.78;
 const FRONT_VOLUME_SEGMENTS = 16;
 const FILTER_LED_COUNT = 5;
+const SCRATCH_RUB_DURATION = 0.38;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -280,6 +281,10 @@ export class DJ3DDeckManager {
 
   private readonly leftPlatterGroup = new THREE.Group();
   private readonly rightPlatterGroup = new THREE.Group();
+  private readonly leftPlatterRimMat: THREE.MeshStandardMaterial;
+  private readonly rightPlatterRimMat: THREE.MeshStandardMaterial;
+  private readonly leftDiscMat: THREE.MeshStandardMaterial;
+  private readonly rightDiscMat: THREE.MeshStandardMaterial;
   private readonly deckSurface = new THREE.Group();
 
   private readonly playCapMesh: THREE.Mesh;
@@ -334,6 +339,12 @@ export class DJ3DDeckManager {
   private rightAngle = 0;
   private leftScratchSpin = 0;
   private rightScratchSpin = 0;
+  private leftScratchTimer = 0;
+  private rightScratchTimer = 0;
+  private leftScratchFlash = 0;
+  private rightScratchFlash = 0;
+  private leftScratchDir = 1;
+  private rightScratchDir = 1;
 
   private playButtonPress = 0;
   private trackButtonPress = 0;
@@ -509,17 +520,46 @@ export class DJ3DDeckManager {
 
     const leftVinylTex = this.trackTex(makeVinylTexture(PALETTE.crimson, 'DECK A'));
     const rightVinylTex = this.trackTex(makeVinylTexture(PALETTE.pine, 'DECK B'));
-    const leftDiscMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: leftVinylTex, roughness: 0.28, metalness: 0.32 })
+    this.leftDiscMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: leftVinylTex,
+        emissive: new THREE.Color(PALETTE.brassBright),
+        emissiveIntensity: 0,
+        roughness: 0.28,
+        metalness: 0.32,
+      })
     );
-    const rightDiscMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ map: rightVinylTex, roughness: 0.28, metalness: 0.32 })
+    this.rightDiscMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: rightVinylTex,
+        emissive: new THREE.Color(PALETTE.brassBright),
+        emissiveIntensity: 0,
+        roughness: 0.28,
+        metalness: 0.32,
+      })
+    );
+    this.leftPlatterRimMat = this.trackMat(
+      PBRTextureFactory.createMaterial('brass', 2, 1, {
+        metalness: 0.88,
+        roughness: 0.24,
+        emissive: new THREE.Color(PALETTE.brassBright),
+        emissiveIntensity: 0,
+      })
+    );
+    this.rightPlatterRimMat = this.trackMat(
+      PBRTextureFactory.createMaterial('brass', 2, 1, {
+        metalness: 0.88,
+        roughness: 0.24,
+        emissive: new THREE.Color(PALETTE.brassBright),
+        emissiveIntensity: 0,
+      })
     );
 
     const buildTurntable = (
       platterGroup: THREE.Group,
       x: number,
       discMat: THREE.MeshStandardMaterial,
+      rimMat: THREE.MeshStandardMaterial,
       kind: InteractiveKind
     ): void => {
       const base = new THREE.Mesh(platterBaseGeo, platterMat);
@@ -527,7 +567,7 @@ export class DJ3DDeckManager {
       base.receiveShadow = true;
       this.deckSurface.add(base);
 
-      const rim = new THREE.Mesh(rimGeo, brassMat);
+      const rim = new THREE.Mesh(rimGeo, rimMat);
       rim.rotation.x = Math.PI / 2;
       rim.position.set(x, 0.034, 0.02);
       this.deckSurface.add(rim);
@@ -568,8 +608,8 @@ export class DJ3DDeckManager {
       this.deckSurface.add(headShell);
     };
 
-    buildTurntable(this.leftPlatterGroup, -2.14, leftDiscMat, 'platter_left');
-    buildTurntable(this.rightPlatterGroup, 2.14, rightDiscMat, 'platter_right');
+    buildTurntable(this.leftPlatterGroup, -2.14, this.leftDiscMat, this.leftPlatterRimMat, 'platter_left');
+    buildTurntable(this.rightPlatterGroup, 2.14, this.rightDiscMat, this.rightPlatterRimMat, 'platter_right');
 
     // ── ZONE 2: Transport, Track Preset Cycle & BPM Encoder (x = -1.19) ──
     const zone2X = -1.19;
@@ -1113,7 +1153,7 @@ export class DJ3DDeckManager {
       case 'platter_left': {
         this.activeDrag = 'platter_left';
         this.lastScratchNdcX = ndcX;
-        this.leftScratchSpin = 16.0;
+        this.triggerScratchVisual('left');
         this.soundEngine?.playVinylScratch('wikki');
         this.callbacks.onScratch?.('left');
         return true;
@@ -1121,7 +1161,7 @@ export class DJ3DDeckManager {
       case 'platter_right': {
         this.activeDrag = 'platter_right';
         this.lastScratchNdcX = ndcX;
-        this.rightScratchSpin = -16.0;
+        this.triggerScratchVisual('right');
         this.soundEngine?.playVinylScratch('wikki');
         this.callbacks.onScratch?.('right');
         return true;
@@ -1222,8 +1262,10 @@ export class DJ3DDeckManager {
         const vel = clamp(Math.abs(dx) * 28, 0.75, 2.1);
         if (this.activeDrag === 'platter_left') {
           this.leftScratchSpin = spin;
+          this.leftScratchFlash = Math.max(this.leftScratchFlash, 0.72);
         } else {
           this.rightScratchSpin = spin;
+          this.rightScratchFlash = Math.max(this.rightScratchFlash, 0.72);
         }
         const nowMs = performance.now();
         if (nowMs - this.lastScratchSoundMs >= 105) {
@@ -1258,8 +1300,15 @@ export class DJ3DDeckManager {
   }
 
   public triggerScratchVisual(deck: 'left' | 'right' = 'left'): void {
-    if (deck === 'left') this.leftScratchSpin = 18.0;
-    else this.rightScratchSpin = -18.0;
+    if (deck === 'left') {
+      this.leftScratchTimer = SCRATCH_RUB_DURATION;
+      this.leftScratchFlash = 1.0;
+      this.leftScratchDir = 1;
+    } else {
+      this.rightScratchTimer = SCRATCH_RUB_DURATION;
+      this.rightScratchFlash = 1.0;
+      this.rightScratchDir = -1;
+    }
   }
 
   /**
@@ -1300,15 +1349,46 @@ export class DJ3DDeckManager {
     const presetIdx = TRACK_PRESETS.findIndex((t) => t.id === dj.trackId);
     if (presetIdx >= 0) this.trackStepIndex = presetIdx;
 
-    // 1. Turntable spinning platters
+    // 1. Turntable spinning platters (with brisk forward-back-forward rub & ring flash feedback)
     const baseSpin = dj.isPlaying ? (bpm / 118) * rate * 2.15 : 0;
     this.leftScratchSpin *= Math.max(0, 1 - stepDt * 7.5);
     this.rightScratchSpin *= Math.max(0, 1 - stepDt * 7.5);
 
-    this.leftAngle = (this.leftAngle + (baseSpin + this.leftScratchSpin) * stepDt) % (Math.PI * 2);
-    this.rightAngle = (this.rightAngle + (baseSpin + this.rightScratchSpin) * stepDt) % (Math.PI * 2);
+    let leftRubSpin = 0;
+    if (this.leftScratchTimer > 0) {
+      const progress = 1 - this.leftScratchTimer / SCRATCH_RUB_DURATION;
+      const decay = Math.pow(Math.max(0, 1 - progress), 1.35);
+      // 3-stroke forward -> back -> forward vinyl rub
+      leftRubSpin = Math.sin(progress * Math.PI * 3) * 24.0 * decay * this.leftScratchDir;
+      this.leftScratchTimer = Math.max(0, this.leftScratchTimer - stepDt);
+    }
+
+    let rightRubSpin = 0;
+    if (this.rightScratchTimer > 0) {
+      const progress = 1 - this.rightScratchTimer / SCRATCH_RUB_DURATION;
+      const decay = Math.pow(Math.max(0, 1 - progress), 1.35);
+      rightRubSpin = Math.sin(progress * Math.PI * 3) * 24.0 * decay * this.rightScratchDir;
+      this.rightScratchTimer = Math.max(0, this.rightScratchTimer - stepDt);
+    }
+
+    this.leftScratchFlash = Math.max(0, this.leftScratchFlash - stepDt * 3.1);
+    this.rightScratchFlash = Math.max(0, this.rightScratchFlash - stepDt * 3.1);
+
+    const leftBase = this.leftScratchTimer > 0 ? baseSpin * 0.15 : baseSpin;
+    const rightBase = this.rightScratchTimer > 0 ? baseSpin * 0.15 : baseSpin;
+
+    this.leftAngle = (this.leftAngle + (leftBase + this.leftScratchSpin + leftRubSpin) * stepDt) % (Math.PI * 2);
+    this.rightAngle = (this.rightAngle + (rightBase + this.rightScratchSpin + rightRubSpin) * stepDt) % (Math.PI * 2);
     this.leftPlatterGroup.rotation.y = this.leftAngle;
     this.rightPlatterGroup.rotation.y = this.rightAngle;
+
+    // Subtle tactile press & platter ring/deck flash feedback during scratch
+    this.leftPlatterGroup.position.y = 0.046 - this.leftScratchFlash * 0.004;
+    this.rightPlatterGroup.position.y = 0.046 - this.rightScratchFlash * 0.004;
+    this.leftPlatterRimMat.emissiveIntensity = this.leftScratchFlash * 1.55;
+    this.rightPlatterRimMat.emissiveIntensity = this.rightScratchFlash * 1.55;
+    this.leftDiscMat.emissiveIntensity = this.leftScratchFlash * 0.24;
+    this.rightDiscMat.emissiveIntensity = this.rightScratchFlash * 0.24;
 
     // 2. Beat pulse
     if (dj.isPlaying) {

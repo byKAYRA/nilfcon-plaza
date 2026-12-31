@@ -14,6 +14,7 @@ import type {
   PlayerState,
   PlazaMiniEventState,
   RaffleState,
+  SkyBannerState,
   Vec3,
   WishLantern,
 } from './types.js';
@@ -85,6 +86,8 @@ export type ClientMessage =
   | { type: 'memory_photo_pin'; dataUrl: string; caption?: string }
   | { type: 'mini_event_start'; kind: Exclude<PlazaMiniEventState['kind'], null> }
   | { type: 'bell_ring' }
+  | { type: 'parkour_finish' }
+  | { type: 'parkour_sky_write'; text: string }
   | { type: 'passport_stamp'; stampId: string }
   | { type: 'midnight_rehearsal' }
   | { type: 'game_join'; gameType: MiniGameType; tableId: string; preferredSeat?: number }
@@ -122,6 +125,8 @@ export type ServerMessage =
   | { type: 'mini_event_sync'; event: PlazaMiniEventState }
   | { type: 'chaos_sync'; chaos: ChaosState }
   | { type: 'bell_cooldown'; remainingMs: number; message: string }
+  | { type: 'sky_text_sync'; banner: SkyBannerState | null }
+  | { type: 'sky_write_ready' }
   | { type: 'leaderboard_sync'; entries: Record<string, LeaderboardEntry[]> }
   | { type: 'midnight_trigger'; serverNowMs: number; isRehearsal: boolean }
   | { type: 'tables_sync'; tables: GameTableSummary[] }

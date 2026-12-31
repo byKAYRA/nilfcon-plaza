@@ -362,6 +362,7 @@ wss.on('connection', (ws: WebSocket) => {
       send(ws, { type: 'raffle_sync', raffle: room.getRaffleState() });
       send(ws, { type: 'mini_event_sync', event: room.getMiniEventState() });
       send(ws, { type: 'chaos_sync', chaos: room.getChaosState() });
+      send(ws, { type: 'sky_text_sync', banner: room.getSkyBanner() });
       send(ws, { type: 'leaderboard_sync', entries: room.getLeaderboards() });
 
       broadcast({ type: 'player_joined', player: joined.player }, joined.player.id);
@@ -618,6 +619,24 @@ wss.on('connection', (ws: WebSocket) => {
             remainingMs: res.remainingMs,
             message: res.message,
           });
+        }
+        break;
+      }
+
+      case 'parkour_finish': {
+        if (room.grantParkourSkyWrite(playerId)) {
+          send(ws, { type: 'sky_write_ready' });
+        }
+        break;
+      }
+
+      case 'parkour_sky_write': {
+        const res = room.setParkourSkyText(playerId, msg.text, nowMs);
+        if (res.ok) {
+          broadcast({ type: 'sky_text_sync', banner: res.banner });
+          broadcast({ type: 'chat_message', message: res.systemMessage });
+        } else {
+          send(ws, { type: 'bell_cooldown', remainingMs: 0, message: res.error });
         }
         break;
       }

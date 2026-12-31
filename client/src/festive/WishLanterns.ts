@@ -4,7 +4,7 @@ import type { SpatialCollision } from '@/engine/EngineCore';
 import { PBRTextureFactory } from '@/engine/PBRTextureFactory';
 
 const MAX_ACTIVE_LANTERNS = 40;
-const STAND_POSITION: Vec3 = { x: -11.5, y: 0, z: 5.5 };
+const STAND_POSITION: Vec3 = { x: -17.0, y: 0, z: 1.0 };
 const MAX_ALTITUDE = 48;
 const RISE_SPEED_BASE = 0.85;
 

@@ -282,6 +282,10 @@ export class OrnamentalPond {
       roughness: 0.85,
       metalness: 0.04,
     });
+    const rimStoneMat = PBRTextureFactory.createMaterial('stone_wall', 10, 1, {
+      roughness: 0.84,
+      metalness: 0.04,
+    });
     const darkStoneMat = PBRTextureFactory.createMaterial('stone_wall', 3, 2, {
       color: 0x3b4852,
       roughness: 0.92,
@@ -295,68 +299,59 @@ export class OrnamentalPond {
       roughness: 0.92,
       metalness: 0.0,
     });
-    this.ownedMaterials.push(stoneMat, darkStoneMat, brassMat, snowMat);
+    this.ownedMaterials.push(stoneMat, rimStoneMat, darkStoneMat, brassMat, snowMat);
 
-    // 1. Recessed Basin Floor & Inner Wall
-    const floorGeo = new THREE.CylinderGeometry(POND_RADIUS - 0.35, POND_RADIUS - 0.55, 0.25, 48);
+    // 1. Recessed Basin Floor
+    const floorGeo = new THREE.CylinderGeometry(POND_RADIUS - 0.35, POND_RADIUS - 0.55, 0.25, 36);
     const floorMesh = new THREE.Mesh(floorGeo, darkStoneMat);
     floorMesh.position.y = -0.35;
     floorMesh.receiveShadow = true;
     this.group.add(floorMesh);
     this.ownedGeometries.push(floorGeo);
 
-    const innerWallGeo = new THREE.CylinderGeometry(
-      POND_RADIUS - 0.35,
-      POND_RADIUS - 0.35,
-      0.95,
-      48,
-      1,
-      true
-    );
-    const innerWall = new THREE.Mesh(innerWallGeo, darkStoneMat);
-    innerWall.position.y = 0.08;
-    innerWall.material = darkStoneMat;
-    this.group.add(innerWall);
-    this.ownedGeometries.push(innerWallGeo);
+    // 2. Clean, Smooth Lower-Poly Stone Basin Rim & Beveled Coping (single LatheGeometry)
+    const rimProfile = [
+      new THREE.Vector2(POND_RADIUS + 0.34, 0.0),
+      new THREE.Vector2(POND_RADIUS + 0.30, 0.08),
+      new THREE.Vector2(POND_RADIUS + 0.26, 0.55),
+      new THREE.Vector2(POND_RADIUS + 0.35, 0.58),
+      new THREE.Vector2(POND_RADIUS + 0.35, 0.65),
+      new THREE.Vector2(POND_RADIUS + 0.30, 0.68),
+      new THREE.Vector2(POND_RADIUS - 0.34, 0.68),
+      new THREE.Vector2(POND_RADIUS - 0.38, 0.64),
+      new THREE.Vector2(POND_RADIUS - 0.35, 0.55),
+      new THREE.Vector2(POND_RADIUS - 0.35, -0.24),
+    ];
+    const basinRimGeo = new THREE.LatheGeometry(rimProfile, 36);
+    const basinRim = new THREE.Mesh(basinRimGeo, rimStoneMat);
+    basinRim.castShadow = true;
+    basinRim.receiveShadow = true;
+    this.group.add(basinRim);
+    this.ownedGeometries.push(basinRimGeo);
 
-    // 2. Carved Stone Circular Coping Rim (32 dressed segments + subtle snow drifts)
-    const rimBlocks = 32;
-    const blockGeo = new THREE.BoxGeometry(1.48, 0.62, 0.86);
-    const capGeo = new THREE.BoxGeometry(1.56, 0.14, 1.02);
-    const snowDriftGeo = new THREE.SphereGeometry(0.46, 10, 8);
-    this.ownedGeometries.push(blockGeo, capGeo, snowDriftGeo);
+    // Subtle brass accent ring hugging the coping shadow line
+    const rimTrimGeo = new THREE.TorusGeometry(POND_RADIUS + 0.295, 0.022, 8, 36);
+    const rimTrim = new THREE.Mesh(rimTrimGeo, brassMat);
+    rimTrim.rotation.x = Math.PI * 0.5;
+    rimTrim.position.y = 0.56;
+    this.group.add(rimTrim);
+    this.ownedGeometries.push(rimTrimGeo);
 
-    for (let i = 0; i < rimBlocks; i++) {
-      const a = (i / rimBlocks) * Math.PI * 2;
-      const rx = Math.cos(a) * (POND_RADIUS - 0.12);
-      const rz = Math.sin(a) * (POND_RADIUS - 0.12);
-
-      const seg = new THREE.Group();
-      seg.position.set(rx, 0, rz);
-      seg.rotation.y = -a + Math.PI * 0.5;
-
-      const body = new THREE.Mesh(blockGeo, stoneMat);
-      body.position.y = 0.28;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      seg.add(body);
-
-      const cap = new THREE.Mesh(capGeo, stoneMat);
-      cap.position.y = 0.63;
-      cap.castShadow = true;
-      cap.receiveShadow = true;
-      seg.add(cap);
-
-      // Tasteful snow pillows tucked along alternating coping stones
-      if (i % 3 === 0 || i % 7 === 0) {
-        const drift = new THREE.Mesh(snowDriftGeo, snowMat);
-        drift.scale.set(1.25, 0.28, 0.68);
-        drift.position.set(((i % 2) - 0.5) * 0.28, 0.72, 0.14);
-        drift.receiveShadow = true;
-        seg.add(drift);
-      }
-
-      this.group.add(seg);
+    // Light winter snow accents resting cleanly between the six rim lanterns
+    const snowDriftGeo = new THREE.SphereGeometry(0.42, 8, 6);
+    this.ownedGeometries.push(snowDriftGeo);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const drift = new THREE.Mesh(snowDriftGeo, snowMat);
+      drift.position.set(
+        Math.cos(a) * (POND_RADIUS - 0.04),
+        0.70,
+        Math.sin(a) * (POND_RADIUS - 0.04)
+      );
+      drift.rotation.y = -a + Math.PI * 0.5;
+      drift.scale.set(1.45, 0.22, 0.58);
+      drift.receiveShadow = true;
+      this.group.add(drift);
     }
 
     // 3. Six Brass Pedestal Rim Lanterns

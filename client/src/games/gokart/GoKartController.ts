@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GOKART_TRACK_CENTER, getGoKartTrackPoints } from '@/world/VenueArchitectures';
+import { getGoKartTrackPoints } from '@/world/VenueArchitectures';
 
 export const GOKART_LIVERY_COLORS: readonly string[] = [
   '#C24136', // NilfCon Kırmızısı
@@ -610,9 +610,7 @@ export class GoKartController {
   private readonly callbacks: GoKartControllerCallbacks;
   private readonly trackSamples: TrackSample[] = [];
   private readonly checkpoints: GoKartCheckpointGate[] = [];
-  private readonly trackCenter = new THREE.Vector3(GOKART_TRACK_CENTER.x, 0, GOKART_TRACK_CENTER.z);
-  private trackLengthMeters = 120;
-  private infieldSafeRadius = 10;
+  private trackLengthMeters = 505;
   private readonly startLightMats: THREE.MeshStandardMaterial[] = [];
   private readonly startLightGroup = new THREE.Group();
   private readonly remoteKarts = new Map<string, RemoteKartInstance>();
@@ -762,19 +760,15 @@ export class GoKartController {
   }
 
   private buildTrackSamples(): void {
-    const pts = getGoKartTrackPoints(192);
+    const pts = getGoKartTrackPoints(224);
     const n = pts.length;
     this.trackSamples.length = 0;
     this.checkpoints.length = 0;
 
-    // Compute exact circuit centroid & total arc length dynamically
-    let cx = 0;
-    let cz = 0;
+    // Compute exact circuit total arc length dynamically
     let totalLen = 0;
     const cumArc: number[] = [0];
     for (let i = 0; i < n; i++) {
-      cx += pts[i].x;
-      cz += pts[i].z;
       if (i > 0) {
         totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
         cumArc.push(totalLen);
@@ -783,10 +777,8 @@ export class GoKartController {
     if (n > 1) {
       totalLen += Math.hypot(pts[0].x - pts[n - 1].x, pts[0].z - pts[n - 1].z);
     }
-    this.trackCenter.set(cx / Math.max(1, n), 0, cz / Math.max(1, n));
     this.trackLengthMeters = Math.max(40, totalLen);
 
-    let minDistToCenter = Infinity;
     for (let i = 0; i < n; i++) {
       const p = pts[i];
       const prev = pts[(i - 1 + n) % n];
@@ -796,8 +788,6 @@ export class GoKartController {
       const len = Math.hypot(tx, tz) || 1;
       const ntx = tx / len;
       const ntz = tz / len;
-      const dc = Math.hypot(p.x - this.trackCenter.x, p.z - this.trackCenter.z);
-      if (dc < minDistToCenter) minDistToCenter = dc;
 
       this.trackSamples.push({
         x: p.x,
@@ -810,10 +800,6 @@ export class GoKartController {
         arcMeters: cumArc[i],
       });
     }
-
-    // Non-circular F1 circuit uses strict lateral barrier clamping (±6.0m from spline),
-    // so keep infieldSafeRadius tiny (emergency fallback only) to avoid pushing karts in the Esses.
-    this.infieldSafeRadius = Math.max(4.0, Math.min(minDistToCenter - BARRIER_HALF_WIDTH - 4.0, 10.0));
 
     // 6 ordered checkpoint gates evenly distributed by arc length around the GP circuit
     for (let i = 0; i < GOKART_CHECKPOINT_COUNT; i++) {
@@ -999,29 +985,25 @@ export class GoKartController {
   }
 
   public respawnOnTrack(): void {
-    const resetIdx = (this.nextCheckpoint - 1 + GOKART_CHECKPOINT_COUNT) % GOKART_CHECKPOINT_COUNT;
-    const gate = this.checkpoints[resetIdx] ?? this.checkpoints[0];
-    if (!gate) return;
-    // Slight offset back on start straight when resetting right at race start
-    const backOffset = resetIdx === 0 ? 1.8 : 0;
-    const sinY = Math.sin(gate.yaw);
-    const cosY = Math.cos(gate.yaw);
-    this.pos.set(gate.x - sinY * backOffset, 0.095, gate.z - cosY * backOffset);
-    this.yaw = gate.yaw;
+    if (this.trackSamples.length === 0) return;
+    const { sample } = this.findClosestTrackSample(this.pos.x, this.pos.z);
+    const tangentYaw = Math.atan2(sample.tx, sample.tz);
+    this.pos.set(sample.x, this.sampleRoadHeight(0), sample.z);
+    this.yaw = tangentYaw;
     this.vel.set(0, 0, 0);
     this.speed = 0;
     this.steering = 0;
     this.isDrifting = false;
     this.isBoosting = false;
     this.wrongWay = false;
+    this.isTouchingCurb = false;
     this.kart.root.position.copy(this.pos);
     this.kart.root.rotation.set(0, this.yaw, 0);
     this.kart.bodyTilt.rotation.set(0, 0, 0);
   }
 
-  private sampleRoadHeight(lateral: number): number {
-    const ratio = clamp((lateral + TRACK_HALF_WIDTH) / (TRACK_HALF_WIDTH * 2), 0, 1);
-    return 0.05 + ratio * 0.09; // Matches VenueArchitectures banking (0.05 inner, 0.14 outer)
+  private sampleRoadHeight(_lateral: number): number {
+    return 0.06; // Flat y = 0 F1 circuit asphalt surface
   }
 
   private findClosestTrackSample(x: number, z: number): {
@@ -1349,7 +1331,15 @@ export class GoKartController {
 
   private resolveTrackBoundary(dt: number): void {
     const closest = this.findClosestTrackSample(this.pos.x, this.pos.z);
-    const { sample, lateral } = closest;
+    const { sample, lateral, distSq } = closest;
+
+    // If the kart somehow gets far off-track (> trackHalfWidth + 4m), cleanly respawn
+    // onto the nearest asphalt centerline point facing forward along the track tangent.
+    const maxOffTrack = TRACK_HALF_WIDTH + 4.0;
+    if (Math.abs(lateral) > maxOffTrack || distSq > maxOffTrack * maxOffTrack) {
+      this.respawnOnTrack();
+      return;
+    }
 
     this.pos.y = this.sampleRoadHeight(lateral);
     this.isTouchingCurb = Math.abs(lateral) > CURB_START_OFFSET;
@@ -1361,35 +1351,35 @@ export class GoKartController {
     const headingDot = fwdX * sample.tx + fwdZ * sample.tz;
     this.wrongWay = this.speed > 2.2 && headingDot < -0.35;
 
-    // Soft tire-barrier bounce at outer/inner edges
+    // Clean tangent barrier sliding with gentle speed dampening (never strands or freezes the kart)
     if (Math.abs(lateral) > BARRIER_HALF_WIDTH) {
       const sign = Math.sign(lateral);
-      const excess = Math.abs(lateral) - BARRIER_HALF_WIDTH;
-      this.pos.x -= sample.px * sign * excess;
-      this.pos.z -= sample.pz * sign * excess;
+      this.pos.x = sample.x + sample.px * sign * BARRIER_HALF_WIDTH;
+      this.pos.z = sample.z + sample.pz * sign * BARRIER_HALF_WIDTH;
 
-      // Reflect outward velocity component softly so kart slides cleanly along barriers
       const vLat = this.vel.x * sample.px + this.vel.z * sample.pz;
+      const vTan = this.vel.x * sample.tx + this.vel.z * sample.tz;
+
       if (vLat * sign > 0) {
-        const bounce = -vLat * 1.42;
-        this.vel.x += sample.px * bounce;
-        this.vel.z += sample.pz * bounce;
-        this.speed *= Math.max(0.58, 1 - 0.5 * dt - Math.min(0.28, Math.abs(vLat) * 0.03));
-        const intensity = clamp(Math.abs(vLat) / 14, 0.15, 1);
-        this.camShake = Math.max(this.camShake, intensity * 0.18);
+        const scrapeDamp = Math.max(0.84, 1 - 0.55 * dt - Math.min(0.12, Math.abs(vLat) * 0.01));
+        const slideTan = vTan * scrapeDamp;
+        // Project velocity smoothly along track tangent with a tiny inward separation nudge
+        this.vel.x = sample.tx * slideTan - sample.px * sign * 0.35;
+        this.vel.z = sample.tz * slideTan - sample.pz * sign * 0.35;
+
+        // Gently guide nose parallel to the barrier so the kart never gets wedged
+        const tangentYaw = Math.atan2(sample.tx, sample.tz);
+        const alignTarget = headingDot >= -0.2 ? tangentYaw : tangentYaw + Math.PI;
+        this.yaw = lerpAngle(this.yaw, alignTarget, Math.min(1, dt * 5.5));
+
+        const newFwdX = Math.sin(this.yaw);
+        const newFwdZ = Math.cos(this.yaw);
+        this.speed = this.vel.x * newFwdX + this.vel.z * newFwdZ;
+
+        const intensity = clamp(Math.abs(vLat) / 14, 0.12, 1);
+        this.camShake = Math.max(this.camShake, intensity * 0.14);
         this.callbacks.onBarrierHit?.(intensity);
       }
-    }
-
-    // Clamp far from infield pit building dynamically scaled for the circuit
-    const distFromCenter = Math.hypot(
-      this.pos.x - this.trackCenter.x,
-      this.pos.z - this.trackCenter.z
-    );
-    if (distFromCenter < this.infieldSafeRadius) {
-      const push = (this.infieldSafeRadius - distFromCenter) / (distFromCenter || 1);
-      this.pos.x += (this.pos.x - this.trackCenter.x) * push;
-      this.pos.z += (this.pos.z - this.trackCenter.z) * push;
     }
   }
 

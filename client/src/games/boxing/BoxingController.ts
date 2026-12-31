@@ -110,11 +110,13 @@ export const BOXING_BAG_COMBO_WINDOW_MS = 2600;
 
 /**
  * Local coordinates of the heavy bag inside Venue_Boxing matching VenueArchitectures.ts exactly:
- * bagFrame at (6.8, 0, 1.0), overhead bfArm bottom at y=2.86 (center 2.95, h=0.18),
- * static heavyBag cylinder at (+0.35, 1.85, 0) inside bagFrame -> local (7.15, 2.86, 1.0).
+ * VenueArchitectures.buildBoxingRing() places bagFrame at (6.2, 0, 2.0) with bagHangX = -0.35,
+ * overhead bfArm at y = 2.96 (h = 0.18 -> bottom hanger at y = 2.87), and static heavyBag at (-0.35, 1.85, 0)
+ * -> ring-local pivot (5.85, 2.87, 2.0) and center (5.85, 1.85, 2.0).
+ * VenueArchitectures also exposes `heavyBagPosition` (THREE.Vector3) for direct world lookup.
  */
-export const BOXING_BAG_PIVOT_LOCAL: Vec3 = { x: 7.15, y: 2.86, z: 1.0 };
-export const BOXING_BAG_CENTER_LOCAL: Vec3 = { x: 7.15, y: 1.85, z: 1.0 };
+export const BOXING_BAG_PIVOT_LOCAL: Vec3 = { x: 5.85, y: 2.87, z: 2.0 };
+export const BOXING_BAG_CENTER_LOCAL: Vec3 = { x: 5.85, y: 1.85, z: 2.0 };
 
 const COS_RING = Math.cos(BOXING_RING_ROTATION_Y);
 const SIN_RING = Math.sin(BOXING_RING_ROTATION_Y);
@@ -522,6 +524,7 @@ export interface BoxingControllerOptions {
   network?: NetworkClient | null;
   tableId?: string;
   myPlayerId?: string | null;
+  heavyBagPosition?: Vec3 | THREE.Vector3 | null;
 }
 
 /**
@@ -547,10 +550,11 @@ export class BoxingController {
   private readonly disposedGeos: THREE.BufferGeometry[] = [];
   private readonly disposedMats: THREE.Material[] = [];
 
-  // Swinging punching bag rig replacing static Venue_Boxing bag while mounted
+  // Swinging punching bag rig replacing static Venue_Boxing bag & chain while mounted
   private bagPivot: THREE.Group | null = null;
   private bagPivotWorld = new THREE.Vector3();
   private staticBagRef: THREE.Object3D | null = null;
+  private staticBagChainRef: THREE.Object3D | null = null;
   private bagAngleX = 0;
   private bagAngleZ = 0;
   private bagVelX = 0;
@@ -610,11 +614,13 @@ export class BoxingController {
     this.tableId = opts.tableId ?? 'boxing-1';
     this.myPlayerId = opts.myPlayerId ?? null;
 
-    this.bagWorldCenter = ringLocalToWorld(
-      BOXING_BAG_CENTER_LOCAL.x,
-      BOXING_BAG_CENTER_LOCAL.y,
-      BOXING_BAG_CENTER_LOCAL.z
-    );
+    this.bagWorldCenter = opts.heavyBagPosition
+      ? { x: opts.heavyBagPosition.x, y: opts.heavyBagPosition.y, z: opts.heavyBagPosition.z }
+      : ringLocalToWorld(
+          BOXING_BAG_CENTER_LOCAL.x,
+          BOXING_BAG_CENTER_LOCAL.y,
+          BOXING_BAG_CENTER_LOCAL.z
+        );
 
     this.fxGroup.name = 'BoxingFXGroup';
     this.scene.add(this.fxGroup);
@@ -781,11 +787,11 @@ export class BoxingController {
 
   private mountSwingingPunchingBag(): void {
     const venueBoxing = this.scene.getObjectByName('Venue_Boxing');
-    let pivotWorld = ringLocalToWorld(
-      BOXING_BAG_PIVOT_LOCAL.x,
-      BOXING_BAG_PIVOT_LOCAL.y,
-      BOXING_BAG_PIVOT_LOCAL.z
-    );
+    let pivotWorld: Vec3 = {
+      x: this.bagWorldCenter.x,
+      y: this.bagWorldCenter.y + (BOXING_BAG_PIVOT_LOCAL.y - BOXING_BAG_CENTER_LOCAL.y),
+      z: this.bagWorldCenter.z,
+    };
 
     // Find ONLY the actual heavyBag cylinder inside bagFrame (NOT the corner posts, which have radius 0.18!)
     if (venueBoxing) {
@@ -804,7 +810,7 @@ export class BoxingController {
           this.staticBagRef = obj;
           obj.visible = false;
 
-          // Compute exact hanger bottom from overhead steel bfArm beam inside the same bagFrame group
+          // Compute exact hanger bottom from overhead steel bfArm beam & hide static bfChain inside bagFrame
           let hangerLocalY = BOXING_BAG_PIVOT_LOCAL.y;
           for (const sibling of obj.parent.children) {
             if (
@@ -813,7 +819,15 @@ export class BoxingController {
               sibling.position.y > 2.4
             ) {
               hangerLocalY = sibling.position.y - sibling.geometry.parameters.height * 0.5;
-              break;
+            } else if (
+              !this.staticBagChainRef &&
+              sibling instanceof THREE.Mesh &&
+              sibling.geometry instanceof THREE.CylinderGeometry &&
+              sibling.geometry.parameters.radiusTop <= 0.06 &&
+              sibling.position.y > 2.3
+            ) {
+              this.staticBagChainRef = sibling;
+              sibling.visible = false;
             }
           }
           const exactWorld = obj.parent.localToWorld(
@@ -1200,6 +1214,10 @@ export class BoxingController {
 
   public getCameraShakeOffset(): THREE.Vector3 {
     return this.shakeOffset;
+  }
+
+  public getHeavyBagWorldPosition(): Vec3 {
+    return { ...this.bagWorldCenter };
   }
 
   public isNearPunchingBag(playerWorldPos: Vec3): boolean {
@@ -1708,7 +1726,7 @@ export class BoxingController {
     }
 
     // Punching bag damped 2D pendulum physics + vertical bounce
-    // Asymmetric clamp on bagAngleZ prevents bag from swinging into vertical steel post at local -X
+    // Asymmetric clamp on bagAngleZ prevents bag from swinging into vertical steel post at local +X (bfPost at +0.65)
     if (this.bagPivot) {
       const stiffness = 24;
       const damping = 3.2;
@@ -1717,7 +1735,7 @@ export class BoxingController {
       this.bagVelX += accX * simDt;
       this.bagVelZ += accZ * simDt;
       this.bagAngleX = clamp(this.bagAngleX + this.bagVelX * simDt, -0.68, 0.68);
-      this.bagAngleZ = clamp(this.bagAngleZ + this.bagVelZ * simDt, -0.32, 0.72);
+      this.bagAngleZ = clamp(this.bagAngleZ + this.bagVelZ * simDt, -0.72, 0.32);
 
       const vAcc = -48 * this.bagBounceY - 7.5 * this.bagBounceVelY;
       this.bagBounceVelY += vAcc * simDt;
@@ -1777,13 +1795,14 @@ export class BoxingController {
         rig.root.position.set(worldPos.x, worldPos.y, worldPos.z);
         rig.root.rotation.y = fRot + BOXING_RING_ROTATION_Y;
       } else if (showAtBag) {
-        // Anchor local solo bag-training glove rig directly facing the hanging heavy bag
+        // Anchor local solo bag-training glove rig directly facing the live hanging heavy bag
+        const bagLocalNow = worldToRingLocal(this.bagWorldCenter.x, this.bagWorldCenter.z);
         const standWorld = ringLocalToWorld(
-          BOXING_BAG_CENTER_LOCAL.x - 0.85,
+          bagLocalNow.x - 0.85,
           0,
-          BOXING_BAG_CENTER_LOCAL.z + 0.55
+          bagLocalNow.z + 0.55
         );
-        const standY = Math.max(0, this.bagPivotWorld.y - 2.86);
+        const standY = Math.max(0, this.bagPivotWorld.y - BOXING_BAG_PIVOT_LOCAL.y);
         rig.root.position.set(standWorld.x, standY, standWorld.z);
         rig.root.rotation.y = Math.atan2(
           this.bagWorldCenter.x - standWorld.x,
@@ -1958,6 +1977,10 @@ export class BoxingController {
     if (this.staticBagRef) {
       this.staticBagRef.visible = true;
       this.staticBagRef = null;
+    }
+    if (this.staticBagChainRef) {
+      this.staticBagChainRef.visible = true;
+      this.staticBagChainRef = null;
     }
     for (const rig of this.fighterRigs) {
       this.fxGroup.remove(rig.root);

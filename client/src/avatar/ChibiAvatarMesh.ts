@@ -58,6 +58,7 @@ export class ChibiAvatarMesh {
   private speaking = false;
   private frozen = false;
   private onScooter = false;
+  private scooterLedOn = false;
   private djMode = false;
   private hasCrown = false;
   private lastGroupRotY = 0;
@@ -112,6 +113,7 @@ export class ChibiAvatarMesh {
 
   // Pre-built toggleable attachments
   private scooterGroup = new THREE.Group();
+  private scooterLedGroup = new THREE.Group();
   private scooterFrontWheel = new THREE.Group();
   private scooterRearWheel = new THREE.Group();
   private djHeadphonesGroup = new THREE.Group();
@@ -368,7 +370,6 @@ export class ChibiAvatarMesh {
     const brassMat = makeStd('#D4A259', 0.25, 0.88);
     const redAccent = makeStd('#C24136', 0.45, 0.2);
     const tireMat = makeStd('#181B20', 0.88, 0.05);
-    const creamMat = makeStd('#F4EFE6', 0.5, 0.1);
 
     // Main painted deck + dark grip tape top
     const deck = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.068, 1.12), deckMat);
@@ -460,33 +461,34 @@ export class ChibiAvatarMesh {
       g.add(grip, endCap);
     }
 
-    // Warm front headlight housing + lens + soft beam cone mesh
-    const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.048, 0.08, 12), brassMat);
-    housing.rotation.x = Math.PI / 2;
-    housing.position.set(0, 1.03, 0.38);
-    const lens = new THREE.Mesh(
-      new THREE.CircleGeometry(0.05, 14),
-      makeStd(creamMat.color.getHex(), 0.1, 0.05, { emissive: '#FFE8A3', emissiveIntensity: 2.2 })
-    );
-    lens.position.set(0, 1.03, 0.422);
-    g.add(housing, lens);
-
-    const coneGeo = new THREE.ConeGeometry(0.72, 2.8, 16, 1, true);
-    coneGeo.translate(0, -1.4, 0);
-    coneGeo.rotateX(-Math.PI / 2);
-    const coneMat = new THREE.MeshBasicMaterial({
-      color: '#FFEBB5',
+    // Optional subtle glowing LED strips along left & right edges of the scooter deck (off by default)
+    const ledGroup = this.scooterLedGroup;
+    ledGroup.visible = this.scooterLedOn;
+    const ledStripMat = makeStd('#FFE8A3', 0.15, 0.05, {
+      emissive: '#FFCC66',
+      emissiveIntensity: 2.2,
+    });
+    const ledHaloMat = new THREE.MeshBasicMaterial({
+      color: '#FFD97D',
       transparent: true,
-      opacity: 0.12,
+      opacity: 0.32,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    const cone = new THREE.Mesh(coneGeo, coneMat);
-    cone.position.set(0, 1.03, 0.43);
-    cone.rotation.x = 0.24;
-    cone.userData.noShadow = true;
-    g.add(cone);
+    const ledStripGeo = new THREE.BoxGeometry(0.012, 0.016, 0.96);
+    const ledHaloGeo = new THREE.PlaneGeometry(0.055, 0.96);
+    ledHaloGeo.rotateX(-Math.PI / 2);
+    for (const side of [-1, 1]) {
+      const strip = new THREE.Mesh(ledStripGeo, ledStripMat);
+      strip.position.set(side * 0.197, 0.144, 0);
+      strip.userData.noShadow = true;
+      const halo = new THREE.Mesh(ledHaloGeo, ledHaloMat);
+      halo.position.set(side * 0.185, 0.123, 0);
+      halo.userData.noShadow = true;
+      ledGroup.add(strip, halo);
+    }
+    g.add(ledGroup);
 
     this.enableShadowsRecursively(g);
   }
@@ -625,6 +627,11 @@ export class ChibiAvatarMesh {
     this.onScooter = active;
     if (!active) this.scooterLean = 0;
     this.updateAttachmentVisibility();
+  }
+
+  public setScooterLed(active: boolean): void {
+    this.scooterLedOn = active;
+    this.scooterLedGroup.visible = active;
   }
 
   public setDjMode(active: boolean): void {
@@ -803,26 +810,53 @@ export class ChibiAvatarMesh {
     const { bottomStyle, bottomColor, shoeColor, skinTone, topAccent } = this.config;
     const legMat = makeStd(bottomColor, 0.78);
     const bootMat = makeStd(shoeColor, 0.52, 0.08);
-    const bootTrimMat = makeStd(darkenColor(shoeColor, 0.78), 0.58, 0.1);
+    const bootTrimMat = makeStd(darkenColor(shoeColor, 0.76), 0.58, 0.1);
     const soleMat = makeStd('#1C2128', 0.88);
     const furMat = makeStd('#F4EFE6', 0.92);
-    const furShadowMat = makeStd('#E6DEC8', 0.94);
     const brassMat = makeStd('#D4A259', 0.28, 0.86);
     const laceMat = makeStd('#3A2E28', 0.82);
     const skinMat = makeStd(skinTone, 0.62);
 
-    // Shared geometries reused across both legs/boots for 60 FPS craft detail
+    // Smooth rounded stadium/pill footprint helper (zero sharp box corners or z-fighting)
+    const makeRoundedSoleGeo = (
+      width: number,
+      length: number,
+      height: number,
+      bevel = 0.004
+    ): THREE.BufferGeometry => {
+      const r = width * 0.5;
+      const halfStraight = Math.max(0.001, (length - width) * 0.5);
+      const shape = new THREE.Shape();
+      shape.absarc(0, halfStraight, r, 0, Math.PI, false);
+      shape.absarc(0, -halfStraight, r, Math.PI, Math.PI * 2, false);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: Math.max(0.002, height - bevel * 2),
+        bevelEnabled: bevel > 0,
+        bevelThickness: bevel,
+        bevelSize: bevel,
+        bevelSegments: 2,
+        curveSegments: 14,
+      });
+      // Map shape (X, Y) -> world (X, -Z) and extrusion +Z -> world +Y, bottom resting at local y = 0
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(0, bevel, 0);
+      return geo;
+    };
+
+    // Shared sculpted geometries reused across both legs/boots
     const legGeo = new THREE.CapsuleGeometry(0.105, 0.12, 8, 14);
-    const bootGeo = new THREE.BoxGeometry(0.19, 0.13, 0.25);
-    const toeGeo = new THREE.SphereGeometry(0.098, 14, 10);
-    const soleGeo = new THREE.BoxGeometry(0.208, 0.034, 0.294);
-    const weltGeo = new THREE.BoxGeometry(0.202, 0.014, 0.282);
-    const cuffRingGeo = new THREE.TorusGeometry(0.102, 0.029, 8, 16);
-    const furBeadGeo = new THREE.SphereGeometry(0.034, 8, 7);
-    const strapGeo = new THREE.BoxGeometry(0.2, 0.024, 0.038);
-    const buckleGeo = new THREE.BoxGeometry(0.038, 0.034, 0.022);
-    const eyeletGeo = new THREE.SphereGeometry(0.011, 6, 6);
-    const laceGeo = new THREE.BoxGeometry(0.072, 0.01, 0.012);
+    const soleGeo = makeRoundedSoleGeo(0.194, 0.286, 0.032, 0.004);
+    const weltGeo = makeRoundedSoleGeo(0.186, 0.276, 0.012, 0.002);
+    const footCapsuleGeo = new THREE.CapsuleGeometry(0.085, 0.096, 10, 18);
+    footCapsuleGeo.rotateX(Math.PI / 2);
+    const ankleShaftGeo = new THREE.CylinderGeometry(0.085, 0.091, 0.112, 18);
+    const heelCounterGeo = new THREE.CylinderGeometry(0.093, 0.094, 0.046, 16, 1, false, Math.PI * 0.62, Math.PI * 0.76);
+    const cuffTorusGeo = new THREE.TorusGeometry(0.091, 0.028, 12, 22);
+    const laceGeo = new THREE.CapsuleGeometry(0.007, 0.046, 6, 8);
+    laceGeo.rotateZ(Math.PI / 2);
+    const eyeletGeo = new THREE.SphereGeometry(0.0105, 8, 6);
+    const rivetGeo = new THREE.SphereGeometry(0.012, 8, 6);
 
     const freezeStatic = (m: THREE.Mesh): THREE.Mesh => {
       m.updateMatrix();
@@ -832,6 +866,8 @@ export class ChibiAvatarMesh {
 
     const buildLeg = (pivot: THREE.Group, isLeft: boolean): void => {
       const footX = isLeft ? -0.01 : 0.01;
+      const outerSign = isLeft ? -1 : 1;
+
       // Short chunky thigh/shin
       const upperMat = bottomStyle === 9 ? skinMat : legMat;
       const legMesh = new THREE.Mesh(legGeo, upperMat);
@@ -844,14 +880,14 @@ export class ChibiAvatarMesh {
         const shortCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.118, 0.12, 14), legMat);
         shortCuff.position.set(0, -0.02, 0);
         pivot.add(freezeStatic(shortCuff));
-        const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.11, 14), furMat);
-        sock.position.set(0, -0.18, 0);
+        const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.094, 0.094, 0.11, 14), furMat);
+        sock.position.set(0, -0.175, 0);
         pivot.add(freezeStatic(sock));
       } else if (bottomStyle === 2) {
         // Puffy snow pants cuff
-        const puff = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.036, 8, 16), legMat);
+        const puff = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.034, 8, 16), legMat);
         puff.rotation.x = Math.PI / 2;
-        puff.position.set(0, -0.17, 0);
+        puff.position.set(0, -0.162, 0);
         pivot.add(freezeStatic(puff));
       } else if (bottomStyle === 4 || bottomStyle === 8) {
         // Plaid/pajama stripe accent
@@ -863,63 +899,60 @@ export class ChibiAvatarMesh {
         pivot.add(freezeStatic(stripe));
       }
 
-      // Cozy chunky winter boot
-      const boot = new THREE.Mesh(bootGeo, bootMat);
-      boot.position.set(footX, -0.265, 0.04);
-      boot.castShadow = true;
-      pivot.add(freezeStatic(boot));
-
-      const toe = new THREE.Mesh(toeGeo, bootMat);
-      toe.position.set(footX, -0.268, 0.135);
-      toe.scale.set(0.97, 0.7, 0.92);
-      pivot.add(freezeStatic(toe));
-
-      // Handcrafted stitched welt trim between sole and upper
-      const welt = new THREE.Mesh(weltGeo, brassMat);
-      welt.position.set(footX, -0.305, 0.05);
-      pivot.add(freezeStatic(welt));
-
+      // 1. Flat dark rubber sole with smooth rounded pill footprint (y: -0.340 .. -0.308)
       const sole = new THREE.Mesh(soleGeo, soleMat);
-      sole.position.set(footX, -0.324, 0.052);
+      sole.position.set(footX, -0.34, 0.044);
       pivot.add(freezeStatic(sole));
 
-      // Side heel counter & buckle strap detail
-      const heel = new THREE.Mesh(strapGeo, bootTrimMat);
-      heel.position.set(footX, -0.258, 0.088);
-      pivot.add(freezeStatic(heel));
+      // 2. Stitched brass welt trim resting cleanly atop the sole (y: -0.308 .. -0.296)
+      const welt = new THREE.Mesh(weltGeo, brassMat);
+      welt.position.set(footX, -0.308, 0.044);
+      pivot.add(freezeStatic(welt));
 
-      const buckle = new THREE.Mesh(buckleGeo, brassMat);
-      buckle.position.set(footX + (isLeft ? -0.102 : 0.102), -0.258, 0.088);
-      pivot.add(freezeStatic(buckle));
+      // 3. Smooth sculpted rounded foot & toe dome (tucked cleanly inside sole/welt with zero sharp edges)
+      const footDome = new THREE.Mesh(footCapsuleGeo, bootMat);
+      footDome.position.set(footX, -0.272, 0.044);
+      footDome.scale.set(1.02, 0.62, 1.0);
+      footDome.castShadow = true;
+      pivot.add(freezeStatic(footDome));
 
-      // Mini laced front vamp + brass eyelets
-      for (let li = 0; li < 2; li++) {
-        const ly = -0.236 - li * 0.026;
-        const lz = 0.168 + li * 0.014;
+      // 4. Clean cylindrical ankle shaft rising from welt into cuff (y: -0.296 .. -0.184)
+      const ankle = new THREE.Mesh(ankleShaftGeo, bootMat);
+      ankle.position.set(footX, -0.24, 0.002);
+      ankle.castShadow = true;
+      pivot.add(freezeStatic(ankle));
+
+      // 5. Subtle darker sculpted heel counter wrapping the back of the boot
+      const heelCounter = new THREE.Mesh(heelCounterGeo, bootTrimMat);
+      heelCounter.position.set(footX, -0.273, 0.002);
+      pivot.add(freezeStatic(heelCounter));
+
+      // 6. Subtle outer brass ankle rivet
+      const rivet = new THREE.Mesh(rivetGeo, brassMat);
+      rivet.position.set(footX + outerSign * 0.09, -0.244, 0.004);
+      pivot.add(freezeStatic(rivet));
+
+      // 7. Rounded front instep laces + brass eyelets flush on the vamp
+      const laceSpecs: [number, number][] = [
+        [-0.218, 0.091],
+        [-0.244, 0.097],
+      ];
+      for (const [ly, lz] of laceSpecs) {
         const lace = new THREE.Mesh(laceGeo, laceMat);
         lace.position.set(footX, ly, lz);
         pivot.add(freezeStatic(lace));
-        for (const ex of [-0.036, 0.036]) {
+        for (const ex of [-0.028, 0.028]) {
           const eyelet = new THREE.Mesh(eyeletGeo, brassMat);
           eyelet.position.set(footX + ex, ly, lz - 0.002);
           pivot.add(freezeStatic(eyelet));
         }
       }
 
-      // Plush layered boot fur-trim cuff (inner collar + scalloped puff beads)
-      const cuff = new THREE.Mesh(cuffRingGeo, furMat);
+      // 8. Clean plush rounded upper fur cuff sealing the leg-to-boot transition
+      const cuff = new THREE.Mesh(cuffTorusGeo, furMat);
       cuff.rotation.x = Math.PI / 2;
-      cuff.position.set(0, -0.205, 0.01);
+      cuff.position.set(footX, -0.186, 0.002);
       pivot.add(freezeStatic(cuff));
-
-      const puffCount = 8;
-      for (let pi = 0; pi < puffCount; pi++) {
-        const ang = (pi / puffCount) * Math.PI * 2 + 0.2;
-        const bead = new THREE.Mesh(furBeadGeo, pi % 2 === 0 ? furMat : furShadowMat);
-        bead.scale.set(1.12, 0.88, 1.05);
-        bead.position.set(Math.cos(ang) * 0.106, -0.202 + (pi % 2 === 0 ? 0.006 : -0.004), 0.01 + Math.sin(ang) * 0.104);
-        pivot.add(freezeStatic(bead));
-      }
     };
 
     buildLeg(this.leftLegPivot, true);
@@ -2097,194 +2130,255 @@ export class ChibiAvatarMesh {
       case 1: // Klasik Bere
       case 11: // Ponponlu Bere
       case 12: { // Kar Gözlüklü Bere
+        // Snug knit dome sitting cleanly from forehead hairline (y ≈ 0.61) over crown (y ≈ 0.925)
         const beanie = new THREE.Mesh(
-          new THREE.SphereGeometry(0.515, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.56),
+          new THREE.SphereGeometry(0.505, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.39),
           hatMat
         );
         beanie.position.set(0, 0.44, -0.01);
-        beanie.scale.set(1.04, 0.96, 1.0);
+        beanie.scale.set(1.04, 0.96, 0.985);
         beanie.castShadow = true;
         this.hatGroup.add(beanie);
 
-        const brim = new THREE.Mesh(new THREE.TorusGeometry(0.495, 0.072, 12, 26), hatMat);
+        const brim = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.062, 12, 26), hatMat);
         brim.rotation.x = Math.PI / 2;
-        brim.position.set(0, 0.62, 0.01);
-        brim.scale.set(1.04, 0.99, 1);
+        brim.position.set(0, 0.62, -0.01);
+        brim.scale.set(1.04, 0.98, 1);
         this.hatGroup.add(brim);
 
         if (hatStyle === 11 || hatStyle === 12) {
-          const pom = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), hatStyle === 11 ? whiteFur : accentMat);
-          pom.position.set(0, 0.97, -0.04);
+          const pom = new THREE.Mesh(new THREE.SphereGeometry(0.108, 14, 12), hatStyle === 11 ? whiteFur : accentMat);
+          pom.position.set(0, 0.955, -0.02);
           this.hatGroup.add(pom);
         }
         if (hatStyle === 12) {
-          const goggleFrame = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.14, 0.12), darkMat);
-          goggleFrame.position.set(0, 0.71, 0.42);
+          const goggleFrame = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.13, 0.1), darkMat);
+          goggleFrame.position.set(0, 0.695, 0.425);
+          goggleFrame.rotation.x = -0.18;
           const goggleLens = new THREE.Mesh(
-            new THREE.BoxGeometry(0.46, 0.1, 0.13),
+            new THREE.BoxGeometry(0.42, 0.092, 0.11),
             makeStd('#E07A5F', 0.12, 0.55)
           );
-          goggleLens.position.set(0, 0.71, 0.43);
+          goggleLens.position.set(0, 0.695, 0.435);
+          goggleLens.rotation.x = -0.18;
           this.hatGroup.add(goggleFrame, goggleLens);
         }
         break;
       }
       case 2: { // Noel Şapkası
         const redMat = makeStd('#C24136', 0.85);
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.495, 0.088, 12, 26), whiteFur);
+        const cap = new THREE.Mesh(
+          new THREE.SphereGeometry(0.495, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.38),
+          redMat
+        );
+        cap.position.set(0, 0.45, -0.01);
+        cap.scale.set(1.04, 0.95, 0.98);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.076, 12, 26), whiteFur);
         rim.rotation.x = Math.PI / 2;
-        rim.position.set(0, 0.63, 0);
-        rim.scale.set(1.04, 0.99, 1);
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.68, 20), redMat);
-        cone.position.set(0.06, 0.92, -0.06);
-        cone.rotation.z = -0.35;
-        cone.rotation.x = -0.18;
-        const pom = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), whiteFur);
-        pom.position.set(0.24, 1.18, -0.16);
-        this.hatGroup.add(rim, cone, pom);
+        rim.position.set(0, 0.625, -0.01);
+        rim.scale.set(1.04, 0.98, 1);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.56, 20), redMat);
+        cone.position.set(0.08, 0.98, -0.04);
+        cone.rotation.z = -0.38;
+        cone.rotation.x = -0.16;
+        const pom = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), whiteFur);
+        pom.position.set(0.19, 1.24, -0.09);
+        this.hatGroup.add(cap, rim, cone, pom);
         break;
       }
       case 3: { // Kasket
-        const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.49, 0.22, 20), hatMat);
-        crown.position.set(0, 0.71, -0.02);
-        crown.scale.set(1.04, 1, 1.02);
-        const bill = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.04, 18, 1, false, -Math.PI * 0.5, Math.PI), hatMat);
-        bill.position.set(0, 0.62, 0.28);
-        bill.rotation.x = 0.08;
-        this.hatGroup.add(crown, bill);
+        const crown = new THREE.Mesh(
+          new THREE.SphereGeometry(0.502, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.39),
+          hatMat
+        );
+        crown.position.set(0, 0.45, -0.01);
+        crown.scale.set(1.04, 0.96, 0.99);
+        const topBtn = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), accentMat);
+        topBtn.scale.set(1.0, 0.55, 1.0);
+        topBtn.position.set(0, 0.935, -0.01);
+        const bill = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.36, 0.39, 0.032, 20, 1, false, -Math.PI * 0.5, Math.PI),
+          hatMat
+        );
+        bill.position.set(0, 0.625, 0.31);
+        bill.rotation.x = 0.12;
+        bill.scale.set(1.12, 1, 0.85);
+        this.hatGroup.add(crown, topBtn, bill);
         break;
       }
       case 4: { // Altın Taç
-        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.29, 0.16, 16, 1, true), goldMat);
-        band.position.set(0, 0.88, 0);
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.275, 0.15, 18, 1, true), goldMat);
+        band.position.set(0, 0.85, 0);
         band.material.side = THREE.DoubleSide;
-        this.hatGroup.add(band);
+        const rimBottom = new THREE.Mesh(new THREE.TorusGeometry(0.275, 0.018, 8, 22), goldMat);
+        rimBottom.rotation.x = Math.PI / 2;
+        rimBottom.position.set(0, 0.778, 0);
+        this.hatGroup.add(band, rimBottom);
         for (let i = 0; i < 6; i++) {
           const ang = (i / 6) * Math.PI * 2;
-          const pt = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.18, 6), goldMat);
-          pt.position.set(Math.cos(ang) * 0.31, 1.02, Math.sin(ang) * 0.31);
+          const pt = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.16, 6), goldMat);
+          pt.position.set(Math.cos(ang) * 0.295, 0.99, Math.sin(ang) * 0.295);
           const gem = new THREE.Mesh(
-            new THREE.SphereGeometry(0.032, 8, 8),
+            new THREE.SphereGeometry(0.03, 8, 8),
             makeStd(i % 2 === 0 ? '#C24136' : '#2D5447', 0.2, 0.2)
           );
-          gem.position.set(Math.cos(ang) * 0.33, 0.88, Math.sin(ang) * 0.33);
+          gem.position.set(Math.cos(ang) * 0.31, 0.85, Math.sin(ang) * 0.31);
           this.hatGroup.add(pt, gem);
         }
         break;
       }
       case 5: { // Kışlık Kulaklık / Earmuffs
-        const arch = new THREE.Mesh(new THREE.TorusGeometry(0.51, 0.038, 10, 24, Math.PI), darkMat);
-        arch.position.set(0, 0.44, 0);
-        arch.scale.set(1.04, 0.98, 1);
+        const arch = new THREE.Mesh(new THREE.TorusGeometry(0.51, 0.036, 10, 24, Math.PI), darkMat);
+        arch.position.set(0, 0.43, 0);
+        arch.scale.set(1.03, 0.94, 1);
         this.hatGroup.add(arch);
         for (const side of [-1, 1]) {
-          const muff = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), hatMat);
+          const muff = new THREE.Mesh(new THREE.SphereGeometry(0.155, 16, 12), hatMat);
           muff.scale.set(0.58, 1.0, 1.0);
-          muff.position.set(side * 0.52, 0.42, 0.02);
+          muff.position.set(side * 0.52, 0.41, 0.02);
           this.hatGroup.add(muff);
         }
         break;
       }
       case 6: { // Sarı Baret
         const yellow = makeStd('#E8B931', 0.34, 0.1);
-        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.51, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), yellow);
-        dome.position.set(0, 0.54, 0);
-        const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 0.84), yellow);
-        ridge.position.set(0, 0.98, 0);
-        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.56, 0.04, 24), yellow);
-        brim.position.set(0, 0.58, 0.04);
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(0.505, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.4),
+          yellow
+        );
+        dome.position.set(0, 0.46, -0.01);
+        dome.scale.set(1.04, 0.98, 1.0);
+        const ridge = new THREE.Mesh(new THREE.TorusGeometry(0.505, 0.044, 8, 20, Math.PI * 0.68), yellow);
+        ridge.rotation.y = Math.PI / 2;
+        ridge.rotation.z = Math.PI * 0.16;
+        ridge.position.set(0, 0.47, -0.01);
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.545, 0.034, 24), yellow);
+        brim.position.set(0, 0.625, 0.025);
+        brim.scale.set(1.03, 1, 1.06);
         this.hatGroup.add(dome, ridge, brim);
         break;
       }
       case 7: { // Fötr Şapka
-        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.68, 0.045, 24), hatMat);
-        brim.position.set(0, 0.65, 0);
-        brim.scale.set(1.0, 1, 1.08);
-        const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 0.3, 20), hatMat);
-        crown.position.set(0, 0.81, 0);
-        const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.425, 0.435, 0.065, 20), accentMat);
-        ribbon.position.set(0, 0.69, 0);
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.66, 0.04, 24), hatMat);
+        brim.position.set(0, 0.645, 0);
+        brim.scale.set(1.04, 1, 1.08);
+        const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.445, 0.31, 22), hatMat);
+        crown.position.set(0, 0.805, 0);
+        crown.scale.set(1.04, 1, 1.01);
+        const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.435, 0.445, 0.065, 22), accentMat);
+        ribbon.position.set(0, 0.685, 0);
+        ribbon.scale.set(1.04, 1, 1.01);
         this.hatGroup.add(brim, crown, ribbon);
         break;
       }
       case 8: { // Bandana
-        const band = new THREE.Mesh(new THREE.TorusGeometry(0.485, 0.055, 10, 26), hatMat);
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.445, 0.052, 10, 26), hatMat);
         band.rotation.x = Math.PI / 2;
-        band.position.set(0, 0.62, 0);
-        band.scale.set(1.05, 0.99, 1);
-        const knot = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), hatMat);
-        knot.position.set(0, 0.62, -0.5);
+        band.position.set(0, 0.62, -0.01);
+        band.scale.set(1.04, 0.97, 1);
+        const knot = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), hatMat);
+        knot.position.set(0, 0.62, -0.46);
+        for (const side of [-1, 1]) {
+          const tail = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.16, 0.02), hatMat);
+          tail.position.set(side * 0.055, 0.54, -0.48);
+          tail.rotation.z = side * 0.35;
+          tail.rotation.x = 0.25;
+          this.hatGroup.add(tail);
+        }
         this.hatGroup.add(band, knot);
         break;
       }
       case 9: { // Penguen Bere
         const penguinBlack = makeStd('#222A36', 0.82);
-        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.52, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.56), penguinBlack);
-        dome.position.set(0, 0.45, 0);
-        dome.scale.set(1.04, 0.96, 1.0);
-        const beak = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.14, 10), makeStd('#E08A3A', 0.55));
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(0.505, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.39),
+          penguinBlack
+        );
+        dome.position.set(0, 0.44, -0.01);
+        dome.scale.set(1.04, 0.96, 0.99);
+        const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.055, 10, 26), penguinBlack);
+        cuff.rotation.x = Math.PI / 2;
+        cuff.position.set(0, 0.62, -0.01);
+        cuff.scale.set(1.04, 0.98, 1);
+        const beak = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.135, 10), makeStd('#E08A3A', 0.55));
         beak.rotation.x = Math.PI / 2;
-        beak.position.set(0, 0.72, 0.49);
-        this.hatGroup.add(dome, beak);
+        beak.position.set(0, 0.72, 0.46);
+        this.hatGroup.add(dome, cuff, beak);
         for (const side of [-1, 1]) {
-          const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), whiteFur);
-          eyeW.position.set(side * 0.16, 0.78, 0.44);
-          const eyeB = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), darkMat);
-          eyeB.position.set(side * 0.16, 0.78, 0.49);
+          const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), whiteFur);
+          eyeW.position.set(side * 0.145, 0.77, 0.425);
+          const eyeB = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), darkMat);
+          eyeB.position.set(side * 0.145, 0.77, 0.468);
           this.hatGroup.add(eyeW, eyeB);
         }
         break;
       }
       case 10: { // Geyik Boynuzu
-        const band = new THREE.Mesh(new THREE.TorusGeometry(0.49, 0.035, 8, 22, Math.PI), makeStd('#5C3A28', 0.8));
-        band.position.set(0, 0.46, 0);
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.49, 0.034, 8, 22, Math.PI), makeStd('#5C3A28', 0.8));
+        band.position.set(0, 0.45, 0);
+        band.scale.set(1.02, 0.92, 1);
         this.hatGroup.add(band);
         const antlerMat = makeStd('#6B4423', 0.84);
         for (const side of [-1, 1]) {
-          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.045, 0.42, 8), antlerMat);
-          stem.position.set(side * 0.34, 0.98, 0);
-          stem.rotation.z = side * -0.45;
-          const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.22, 8), antlerMat);
-          branch.position.set(side * 0.44, 1.06, 0.04);
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.042, 0.4, 8), antlerMat);
+          stem.position.set(side * 0.29, 0.96, 0);
+          stem.rotation.z = side * -0.42;
+          const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.028, 0.21, 8), antlerMat);
+          branch.position.set(side * 0.39, 1.04, 0.04);
           branch.rotation.z = side * 0.45;
           this.hatGroup.add(stem, branch);
         }
         break;
       }
       case 13: { // Kulaklı Kalpak
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.51, 0.52, 0.28, 22), hatMat);
-        base.position.set(0, 0.74, 0);
-        base.scale.set(1.04, 1, 1.0);
-        this.hatGroup.add(base);
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.5, 0.26, 22), hatMat);
+        base.position.set(0, 0.75, -0.01);
+        base.scale.set(1.04, 1, 0.99);
+        const crownCap = new THREE.Mesh(
+          new THREE.SphereGeometry(0.48, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.32),
+          hatMat
+        );
+        crownCap.position.set(0, 0.65, -0.01);
+        crownCap.scale.set(1.04, 0.62, 0.99);
+        const frontFur = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.22, 8, 12), whiteFur);
+        frontFur.rotation.z = Math.PI / 2;
+        frontFur.scale.set(1.0, 1.0, 0.55);
+        frontFur.position.set(0, 0.74, 0.45);
+        this.hatGroup.add(base, crownCap, frontFur);
         for (const side of [-1, 1]) {
-          const flap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.24), whiteFur);
-          flap.position.set(side * 0.5, 0.48, 0);
-          flap.rotation.z = side * -0.1;
+          const flap = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.2, 8, 12), whiteFur);
+          flap.scale.set(0.65, 1.0, 1.25);
+          flap.position.set(side * 0.505, 0.48, 0.01);
+          flap.rotation.z = side * -0.08;
           this.hatGroup.add(flap);
         }
         break;
       }
       case 14: { // Yılbaşı Çanı Tacı
         const band = new THREE.Mesh(new THREE.TorusGeometry(0.495, 0.032, 8, 22, Math.PI), makeStd('#C24136', 0.6));
-        band.position.set(0, 0.46, 0);
+        band.position.set(0, 0.45, 0);
+        band.scale.set(1.02, 0.92, 1);
         this.hatGroup.add(band);
         for (const side of [-1, 1]) {
-          const bell = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.12, 12), goldMat);
-          bell.position.set(side * 0.26, 0.94, 0.08);
-          bell.rotation.z = side * -0.3;
-          const ball = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), goldMat);
-          ball.position.set(side * 0.27, 0.87, 0.08);
+          const bell = new THREE.Mesh(new THREE.ConeGeometry(0.072, 0.12, 12), goldMat);
+          bell.position.set(side * 0.25, 0.92, 0.05);
+          bell.rotation.z = side * -0.28;
+          const ball = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), goldMat);
+          ball.position.set(side * 0.26, 0.85, 0.05);
           this.hatGroup.add(bell, ball);
         }
         break;
       }
       case 15: { // Silindir Şapka
-        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.64, 0.045, 24), darkMat);
-        brim.position.set(0, 0.66, 0);
-        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.37, 0.48, 22), darkMat);
-        top.position.set(0, 0.9, 0);
-        const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.382, 0.378, 0.08, 22), makeStd('#C24136', 0.5));
-        ribbon.position.set(0, 0.72, 0);
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.64, 0.042, 24), darkMat);
+        brim.position.set(0, 0.65, 0);
+        brim.scale.set(1.03, 1, 1.0);
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.455, 0.43, 0.46, 22), darkMat);
+        top.position.set(0, 0.89, 0);
+        top.scale.set(1.03, 1, 0.99);
+        const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.442, 0.435, 0.078, 22), makeStd('#C24136', 0.5));
+        ribbon.position.set(0, 0.705, 0);
+        ribbon.scale.set(1.03, 1, 0.99);
         this.hatGroup.add(brim, top, ribbon);
         break;
       }
@@ -2296,11 +2390,11 @@ export class ChibiAvatarMesh {
         const herbMat = makeStd('#2D5447', 0.85);
 
         const whiteBlobs: [number, number, number, number, number][] = [
-          [0, 0.865, 0, 0.3, 0.055],
-          [-0.17, 0.84, 0.11, 0.17, 0.045],
-          [0.19, 0.835, -0.09, 0.18, 0.045],
-          [-0.13, 0.835, -0.15, 0.16, 0.042],
-          [0.15, 0.84, 0.16, 0.15, 0.042],
+          [0, 0.885, 0, 0.3, 0.055],
+          [-0.17, 0.86, 0.11, 0.17, 0.045],
+          [0.19, 0.855, -0.09, 0.18, 0.045],
+          [-0.13, 0.855, -0.15, 0.16, 0.042],
+          [0.15, 0.86, 0.16, 0.15, 0.042],
         ];
         for (const [bx, by, bz, r, sy] of whiteBlobs) {
           const blob = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), eggWhiteMat);
@@ -2312,25 +2406,25 @@ export class ChibiAvatarMesh {
         // Subtle golden crispy fried edge
         const crispyEdge = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.016, 6, 22), crispyRimMat);
         crispyEdge.rotation.x = Math.PI / 2;
-        crispyEdge.position.set(0.01, 0.855, 0.01);
+        crispyEdge.position.set(0.01, 0.875, 0.01);
         crispyEdge.scale.set(1.06, 0.96, 1);
         this.hatGroup.add(crispyEdge);
 
         // Plump sunny-side-up yolk + glossy specular highlight
         const yolk = new THREE.Mesh(new THREE.SphereGeometry(0.145, 18, 14), yolkMat);
         yolk.scale.set(1.0, 0.56, 1.0);
-        yolk.position.set(0.03, 0.91, 0.02);
+        yolk.position.set(0.03, 0.93, 0.02);
         const shine = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), makeStd('#FFFDF7', 0.1));
         shine.scale.set(1.2, 0.45, 0.8);
-        shine.position.set(-0.015, 0.985, 0.07);
+        shine.position.set(-0.015, 1.005, 0.07);
         this.hatGroup.add(yolk, shine);
 
         // Black pepper & parsley flecks
         const specks: [number, number, number, boolean][] = [
-          [-0.14, 0.888, 0.08, false],
-          [0.18, 0.882, -0.04, true],
-          [-0.08, 0.886, -0.14, false],
-          [0.12, 0.885, 0.14, true],
+          [-0.14, 0.908, 0.08, false],
+          [0.18, 0.902, -0.04, true],
+          [-0.08, 0.906, -0.14, false],
+          [0.12, 0.905, 0.14, true],
         ];
         for (const [sx, sy, sz, isHerb] of specks) {
           const sp = new THREE.Mesh(
@@ -2366,16 +2460,18 @@ export class ChibiAvatarMesh {
           rollGroup.add(ridge);
         }
 
-        // Fluttering perforated toilet paper tail!
+        // Fluttering perforated toilet paper tail draped cleanly outward past the side of the head!
         const tailPivot = new THREE.Group();
-        tailPivot.position.set(0.23, 0.06, -0.04);
-        const sheet1 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.22, 0.22), paperMat);
-        sheet1.position.set(0.01, -0.11, 0);
+        tailPivot.position.set(0.24, 0.05, -0.04);
+        const sheet1 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.24, 0.22), paperMat);
+        sheet1.position.set(0.12, -0.06, 0);
+        sheet1.rotation.z = 0.82;
         const perfLine = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.012, 0.222), perfMat);
-        perfLine.position.set(0.01, -0.22, 0);
-        const sheet2 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.2, 0.22), paperMat);
-        sheet2.position.set(0.028, -0.32, 0);
-        sheet2.rotation.z = 0.14;
+        perfLine.position.set(0.21, -0.14, 0);
+        perfLine.rotation.z = 0.6;
+        const sheet2 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.22, 0.22), paperMat);
+        sheet2.position.set(0.27, -0.25, 0);
+        sheet2.rotation.z = 0.22;
         tailPivot.add(sheet1, perfLine, sheet2);
         rollGroup.add(tailPivot);
 
@@ -2389,18 +2485,18 @@ export class ChibiAvatarMesh {
         const rubberBase = makeStd('#1C2128', 0.88, 0.05);
 
         const coneGroup = new THREE.Group();
-        coneGroup.position.set(0, 0.72, 0);
-        coneGroup.rotation.z = 0.07;
+        coneGroup.position.set(0, 0.79, 0);
+        coneGroup.rotation.z = 0.06;
         coneGroup.rotation.x = -0.04;
 
-        const base = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.065, 0.68), rubberBase);
-        const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.024, 0.62), coneOrange);
-        baseTrim.position.y = 0.042;
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.285, 0.62, 20), coneOrange);
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.055, 0.62), rubberBase);
+        const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.022, 0.56), coneOrange);
+        baseTrim.position.y = 0.038;
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.32, 0.62, 20), coneOrange);
         body.position.y = 0.35;
-        const stripeLow = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.225, 0.11, 20), stripeWhite);
+        const stripeLow = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.25, 0.11, 20), stripeWhite);
         stripeLow.position.y = 0.23;
-        const stripeHigh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.148, 0.1, 20), stripeWhite);
+        const stripeHigh = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.165, 0.1, 20), stripeWhite);
         stripeHigh.position.y = 0.44;
 
         coneGroup.add(base, baseTrim, body, stripeLow, stripeHigh);
@@ -2414,12 +2510,12 @@ export class ChibiAvatarMesh {
         const leafDarkMat = makeStd('#2D5447', 0.68);
 
         const mound = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), soilMat);
-        mound.scale.set(1.2, 0.42, 1.2);
-        mound.position.set(0, 0.86, 0);
+        mound.scale.set(1.2, 0.46, 1.2);
+        mound.position.set(0, 0.875, 0);
         this.hatGroup.add(mound);
 
         const sproutPivot = new THREE.Group();
-        sproutPivot.position.set(0, 0.86, 0);
+        sproutPivot.position.set(0, 0.875, 0);
 
         const stem1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.032, 0.18, 8), stemMat);
         stem1.position.set(0, 0.09, 0);
@@ -2516,11 +2612,11 @@ export class ChibiAvatarMesh {
         const orbMat = makeStd('#B6FFE0', 0.15, 0.1, { emissive: '#4CE09B', emissiveIntensity: 1.4 });
         this.wackyUfoOrbMat = orbMat;
 
-        // Antenna mount on top of head
-        const basePad = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.04, 14), darkMat);
-        basePad.position.set(0, 0.86, 0);
+        // Antenna mount anchored snugly on top of head
+        const basePad = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.05, 14), darkMat);
+        basePad.position.set(0, 0.875, 0);
         const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.22, 8), goldMat);
-        mast.position.set(0, 0.97, 0);
+        mast.position.set(0, 0.985, 0);
         this.hatGroup.add(basePad, mast);
 
         // Hovering mini UFO saucer pivot!
@@ -2571,32 +2667,34 @@ export class ChibiAvatarMesh {
         const peelInner = makeStd('#FAF2D8', 0.78);
         const stemBrown = makeStd('#4A3123', 0.86);
 
-        // Central banana crown + brown stem tip
+        // Central banana crown seated snugly on head + brown stem tip
         const apex = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), peelYellow);
-        apex.position.set(0, 0.98, 0);
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.042, 0.13, 10), stemBrown);
-        stem.position.set(0.02, 1.09, -0.01);
+        apex.scale.set(1.05, 0.82, 1.05);
+        apex.position.set(0, 0.91, 0);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.04, 0.12, 10), stemBrown);
+        stem.position.set(0.02, 1.01, -0.01);
         stem.rotation.z = -0.22;
         this.hatGroup.add(apex, stem);
 
-        // 4 curved drooping banana peel petals draping over the head
+        // 4 curved drooping banana peel petals draping flat over the rounded head
         for (let i = 0; i < 4; i++) {
           const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
           const petalGroup = new THREE.Group();
-          petalGroup.position.set(0, 0.97, 0);
+          petalGroup.position.set(0, 0.905, 0);
           petalGroup.rotation.y = ang;
 
-          const upper = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.34, 0.036), peelYellow);
-          upper.position.set(0.2, -0.09, 0);
-          upper.rotation.z = -0.92;
-          const inner = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.3, 0.018), peelInner);
-          inner.position.set(0.185, -0.1, 0);
-          inner.rotation.z = -0.92;
-          const tip = new THREE.Mesh(new THREE.ConeGeometry(0.072, 0.22, 6), peelYellow);
-          tip.position.set(0.41, -0.21, 0);
-          tip.rotation.z = -2.18;
-          const tipSpot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), stemBrown);
-          tipSpot.position.set(0.49, -0.26, 0);
+          const upper = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.3, 0.14), peelYellow);
+          upper.position.set(0.17, -0.055, 0);
+          upper.rotation.z = 1.08;
+          const inner = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.27, 0.12), peelInner);
+          inner.position.set(0.16, -0.072, 0);
+          inner.rotation.z = 1.08;
+          const tip = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.2, 6), peelYellow);
+          tip.scale.set(0.38, 1.0, 1.0);
+          tip.position.set(0.355, -0.175, 0);
+          tip.rotation.z = 2.05;
+          const tipSpot = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), stemBrown);
+          tipSpot.position.set(0.43, -0.215, 0);
 
           petalGroup.add(upper, inner, tip, tipSpot);
           this.hatGroup.add(petalGroup);

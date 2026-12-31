@@ -25,6 +25,7 @@ import {
   type PlayerState,
   type PlazaMiniEventState,
   type RaffleState,
+  type SkyBannerState,
   type Vec3,
   type WishLantern,
 } from '@nilfcon/shared';
@@ -168,7 +169,7 @@ function sanitizeAvatar(raw: Partial<AvatarConfig> | undefined): AvatarConfig {
     beardStyle: Math.floor(clamp(raw.beardStyle ?? base.beardStyle, 0, 5)),
     glassesStyle: Math.floor(clamp(raw.glassesStyle ?? base.glassesStyle, 0, 6)),
     blush: typeof raw.blush === 'boolean' ? raw.blush : base.blush,
-    hatStyle: Math.floor(clamp(raw.hatStyle ?? base.hatStyle, 0, 15)),
+    hatStyle: Math.floor(clamp(raw.hatStyle ?? base.hatStyle, 0, 23)),
     hatColor: typeof raw.hatColor === 'string' ? raw.hatColor.slice(0, 16) : base.hatColor,
     topStyle: Math.floor(clamp(raw.topStyle ?? base.topStyle, 0, 13)),
     topColor: typeof raw.topColor === 'string' ? raw.topColor.slice(0, 16) : base.topColor,
@@ -234,6 +235,8 @@ export class RoomManager {
   private readonly leaderboards: Record<string, LeaderboardEntry[]> = {};
   private readonly passportStamps = new Map<string, Set<string>>();
   private readonly lastBellRingByPlayer = new Map<string, number>();
+  private readonly parkourWriteTokens = new Set<string>();
+  private skyBanner: SkyBannerState | null = null;
   private chaosState: ChaosState = {
     active: false,
     mode: null,
@@ -495,14 +498,14 @@ export class RoomManager {
     const inParkourCorridor =
       Number.isFinite(rawPos?.x) &&
       Number.isFinite(rawPos?.z) &&
-      rawPos.x >= 0 &&
-      rawPos.x <= 64 &&
+      rawPos.x >= -2 &&
+      rawPos.x <= 68 &&
       rawPos.z < -70;
     if (inParkourCorridor) {
       player.position = {
-        x: clamp(rawPos.x, 0, 64),
-        y: clamp(Number.isFinite(rawPos.y) ? rawPos.y : 0, -2, 65),
-        z: clamp(rawPos.z, -232, PLAZA_HALF - 0.5),
+        x: clamp(rawPos.x, -2, 68),
+        y: clamp(Number.isFinite(rawPos.y) ? rawPos.y : 0, -2, 85),
+        z: clamp(rawPos.z, -315, PLAZA_HALF - 0.5),
       };
     } else {
       player.position = sanitizeVec3(rawPos, PLAZA_HALF - 0.5);
@@ -1238,6 +1241,49 @@ export class RoomManager {
 
   getCameras(): PlacedCamera[] {
     return Array.from(this.cameras.values()).map((c) => this.cloneCamera(c));
+  }
+
+  grantParkourSkyWrite(playerId: string): boolean {
+    if (!this.playersById.has(playerId)) return false;
+    this.parkourWriteTokens.add(playerId);
+    return true;
+  }
+
+  setParkourSkyText(
+    playerId: string,
+    rawText: string,
+    nowMs: number = Date.now()
+  ):
+    | { ok: true; banner: SkyBannerState; systemMessage: ChatMessage }
+    | { ok: false; error: string } {
+    const player = this.playersById.get(playerId);
+    if (!player) return { ok: false, error: 'Oyuncu bulunamadı.' };
+    if (!this.parkourWriteTokens.has(playerId)) {
+      return {
+        ok: false,
+        error: 'Gökyüzü yazısını değiştirmek için parkuru tekrar bitirmelisin!',
+      };
+    }
+    const clean = sanitizeText(rawText, 48, '');
+    if (!clean) {
+      return { ok: false, error: 'Gökyüzü yazısı boş olamaz.' };
+    }
+    // Consume the one-time token — player must finish parkour again to edit it
+    this.parkourWriteTokens.delete(playerId);
+    this.skyBanner = {
+      text: clean,
+      authorName: player.name,
+      updatedAt: nowMs,
+    };
+    const systemMessage = this.addSystemMessage(
+      `🏔️ ${player.name} gökyüzü parkurunu bitirdi ve gökyüzüne yazdı: "${clean}"`,
+      nowMs
+    );
+    return { ok: true, banner: { ...this.skyBanner }, systemMessage };
+  }
+
+  getSkyBanner(): SkyBannerState | null {
+    return this.skyBanner ? { ...this.skyBanner } : null;
   }
 
   getDjState(): DJState {

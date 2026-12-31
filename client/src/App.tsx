@@ -7,6 +7,7 @@ import {
   useGameStore,
 } from '@/store/useGameStore';
 import { LandingLobby } from '@/ui/LandingLobby';
+import { LoadingScreen } from '@/ui/LoadingScreen';
 import { HUD } from '@/ui/HUD';
 import { InventoryPanel } from '@/ui/InventoryPanel';
 import { ChatPanel } from '@/ui/ChatPanel';
@@ -77,6 +78,11 @@ export const App: React.FC = () => {
   const [ytInput, setYtInput] = useState('');
   const [wishModalOpen, setWishModalOpen] = useState(false);
   const [wishInput, setWishInput] = useState('');
+  const [skyWriteModalOpen, setSkyWriteModalOpen] = useState(false);
+  const [skyWriteInput, setSkyWriteInput] = useState('');
+  const [loadingVisible, setLoadingVisible] = useState(true);
+  const [loadingProgress, setLoadingProgress] = useState(8);
+  const [loadingStatus, setLoadingStatus] = useState('NilfCon Meydanı hazırlanıyor...');
   const [passportOpen, setPassportOpen] = useState(false);
   const [eventModalOpen, setEventModalOpen] = useState(false);
   const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
@@ -90,13 +96,14 @@ export const App: React.FC = () => {
 
   // Sync local popup open state to Zustand so world hotkeys & mobile controls lock properly, and Escape closes them!
   useEffect(() => {
-    const anyPopup = ytModalOpen || wishModalOpen || passportOpen || eventModalOpen || emoteWheelOpen;
+    const anyPopup = ytModalOpen || wishModalOpen || skyWriteModalOpen || passportOpen || eventModalOpen || emoteWheelOpen;
     useGameStore.getState().setUiPopupOpen(anyPopup);
     if (!anyPopup) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setYtModalOpen(false);
         setWishModalOpen(false);
+        setSkyWriteModalOpen(false);
         setPassportOpen(false);
         setEventModalOpen(false);
         setEmoteWheelOpen(false);
@@ -104,7 +111,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [ytModalOpen, wishModalOpen, passportOpen, eventModalOpen, emoteWheelOpen]);
+  }, [ytModalOpen, wishModalOpen, skyWriteModalOpen, passportOpen, eventModalOpen, emoteWheelOpen]);
 
   // 3D Minigame HUD States
   const [goKartState, setGoKartState] = useState<GoKartServerStateView | null>(null);
@@ -119,32 +126,10 @@ export const App: React.FC = () => {
     const el = containerRef.current;
     if (!el) return;
 
-    const orch = new WorldOrchestrator(el);
-    orchestratorRef.current = orch;
-
-    const unsubHud = orch.addMinigameHudListener({
-      onGoKartHud: (snap) => setGoKartHud(snap),
-      onIceHud: (snap) => setIceHud(snap),
-      onSnowballHud: (snap) => setSnowballHud(snap),
-      onBoxingController: (ctrl) => setBoxingController(ctrl),
-      onTableBarChange: (bar) => setTableBar(bar),
-      onYouTubeInputRequest: () => setYtModalOpen(true),
-      onWishLanternRequest: () => setWishModalOpen(true),
-      onGameState: (gameType, state) => {
-        if (gameType === 'gokart') setGoKartState(state as unknown as GoKartServerStateView);
-        else if (gameType === 'iceskating') setIceState(state as unknown as IceSkatingServerView);
-        else if (gameType === 'snowball') setSnowballState(state as unknown as SnowballServerState);
-        else if (gameType === 'pisti' || gameType === 'batak') {
-          setCardMeta({
-            gameType,
-            status: String(state.status ?? 'waiting'),
-            phase: String(state.phase ?? ''),
-            isMyTurn: Boolean(state.isMyTurn),
-            highestBid: typeof state.highestBid === 'number' ? state.highestBid : 0,
-          });
-        }
-      },
-    });
+    let cancelled = false;
+    let orch: WorldOrchestrator | null = null;
+    let unsubHud: (() => void) | null = null;
+    let fadeTimer: number | null = null;
 
     const onOpenPassport = () => setPassportOpen(true);
     const onOpenMiniEvent = () => setEventModalOpen(true);
@@ -153,49 +138,96 @@ export const App: React.FC = () => {
     window.addEventListener('nilfcon:open-mini-event', onOpenMiniEvent);
     window.addEventListener('nilfcon:open-emotes', onOpenEmotes);
 
-    registerGameActions({
-      onJoinPlaza: ({ password, nickname: n, avatar }) => orch.joinPlaza(password, n, avatar),
-      onLeavePlaza: () => orch.leavePlaza(),
-      onSendChat: (text, megaphone) => orch.sendChat(text, megaphone),
-      onUseItem: (itemId) => orch.useItem(itemId),
-      onUpdateAvatar: (avatar, n) => orch.updateAvatar(avatar, n),
-      onSetCameraMode: (mode) => orch.setCameraMode(mode),
-      onSelectTripod: (id) => orch.selectTripod(id),
-      onPlaceTripod: () => orch.placeTripodCamera(),
-      onRemoveTripod: (id) => orch.removeTripodCamera(id),
-      onToggleRecording: () => orch.toggleRecording(),
-      onSetLensFilter: (f) => orch.setLensFilter(f),
-      onSetZoomFov: (fov) => orch.setZoomFov(fov),
-      onDeleteClip: (id) => orch.deleteClip(id),
-      onTriggerGroupPhoto: () => orch.triggerGroupPhoto(),
-      onTriggerMidnightRehearsal: () => orch.triggerMidnightRehearsal(),
-      onSetHourOverride: (h) => orch.setHourOverride(h),
-      onInteract: () => orch.interact(),
-      onSetQualityPreset: (p) => orch.setQualityPreset(p),
-      onSetMasterVolume: (v) => orch.setMasterVolume(v),
-      onSetSoundMuted: (m) => orch.setSoundMuted(m),
-      onSetMusicMuted: (m) => orch.setMusicMuted(m),
-      onOpen3DDjDeck: () => orch.open3DDjDeck(),
-      onOpenDjPanel: () => orch.openDjPanelUI(),
-      onDjClaim: () => orch.djClaim(),
-      onDjRelease: () => orch.djRelease(),
-      onDjTakeover: () => orch.requestDjTakeover(),
-      onDjUpdate: (patch) => orch.djUpdate(patch),
-      onDjSetYouTube: (url) => orch.setDjYouTubeUrl(url),
-      onDjPad: (padIndex) => orch.djTriggerPad(padIndex),
-      onDjScratch: () => orch.djTriggerScratch(),
-      onMobileMove: (input) => orch.setMobileMove(input),
-      onMobileLook: (dx, dy) => orch.applyMobileLook(dx, dy),
-      onMobileJump: () => orch.triggerJump(),
-      onOpenVenueModal: (venue) => orch.openVenue(venue),
-    });
+    // Yield one animation frame so LoadingScreen paints cleanly before heavy 3D world initialization
+    const initTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      const instance = new WorldOrchestrator(el, (progress, status) => {
+        if (!cancelled) {
+          setLoadingProgress(progress);
+          setLoadingStatus(status);
+        }
+      });
+      orch = instance;
+      orchestratorRef.current = instance;
+
+      unsubHud = instance.addMinigameHudListener({
+        onGoKartHud: (snap) => setGoKartHud(snap),
+        onIceHud: (snap) => setIceHud(snap),
+        onSnowballHud: (snap) => setSnowballHud(snap),
+        onBoxingController: (ctrl) => setBoxingController(ctrl),
+        onTableBarChange: (bar) => setTableBar(bar),
+        onYouTubeInputRequest: () => setYtModalOpen(true),
+        onWishLanternRequest: () => setWishModalOpen(true),
+        onParkourSkyWriteReady: () => setSkyWriteModalOpen(true),
+        onGameState: (gameType, state) => {
+          if (gameType === 'gokart') setGoKartState(state as unknown as GoKartServerStateView);
+          else if (gameType === 'iceskating') setIceState(state as unknown as IceSkatingServerView);
+          else if (gameType === 'snowball') setSnowballState(state as unknown as SnowballServerState);
+          else if (gameType === 'pisti' || gameType === 'batak') {
+            setCardMeta({
+              gameType,
+              status: String(state.status ?? 'waiting'),
+              phase: String(state.phase ?? ''),
+              isMyTurn: Boolean(state.isMyTurn),
+              highestBid: typeof state.highestBid === 'number' ? state.highestBid : 0,
+            });
+          }
+        },
+      });
+
+      registerGameActions({
+        onJoinPlaza: ({ password, nickname: n, avatar }) => instance.joinPlaza(password, n, avatar),
+        onLeavePlaza: () => instance.leavePlaza(),
+        onSendChat: (text, megaphone) => instance.sendChat(text, megaphone),
+        onUseItem: (itemId) => instance.useItem(itemId),
+        onUpdateAvatar: (avatar, n) => instance.updateAvatar(avatar, n),
+        onSetCameraMode: (mode) => instance.setCameraMode(mode),
+        onSelectTripod: (id) => instance.selectTripod(id),
+        onPlaceTripod: () => instance.placeTripodCamera(),
+        onRemoveTripod: (id) => instance.removeTripodCamera(id),
+        onToggleRecording: () => instance.toggleRecording(),
+        onSetLensFilter: (f) => instance.setLensFilter(f),
+        onSetZoomFov: (fov) => instance.setZoomFov(fov),
+        onDeleteClip: (id) => instance.deleteClip(id),
+        onTriggerGroupPhoto: () => instance.triggerGroupPhoto(),
+        onTriggerMidnightRehearsal: () => instance.triggerMidnightRehearsal(),
+        onSetHourOverride: (h) => instance.setHourOverride(h),
+        onInteract: () => instance.interact(),
+        onSetQualityPreset: (p) => instance.setQualityPreset(p),
+        onSetMasterVolume: (v) => instance.setMasterVolume(v),
+        onSetSoundMuted: (m) => instance.setSoundMuted(m),
+        onSetMusicMuted: (m) => instance.setMusicMuted(m),
+        onOpen3DDjDeck: () => instance.open3DDjDeck(),
+        onOpenDjPanel: () => instance.openDjPanelUI(),
+        onDjClaim: () => instance.djClaim(),
+        onDjRelease: () => instance.djRelease(),
+        onDjTakeover: () => instance.requestDjTakeover(),
+        onDjUpdate: (patch) => instance.djUpdate(patch),
+        onDjSetYouTube: (url) => instance.setDjYouTubeUrl(url),
+        onDjPad: (padIndex) => instance.djTriggerPad(padIndex),
+        onDjScratch: () => instance.djTriggerScratch(),
+        onMobileMove: (input) => instance.setMobileMove(input),
+        onMobileLook: (dx, dy) => instance.applyMobileLook(dx, dy),
+        onMobileJump: () => instance.triggerJump(),
+        onOpenVenueModal: (venue) => instance.openVenue(venue),
+      });
+
+      setLoadingProgress(100);
+      setLoadingStatus('Meydan hazır!');
+      fadeTimer = window.setTimeout(() => {
+        if (!cancelled) setLoadingVisible(false);
+      }, 280);
+    }, 30);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(initTimer);
+      if (fadeTimer !== null) window.clearTimeout(fadeTimer);
       window.removeEventListener('nilfcon:open-passport', onOpenPassport);
       window.removeEventListener('nilfcon:open-mini-event', onOpenMiniEvent);
       window.removeEventListener('nilfcon:open-emotes', onOpenEmotes);
-      unsubHud();
-      orch.dispose();
+      unsubHud?.();
+      orch?.dispose();
       orchestratorRef.current = null;
     };
   }, []);
@@ -456,6 +488,44 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Parkour Summit One-Time Sky Writing Modal */}
+      {skyWriteModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 75, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.58)' }}>
+          <div style={{ background: '#1C2128', border: '1px solid #D4A259', borderRadius: 12, padding: 20, width: 'min(420px, 92vw)', color: '#F4EFE6' }}>
+            <h3 style={{ margin: '0 0 6px', fontFamily: 'Fraunces, serif', color: '#D4A259' }}>🏔️ Zirve Ödülü: Gökyüzüne Yaz!</h3>
+            <p style={{ margin: '0 0 12px', fontSize: 13, color: 'rgba(244,239,230,0.78)' }}>
+              Bu mesaj tüm meydanın gökyüzünde görünecek. Değiştirmek için parkuru tekrar bitirmen gerekir!
+            </p>
+            <input
+              type="text"
+              maxLength={48}
+              value={skyWriteInput}
+              onChange={(e) => setSkyWriteInput(e.target.value)}
+              placeholder="Gökyüzü mesajını yaz (maks. 48 karakter)..."
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 8, background: '#14171C', border: '1px solid rgba(212,162,89,0.45)', color: '#F4EFE6', marginBottom: 12 }}
+            />
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="nc-btn nc-btn-ghost nc-btn-sm" onClick={() => setSkyWriteModalOpen(false)}>Vazgeç</button>
+              <button
+                className="nc-btn nc-btn-primary nc-btn-sm"
+                onClick={() => {
+                  const text = skyWriteInput.trim();
+                  if (!text) return;
+                  orchestratorRef.current?.submitParkourSkyText(text);
+                  setSkyWriteInput('');
+                  setSkyWriteModalOpen(false);
+                }}
+              >
+                Gökyüzüne Yaz
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Startup Loading Screen */}
+      <LoadingScreen visible={loadingVisible} progress={loadingProgress} status={loadingStatus} />
 
       {/* Active 3D Minigame HUDs */}
       {isAuthenticated && active3DGame === 'gokart' && goKartState && (
