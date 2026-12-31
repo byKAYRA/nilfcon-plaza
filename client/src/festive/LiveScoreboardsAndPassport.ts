@@ -146,12 +146,12 @@ function drawLeaderboardCanvas(
   ctx.lineWidth = 2;
   ctx.strokeRect(24, 24, w - 48, h - 48);
 
-  // Header
+  // Header (fit cleanly within board width so long Turkish titles never clip)
   ctx.fillStyle = '#D4A259';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = 'bold 40px Georgia, serif';
-  ctx.fillText(title.toUpperCase(), w / 2, 74);
+  ctx.font = 'bold 34px Georgia, serif';
+  ctx.fillText(title.toUpperCase(), w / 2, 74, w - 88);
 
   ctx.strokeStyle = '#D4A259';
   ctx.lineWidth = 2;
@@ -207,9 +207,9 @@ function drawLeaderboardCanvas(
   ctx.fillStyle = '#F4EFE6';
   ctx.font = 'bold 22px system-ui, sans-serif';
   if (miniEvent?.active) {
-    ctx.fillText(`CANLI ETKİNLİK: ${miniEvent.title}`, w / 2, h - 73);
+    ctx.fillText(`CANLI ETKİNLİK: ${miniEvent.title}`, w / 2, h - 73, w - 104);
   } else {
-    ctx.fillText('8-DAMGALI NİLFCON 2027 PASAPORTU [E]', w / 2, h - 73);
+    ctx.fillText('8-DAMGALI NİLFCON 2027 PASAPORTU', w / 2, h - 73, w - 104);
   }
 }
 
@@ -462,7 +462,7 @@ export class LiveScoreboardsAndPassport {
   getAnchor(): ScoreboardAnchor {
     return {
       id: 'live_scoreboard_passport',
-      label: 'Skorlar & 2027 Pasaportu [E]',
+      label: 'Skorlar & 2027 Pasaportu',
       position: { x: PLINTH_POSITION.x, y: 1.6, z: PLINTH_POSITION.z },
       radius: 3.4,
     };

@@ -288,7 +288,7 @@ export class WishLanterns {
     stand.add(snowCap);
 
     // Fascia signboard
-    const signTex = this.trackTex(createSignTexture('DİLEK FENERİ', '[E] Dilek Tut & Gökyüzüne Sal'));
+    const signTex = this.trackTex(createSignTexture('DİLEK FENERİ', 'Dilek Tut & Gökyüzüne Sal'));
     const signMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: signTex,
@@ -458,7 +458,7 @@ export class WishLanterns {
   getStandAnchor(): LanternStandAnchor {
     return {
       id: 'wish_lantern_stand',
-      label: 'Dilek Feneri Sal [E]',
+      label: 'Dilek Feneri Sal',
       position: { x: STAND_POSITION.x, y: 1.2, z: STAND_POSITION.z },
       radius: 3.2,
     };

@@ -366,7 +366,8 @@ wss.on('connection', (ws: WebSocket) => {
       send(ws, { type: 'leaderboard_sync', entries: room.getLeaderboards() });
 
       broadcast({ type: 'player_joined', player: joined.player }, joined.player.id);
-      broadcast({ type: 'chat_message', message: joined.systemMessage });
+      // Exclude the joining player because snapshot.chatHistory already contains joined.systemMessage
+      broadcast({ type: 'chat_message', message: joined.systemMessage }, joined.player.id);
       if (joined.reconnected) {
         gameRegistry.handleReconnect(joined.player.id, joined.restoreSeat, gameCallbacks);
       }

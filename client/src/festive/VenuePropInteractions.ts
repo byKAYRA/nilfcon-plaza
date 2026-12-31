@@ -341,7 +341,7 @@ export class VenuePropInteractions {
       this.stoolAnchors.push({
         id: `kahvehane_spectator_stool_${idx + 1}`,
         kind: 'stool',
-        label: `Tabureye Otur (${o.label}) [E]`,
+        label: `Tabureye Otur (${o.label})`,
         position: { x: wx, y: 0.55, z: wz },
         rotationY: -Math.PI / 2,
         radius: 1.5,
@@ -365,14 +365,14 @@ export class VenuePropInteractions {
       {
         id: 'boxing_brass_gong',
         kind: 'gong',
-        label: 'Boks Gongunu Çal [E]',
+        label: 'Boks Gongunu Çal',
         position: { x: this.gongPos.x, y: 1.35, z: this.gongPos.z },
         radius: 2.6,
       },
       {
         id: 'boxing_heavy_bag',
         kind: 'heavy_bag',
-        label: 'Kum Torbasına Vur [E]',
+        label: 'Kum Torbasına Vur',
         position: { x: this.bagPos.x, y: 1.35, z: this.bagPos.z },
         radius: 2.6,
       },
