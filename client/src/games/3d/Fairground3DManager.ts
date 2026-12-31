@@ -549,7 +549,7 @@ export class Fairground3DManager {
 
     for (const cfg of configs) {
       const g = new THREE.Group();
-      const baseY = cfg.row === 0 ? 1.38 : 1.92;
+      const baseY = cfg.row === 0 ? 1.40 : 2.02;
       const z = cfg.row === 0 ? -0.45 : -0.58;
       g.position.set(cfg.baseX, baseY, z);
 
@@ -885,6 +885,13 @@ export class Fairground3DManager {
     this.statusText = text;
     this.callbacks.onStatusChange?.(text);
   }
+
+  public startShootingRoundFromUI(): void {
+    if (this.activeBooth !== 'shooting') return;
+    this.startShootingRound();
+  }
+
+  private lastRingScoreSec = -10;
 
   private startShootingRound(): void {
     this.shootScore = 0;
@@ -1225,10 +1232,10 @@ export class Fairground3DManager {
       this.aimTargetRing.scale.setScalar(s);
     }
 
-    // Update animated shooting gallery targets (faster horizontal + upper-row vertical bobbing!)
+    // Update animated shooting gallery targets (clean non-overlapping travel lanes & rail-safe bobbing)
     for (const t of this.targets) {
       if (t.alive) {
-        const travel = t.row === 0 ? 0.56 : 0.68;
+        const travel = t.row === 0 ? 0.21 : 0.28;
         t.mesh.position.x = THREE.MathUtils.clamp(
           t.baseX + Math.sin(this.clockSec * t.speed + t.phase) * travel,
           -1.42,
@@ -1236,7 +1243,7 @@ export class Fairground3DManager {
         );
         t.mesh.position.y =
           t.row === 1
-            ? t.baseY + Math.sin(this.clockSec * 3.1 + t.phase) * 0.11
+            ? t.baseY + Math.sin(this.clockSec * 2.8 + t.phase) * 0.055
             : t.baseY;
         t.tiltAngle = THREE.MathUtils.lerp(t.tiltAngle, 0, Math.min(1, dt * 10));
         t.mesh.rotation.x = t.tiltAngle;
@@ -1273,6 +1280,7 @@ export class Fairground3DManager {
           r.done = true;
           r.mesh.rotation.x = 0;
           if (r.landedBottle) {
+            this.lastRingScoreSec = this.clockSec;
             this.tossRingCount += 1;
             this.tossScore += r.landedBottle.points;
             this.tossTickets += r.landedBottle.tickets;
@@ -1284,10 +1292,12 @@ export class Fairground3DManager {
             this.awardTickets(r.landedBottle.tickets, 'ringtoss');
             this.refreshBoothSign('ringtoss');
             this.setStatus(
-              `Halka Geçti! +${r.landedBottle.points} puan (+${r.landedBottle.tickets} bilet) · Toplam: ${this.tossRingCount}`
+              `Halka Geçti! +${r.landedBottle.points}p · Puan: ${this.tossScore} · Bilet: ${this.tossTickets}`
             );
-          } else {
-            this.setStatus('Tüh, direğe çarptı! Tekrar dene.');
+          } else if (this.clockSec - this.lastRingScoreSec > 1.2) {
+            this.setStatus(
+              `Iska! Tekrar dene · Puan: ${this.tossScore} · Bilet: ${this.tossTickets}`
+            );
           }
         }
       } else {
@@ -1321,8 +1331,8 @@ export class Fairground3DManager {
     const targetLook = new THREE.Vector3();
     if (this.activeBooth === 'shooting') {
       const p = this.shootingGroup.position;
-      targetPos.set(p.x + 0.18, p.y + 1.66, p.z + 2.88);
-      targetLook.set(p.x + 0.22, p.y + 1.56, p.z - 0.45);
+      targetPos.set(p.x + 0.36, p.y + 1.68, p.z + 3.24);
+      targetLook.set(p.x + 0.32, p.y + 1.56, p.z - 0.35);
     } else {
       const p = this.ringTossGroup.position;
       targetPos.set(p.x, p.y + 2.08, p.z + 2.85);

@@ -93,6 +93,7 @@ export const App: React.FC = () => {
     isMyTurn: boolean;
     highestBid: number;
   } | null>(null);
+  const [arcadeMode, setArcadeMode] = useState<'pvp' | 'solo_practice'>('pvp');
 
   // Sync local popup open state to Zustand so world hotkeys & mobile controls lock properly, and Escape closes them!
   useEffect(() => {
@@ -163,7 +164,11 @@ export const App: React.FC = () => {
           if (gameType === 'gokart') setGoKartState(state as unknown as GoKartServerStateView);
           else if (gameType === 'iceskating') setIceState(state as unknown as IceSkatingServerView);
           else if (gameType === 'snowball') setSnowballState(state as unknown as SnowballServerState);
-          else if (gameType === 'pisti' || gameType === 'batak') {
+          else if (gameType === 'airhockey' || gameType === 'foosball') {
+            if (state.mode === 'solo_practice' || state.mode === 'pvp') {
+              setArcadeMode(state.mode);
+            }
+          } else if (gameType === 'pisti' || gameType === 'batak') {
             setCardMeta({
               gameType,
               status: String(state.status ?? 'waiting'),
@@ -364,9 +369,33 @@ export const App: React.FC = () => {
           )}
           {tableBar.kind === 'arcade' && (
             <>
-              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.arcade3D.setMode('pvp')}>PvP</button>
-              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.arcade3D.setMode('solo_practice')}>Solo Antrenman</button>
+              <button
+                className={`nc-btn nc-btn-sm ${arcadeMode === 'pvp' ? 'nc-btn-primary' : ''}`}
+                onClick={() => {
+                  setArcadeMode('pvp');
+                  orchestratorRef.current?.arcade3D.setMode('pvp');
+                }}
+              >
+                PvP
+              </button>
+              <button
+                className={`nc-btn nc-btn-sm ${arcadeMode === 'solo_practice' ? 'nc-btn-primary' : ''}`}
+                onClick={() => {
+                  setArcadeMode('solo_practice');
+                  orchestratorRef.current?.arcade3D.setMode('solo_practice');
+                }}
+              >
+                Solo Antrenman
+              </button>
             </>
+          )}
+          {tableBar.kind === 'fairground' && tableBar.gameType === 'shooting_gallery' && (
+            <button
+              className="nc-btn nc-btn-sm nc-btn-primary"
+              onClick={() => orchestratorRef.current?.fairground3D.startShootingRoundFromUI()}
+            >
+              Başla (45s)
+            </button>
           )}
           {tableBar.kind === 'dj_deck' && (
             <>

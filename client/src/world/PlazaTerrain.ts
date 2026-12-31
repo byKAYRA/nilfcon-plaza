@@ -1241,7 +1241,8 @@ export class PlazaTerrain {
       })
     );
 
-    const trunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 0.36, 2.35, 7));
+    // Taller trunk root embedded 0.65m into terrain so trees never float on steep alpine slopes
+    const trunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 0.4, 2.95, 7));
 
     // Richer 4-tier sculpted scalloped snow-draped pine silhouettes (shared geometries!)
     const tier1Geo = this.createScallopedConeGeometry(2.3, 2.65, 10, 3, 0.14, 0.24);
@@ -1338,7 +1339,7 @@ export class PlazaTerrain {
       for (let i = 0; i < trees.length; i++) {
         const { x, y, z, scale, rotY, tone } = trees[i];
 
-        dummy.position.set(x, y + 1.05 * scale, z);
+        dummy.position.set(x, y + 0.82 * scale, z);
         dummy.rotation.set(0, rotY, 0);
         dummy.scale.set(scale, scale, scale);
         dummy.updateMatrix();
@@ -1606,19 +1607,26 @@ export class PlazaTerrain {
   public update(time: number, nightFactor: number): void {
     const nf = Math.max(0, Math.min(1, nightFactor));
     const lanternPulse = 0.94 + Math.sin(time * 2.1) * 0.04;
-    this.lanternGlassMat.emissiveIntensity = (0.2 + nf * 2.15) * lanternPulse;
-    this.twinkleMat.emissiveIntensity = 0.24 + nf * 2.25;
+    this.lanternGlassMat.emissiveIntensity = nf <= 0.05 ? 0 : (0.2 + nf * 2.15) * lanternPulse;
+    this.twinkleMat.emissiveIntensity = nf <= 0.05 ? 0.04 : 0.24 + nf * 2.25;
     this.heroPineBaubleMat.emissiveIntensity = (0.08 + nf * 0.95) * (0.9 + Math.sin(time * 1.65) * 0.1);
 
     for (let i = 0; i < this.lampLights.length; i++) {
-      const flicker = 0.95 + Math.sin(time * 3.1 + i * 1.7) * 0.05;
-      this.lampLights[i].intensity = (0.05 + nf * this.baseLampIntensities[i]) * flicker;
+      const flicker = 0.94 + Math.sin(time * 3.1 + i * 1.7) * 0.06;
+      // Streetlamps turn completely off during bright daytime (nf === 0)
+      this.lampLights[i].intensity = nf <= 0.05 ? 0 : nf * this.baseLampIntensities[i] * flicker;
     }
 
     for (let i = 0; i < this.lampHalos.length; i++) {
       const h = this.lampHalos[i];
       const glowFlicker = 0.92 + Math.sin(time * 2.4 + h.phase) * 0.08;
-      (h.sprite.material as THREE.SpriteMaterial).opacity = Math.max(0, nf * h.baseOpacity * glowFlicker);
+      const op = nf <= 0.05 ? 0 : Math.max(0, nf * h.baseOpacity * glowFlicker);
+      (h.sprite.material as THREE.SpriteMaterial).opacity = op;
+      h.sprite.visible = op > 0.01;
+    }
+
+    for (let i = 0; i < this.nightLightMaterials.length; i++) {
+      this.nightLightMaterials[i].emissiveIntensity = nf <= 0.05 ? 0 : nf * 1.35;
     }
 
     const inst = this.bulbMeshes[0];

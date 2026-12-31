@@ -3746,7 +3746,10 @@ export class ChibiAvatarMesh {
           bobY = 0.18;
           bodyPitch = -0.06;
           lArmX = -1.4;
-          rArmX = -1.4;
+          // Keep flashlight / camera aimed steadily forward while jumping
+          if (this.equippedItemId !== 'el_feneri' && this.equippedItemId !== 'el_kamerasi') {
+            rArmX = -1.4;
+          }
           lLegX = -0.35;
           rLegX = 0.28;
           break;

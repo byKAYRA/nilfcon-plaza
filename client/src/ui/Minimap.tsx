@@ -33,6 +33,7 @@ const LANDMARKS: { label: string; x: number; z: number; color: string }[] = [
   { label: 'Dilek Feneri', x: -25.5, z: -9.5, color: '#F4A261' },
   { label: 'Çekiliş', x: 10, z: 22, color: '#D4A259' },
   { label: 'Anı Panosu', x: -14, z: -20, color: '#E8C27A' },
+  { label: 'Parkur', x: 24, z: -86, color: '#78C28B' },
 ];
 
 // Approximate F1 Karting GP circuit loop offsets relative to VENUES.gokart.center (-88, 72)
@@ -190,29 +191,31 @@ function drawMapBackdrop(
       ctx.stroke();
     }
 
-    // Labels
-    ctx.font = isExpanded
-      ? '700 11px "Plus Jakarta Sans", system-ui, sans-serif'
-      : '600 6.5px "Plus Jakarta Sans", system-ui, sans-serif';
-    const label = isExpanded
-      ? venue.shortName
-      : venue.shortName.length > 8
-        ? venue.shortName.slice(0, 7) + '…'
-        : venue.shortName;
-    const labelY =
-      id === 'gokart'
-        ? vy - (isExpanded ? 6 : 3)
-        : vy + Math.max(isExpanded ? 13 : 5.5, venue.radius * scale * (isExpanded ? 0.82 : 0.66));
+    // Labels: in compact 132px minimap keep only crisp non-overlapping outer labels (active venue always shown)
+    if (isExpanded || isActive || id === 'dj_stage' || id === 'gokart' || id === 'iceskating' || id === 'arcade') {
+      ctx.font = isExpanded
+        ? '700 11px "Plus Jakarta Sans", system-ui, sans-serif'
+        : '600 6.5px "Plus Jakarta Sans", system-ui, sans-serif';
+      const label = isExpanded
+        ? venue.shortName
+        : venue.shortName.length > 7
+          ? venue.shortName.slice(0, 6) + '…'
+          : venue.shortName;
+      const labelY =
+        id === 'gokart'
+          ? vy - (isExpanded ? 6 : 3)
+          : vy + Math.max(isExpanded ? 13 : 5.5, venue.radius * scale * (isExpanded ? 0.82 : 0.66));
 
-    if (isExpanded) {
-      const tw = ctx.measureText(label).width;
-      ctx.fillStyle = 'rgba(16, 20, 26, 0.82)';
-      ctx.beginPath();
-      ctx.roundRect(vx - tw / 2 - 5, labelY - 2, tw + 10, 16, 5);
-      ctx.fill();
+      if (isExpanded) {
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = 'rgba(16, 20, 26, 0.84)';
+        ctx.beginPath();
+        ctx.roundRect(vx - tw / 2 - 5, labelY - 2, tw + 10, 16, 5);
+        ctx.fill();
+      }
+      ctx.fillStyle = isActive ? '#FFD27A' : 'rgba(244, 239, 230, 0.92)';
+      ctx.fillText(label, vx, labelY);
     }
-    ctx.fillStyle = isActive ? '#FFD27A' : 'rgba(244, 239, 230, 0.92)';
-    ctx.fillText(label, vx, labelY);
   }
 
   // Countdown Tower diamond
@@ -441,7 +444,63 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawMapBackdrop(ctx, size, activeVenue, true);
+
+    // Paint live entities & live coordinates immediately on open (no 100ms delay showing X: 0 · Z: 0)
+    const { players: pl, playerId: pid, placedCameras: cams } = latestRef.current;
+    const pose = getGameActions().getLocalPlayerPose?.() ?? null;
+    const bigCanvas = bigCanvasRef.current;
+    if (bigCanvas) {
+      if (bigCanvas.width !== px || bigCanvas.height !== px) {
+        bigCanvas.width = px;
+        bigCanvas.height = px;
+      }
+      const bctx = bigCanvas.getContext('2d');
+      if (bctx) {
+        bctx.setTransform(1, 0, 0, 1, 0, 0);
+        bctx.clearRect(0, 0, px, px);
+        bctx.drawImage(bg, 0, 0);
+        bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawDynamicEntities(bctx, size, true, pl, pid, cams, pose);
+      }
+    }
+    if (coordsElRef.current) {
+      const meStore = pid ? pl[pid] : null;
+      const rx = pose ? pose.x : meStore?.position.x ?? 0;
+      const rz = pose ? pose.z : meStore?.position.z ?? 0;
+      coordsElRef.current.textContent = `X: ${Math.round(rx)} · Z: ${Math.round(rz)}`;
+    }
   }, [mapOpen, activeVenue]);
+
+  // Guaranteed ESC / M close handler for the Full Map modal even if an input/button had focus
+  useEffect(() => {
+    if (!mapOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        setMapOpen(false);
+        return;
+      }
+      if (e.code === 'KeyM') {
+        const active = document.activeElement as HTMLElement | null;
+        const isTyping =
+          active &&
+          (active.tagName === 'INPUT' ||
+            active.tagName === 'TEXTAREA' ||
+            active.isContentEditable);
+        if (!isTyping) {
+          e.preventDefault();
+          e.stopPropagation();
+          setMapOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [mapOpen, setMapOpen]);
 
   // Smooth 10Hz live canvas updater directly from local 3D player pose (zero React re-renders!)
   useEffect(() => {
@@ -554,27 +613,30 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
         >
           <div
             className="nc-modal"
-            style={{ width: 'min(560px, 95vw)', maxHeight: '92dvh' }}
+            style={{ width: 'min(560px, 95vw)', maxHeight: '92dvh', display: 'flex', flexDirection: 'column' }}
             role="dialog"
             aria-modal="true"
             aria-labelledby="nc-fullmap-title"
           >
-            <div className="nc-modal-header">
-              <div>
+            <div
+              className="nc-modal-header"
+              style={{ position: 'relative', zIndex: 6, flexShrink: 0, background: 'var(--nc-surface)' }}
+            >
+              <div style={{ minWidth: 0 }}>
                 <div className="nc-eyebrow" style={{ fontSize: 10 }}>
                   NilfCon 320m Meydan Haritası · [M] / [ESC]
                 </div>
                 <h2
                   id="nc-fullmap-title"
                   className="nc-modal-title"
-                  style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 18 }}
                 >
                   <MapPin size={17} color="var(--nc-brass)" />
                   {VENUES[activeVenue]?.name ?? 'NilfCon Yılbaşı Meydanı'}
                 </h2>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                 <span
                   ref={coordsElRef}
                   className="nc-badge nc-mono"
@@ -595,17 +657,26 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
 
             <div
               className="nc-modal-body"
-              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 10,
+                padding: '12px 18px 16px',
+                overflowY: 'auto',
+              }}
             >
               <canvas
                 ref={bigCanvasRef}
                 style={{
-                  width: 'min(500px, 86vw)',
-                  height: 'min(500px, 86vw)',
+                  width: 'min(480px, 84vw, 58dvh)',
+                  height: 'min(480px, 84vw, 58dvh)',
+                  maxWidth: '100%',
                   borderRadius: 14,
                   border: '1.5px solid rgba(212, 162, 89, 0.42)',
                   boxShadow: '0 10px 32px rgba(0, 0, 0, 0.45)',
                   display: 'block',
+                  flexShrink: 0,
                 }}
               />
 
@@ -619,7 +690,7 @@ export const Minimap: React.FC<MinimapProps> = ({ onClick }) => {
                   gap: 8,
                   fontSize: 11.5,
                   color: 'var(--nc-text-muted)',
-                  padding: '2px 4px',
+                  padding: '4px 10px',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>

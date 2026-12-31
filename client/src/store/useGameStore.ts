@@ -479,12 +479,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setActive3DGame: (active3DGame) => set({ active3DGame }),
   setGameTables: (gameTables) => set({ gameTables }),
 
-  setChatMessages: (chatMessages) => set({ chatMessages: chatMessages.slice(-120) }),
+  setChatMessages: (chatMessages) => {
+    const seen = new Set<string>();
+    const deduped: ChatMessage[] = [];
+    for (const m of chatMessages) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      deduped.push(m);
+    }
+    set({ chatMessages: deduped.slice(-120) });
+  },
   addChatMessage: (message) =>
-    set((s) => ({
-      chatMessages: [...s.chatMessages.slice(-119), message],
-      unreadChatCount: s.chatOpen ? 0 : s.unreadChatCount + 1,
-    })),
+    set((s) => {
+      if (s.chatMessages.some((m) => m.id === message.id)) return s;
+      return {
+        chatMessages: [...s.chatMessages.slice(-119), message],
+        unreadChatCount: s.chatOpen ? 0 : s.unreadChatCount + 1,
+      };
+    }),
   setChatOpen: (chatOpen) =>
     set((s) => ({
       chatOpen,
@@ -629,7 +641,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
   setMusicMuted: (musicMuted) => {
     set({ musicMuted });
-    actionCallbacks.onSetMusicMuted?.(musicMuted);
     get().persistProfile();
   },
   toggleMusicMuted: () => {

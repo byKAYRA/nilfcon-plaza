@@ -169,21 +169,29 @@ export const SettingsModal: React.FC = () => {
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  className={`nc-btn nc-btn-sm ${themeMusicMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
+                  className={`nc-btn nc-btn-sm ${themeMusicMuted || musicMuted || soundMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
                   title="Yalnızca arka plan meydan tema müziğini aç/kapat (DJ müziği açık kalır)"
                   onClick={toggleThemeMusicMuted}
                 >
                   <Music size={13} />
-                  {themeMusicMuted ? 'Tema Müziği Kapalı' : 'Tema Müziği Açık'}
+                  {soundMuted || musicMuted
+                    ? 'Tema Müziği (Sessiz)'
+                    : themeMusicMuted
+                      ? 'Tema Müziği Kapalı'
+                      : 'Tema Müziği Açık'}
                 </button>
                 <button
                   type="button"
-                  className={`nc-btn nc-btn-sm ${musicMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
+                  className={`nc-btn nc-btn-sm ${musicMuted || soundMuted ? 'nc-btn-crimson' : 'nc-btn-ghost'}`}
                   title="Tüm müzikleri (Tema + DJ) aç/kapat"
                   onClick={toggleMusicMuted}
                 >
                   <Music size={13} />
-                  {musicMuted ? 'Tüm Müzik Kapalı' : 'DJ & Müzik Açık'}
+                  {soundMuted
+                    ? 'DJ & Müzik (Sessiz)'
+                    : musicMuted
+                      ? 'DJ & Müzik Kapalı'
+                      : 'DJ & Müzik Açık'}
                 </button>
                 <button
                   type="button"

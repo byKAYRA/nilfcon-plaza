@@ -135,7 +135,8 @@ export class WorldLabelSystem {
     playerPos: THREE.Vector3,
     width: number,
     height: number,
-    hiddenId?: string | null
+    hiddenId?: string | null,
+    shouldShow?: (anchorId: string) => boolean
   ): void {
     if (!this.layerEl || !this.visible || width <= 0 || height <= 0) {
       return;
@@ -144,101 +145,136 @@ export class WorldLabelSystem {
     camera.getWorldDirection(this.camDir);
     const camPos = camera.position;
 
+    interface Candidate {
+      entry: LabelEntry;
+      dist: number;
+      sx: number;
+      sy: number;
+      hasKeyHint: boolean;
+    }
+
+    const candidates: Candidate[] = [];
     let bestId: string | null = null;
     let bestDistSq = Infinity;
+    let fallbackBestId: string | null = null;
+    let fallbackBestDistSq = Infinity;
 
-    // Pass 1: find closest visible interactable anchor (prefers anchors with keyHint)
+    // Pass 1: filter by range, room/zone predicate, frustum, and project to screen coordinates
     for (const entry of this.entries.values()) {
       const a = entry.anchor;
-      if (hiddenId && a.id === hiddenId) continue;
+      if ((hiddenId && a.id === hiddenId) || (shouldShow && !shouldShow(a.id))) {
+        if (entry.lastVisible) {
+          entry.el.style.opacity = '0';
+          entry.el.style.pointerEvents = 'none';
+          entry.lastVisible = false;
+        }
+        continue;
+      }
+
       const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
-      const maxDistSq = maxDist * maxDist;
       const distSq = playerPos.distanceToSquared(a.position);
-      if (distSq > maxDistSq) continue;
+      if (distSq > maxDist * maxDist) {
+        if (entry.lastVisible) {
+          entry.el.style.opacity = '0';
+          entry.el.style.pointerEvents = 'none';
+          entry.lastVisible = false;
+        }
+        continue;
+      }
 
       this.toAnchor.subVectors(a.position, camPos);
-      if (this.toAnchor.dot(this.camDir) <= 0.05) continue;
+      if (this.toAnchor.dot(this.camDir) <= 0.05) {
+        if (entry.lastVisible) {
+          entry.el.style.opacity = '0';
+          entry.el.style.pointerEvents = 'none';
+          entry.lastVisible = false;
+        }
+        continue;
+      }
+
+      this.projVec.copy(a.position).project(camera);
+      if (
+        this.projVec.z < -1 ||
+        this.projVec.z > 1 ||
+        this.projVec.x < -1.04 ||
+        this.projVec.x > 1.04 ||
+        this.projVec.y < -1.06 ||
+        this.projVec.y > 1.06
+      ) {
+        if (entry.lastVisible) {
+          entry.el.style.opacity = '0';
+          entry.el.style.pointerEvents = 'none';
+          entry.lastVisible = false;
+        }
+        continue;
+      }
+
+      const sx = (this.projVec.x * 0.5 + 0.5) * width;
+      const sy = (-this.projVec.y * 0.5 + 0.5) * height;
+      candidates.push({
+        entry,
+        dist: Math.sqrt(distSq),
+        sx,
+        sy,
+        hasKeyHint: Boolean(a.keyHint),
+      });
 
       if (a.keyHint && distSq < bestDistSq) {
         bestDistSq = distSq;
         bestId = a.id;
       }
+      if (distSq < fallbackBestDistSq) {
+        fallbackBestDistSq = distSq;
+        fallbackBestId = a.id;
+      }
     }
 
-    // Fallback: if no anchor has keyHint, highlight closest visible anchor within range
-    if (!bestId) {
-      for (const entry of this.entries.values()) {
-        const a = entry.anchor;
-        if (hiddenId && a.id === hiddenId) continue;
-        const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
-        const distSq = playerPos.distanceToSquared(a.position);
-        if (distSq > maxDist * maxDist) continue;
-        this.toAnchor.subVectors(a.position, camPos);
-        if (this.toAnchor.dot(this.camDir) <= 0.05) continue;
-        if (distSq < bestDistSq) {
-          bestDistSq = distSq;
-          bestId = a.id;
+    this.closestId = bestId ?? fallbackBestId;
+
+    // Pass 2: cap concurrent on-screen labels to top 4 closest to eliminate visual clutter
+    candidates.sort((c1, c2) => {
+      if (c1.entry.anchor.id === this.closestId) return -1;
+      if (c2.entry.anchor.id === this.closestId) return 1;
+      return c1.dist - c2.dist;
+    });
+
+    const MAX_VISIBLE_LABELS = 4;
+    const shown: Candidate[] = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[i];
+      if (i < MAX_VISIBLE_LABELS) {
+        shown.push(cand);
+      } else if (cand.entry.lastVisible) {
+        cand.entry.el.style.opacity = '0';
+        cand.entry.el.style.pointerEvents = 'none';
+        cand.entry.lastVisible = false;
+      }
+    }
+
+    // Pass 3: lightweight screen-space anti-overlap separation so adjacent pins never stack on top of each other
+    const MIN_DX = 165;
+    const MIN_DY = 44;
+    for (let i = 0; i < shown.length; i++) {
+      for (let j = i + 1; j < shown.length; j++) {
+        const a = shown[i];
+        const b = shown[j];
+        if (Math.abs(a.sx - b.sx) < MIN_DX && Math.abs(a.sy - b.sy) < MIN_DY) {
+          b.sy = Math.max(54, a.sy - MIN_DY);
         }
       }
     }
 
-    this.closestId = bestId;
-
-    // Pass 2: project onto screen space using GPU-composited translate3d
-    for (const entry of this.entries.values()) {
+    // Pass 4: commit GPU-composited transforms
+    for (const cand of shown) {
+      const { entry, dist, sx, sy } = cand;
       const a = entry.anchor;
-      if (hiddenId && a.id === hiddenId) {
-        if (entry.lastVisible) {
-          entry.el.style.opacity = '0';
-          entry.el.style.pointerEvents = 'none';
-          entry.lastVisible = false;
-        }
-        continue;
-      }
       const maxDist = a.maxDist ?? DEFAULT_MAX_DIST;
-      const dist = playerPos.distanceTo(a.position);
-
-      let show = dist <= maxDist;
-      let sx = 0;
-      let sy = 0;
-
-      if (show) {
-        this.toAnchor.subVectors(a.position, camPos);
-        if (this.toAnchor.dot(this.camDir) <= 0.05) {
-          show = false;
-        } else {
-          this.projVec.copy(a.position).project(camera);
-          if (
-            this.projVec.z < -1 ||
-            this.projVec.z > 1 ||
-            this.projVec.x < -1.08 ||
-            this.projVec.x > 1.08 ||
-            this.projVec.y < -1.12 ||
-            this.projVec.y > 1.12
-          ) {
-            show = false;
-          } else {
-            sx = (this.projVec.x * 0.5 + 0.5) * width;
-            sy = (-this.projVec.y * 0.5 + 0.5) * height;
-          }
-        }
-      }
-
-      if (!show) {
-        if (entry.lastVisible) {
-          entry.el.style.opacity = '0';
-          entry.el.style.pointerEvents = 'none';
-          entry.lastVisible = false;
-        }
-        continue;
-      }
-
-      const isClosest = a.id === bestId;
+      const isClosest = a.id === this.closestId;
       const fadeStart = maxDist * 0.72;
       const opacity =
         dist <= fadeStart
           ? 1
-          : Math.max(0.18, 1 - (dist - fadeStart) / Math.max(0.01, maxDist - fadeStart));
+          : Math.max(0.22, 1 - (dist - fadeStart) / Math.max(0.01, maxDist - fadeStart));
       const scale = isClosest ? 1.04 : THREE.MathUtils.clamp(1 - dist / (maxDist * 3.8), 0.84, 1);
 
       const opacityStr = opacity.toFixed(2);

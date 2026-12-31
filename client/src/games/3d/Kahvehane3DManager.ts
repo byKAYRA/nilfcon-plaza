@@ -203,10 +203,10 @@ function makeLabelTexture(text: string, bg: string, fg: string, border = PALETTE
   ctx.stroke();
 
   ctx.fillStyle = fg;
-  ctx.font = 'bold 30px "Georgia", serif';
+  ctx.font = 'bold 28px "Georgia", serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 128, 42);
+  ctx.fillText(text, 128, 42, 232);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;

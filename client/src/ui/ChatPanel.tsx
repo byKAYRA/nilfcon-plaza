@@ -32,6 +32,7 @@ export const ChatPanel: React.FC = () => {
         s.inventoryOpen ||
         s.avatarModalOpen ||
         s.settingsOpen ||
+        s.mapOpen ||
         s.activeGameModal !== null ||
         s.isDjPanelOpen ||
         s.active3DGame !== null
@@ -53,10 +54,14 @@ export const ChatPanel: React.FC = () => {
 
   const sendMessage = (text: string) => {
     const clean = text.trim();
-    if (!clean) return;
+    if (!clean) {
+      inputRef.current?.blur();
+      return;
+    }
     getGameActions().onSendChat?.(clean, megaphoneArmed);
     if (megaphoneArmed) setMegaphoneArmed(false);
     setDraft('');
+    inputRef.current?.blur();
   };
 
   const handleSubmit = (e: React.FormEvent) => {

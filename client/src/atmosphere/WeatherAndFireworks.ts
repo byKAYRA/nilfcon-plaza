@@ -751,6 +751,15 @@ export class WeatherAndFireworks {
       while (z - cameraPos.z > halfZ) z -= SNOW_BOX_Z;
       while (z - cameraPos.z < -halfZ) z += SNOW_BOX_Z;
 
+      // Keep enclosed Kahvehane (-64, 0) and Arcade (0, 68) chalet interiors 100% snow-free!
+      if (y < 6.4) {
+        const inKahvehane = x > -71.6 && x < -56.4 && z > -9.6 && z < 9.6;
+        const inArcade = x > -9.6 && x < 9.6 && z > 60.4 && z < 75.6;
+        if (inKahvehane || inArcade) {
+          y += 7.2;
+        }
+      }
+
       this.snowPositions[i3] = x;
       this.snowPositions[i3 + 1] = y;
       this.snowPositions[i3 + 2] = z;

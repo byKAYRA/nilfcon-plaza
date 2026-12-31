@@ -173,6 +173,7 @@ export const HUD: React.FC = () => {
     in3DTableMode ||
     active3DGame !== null;
 
+  const hidePlazaHudFor3DGame = active3DGame !== null;
   const showPointerHint = !isMobile && !isPointerLocked && !anyModalOpen;
   const showDjStrip = isNearDjStage && !anyModalOpen;
   const activeDanceId = (myPlayer?.activeDance as DanceType | null | undefined) ?? selectedDance;
@@ -240,7 +241,8 @@ export const HUD: React.FC = () => {
         </div>
       )}
 
-      {/* Main Editorial HUD Layer (clean, breathable, >90% viewport open) */}
+      {/* Main Editorial HUD Layer (hidden while a dedicated 3D Minigame HUD owns the viewport) */}
+      {!hidePlazaHudFor3DGame && (
       <div className="nc-hud">
         {/* Top-Left: Minimal Online badge + Fotoğraf + Stüdyo */}
         <div className="nc-hud-top-left">
@@ -629,6 +631,7 @@ export const HUD: React.FC = () => {
           )}
         </div>
       </div>
+      )}
 
       {/* Group Photo 3-2-1 Countdown Overlay */}
       {groupPhotoCountdown !== null && groupPhotoCountdown > 0 && (

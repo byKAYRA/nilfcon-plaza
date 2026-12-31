@@ -1097,8 +1097,11 @@ export class BoxingController {
     const spec = BOXING_CLIENT_MOVES[punch];
     if (this.localAttackCd[punch] > 0.02) return;
 
-    // Punching the bag in bag mode (or if near bag outside active fight)
-    if (this.state.activeMode === 'bag' || (this.state.bagNear && this.state.phase !== 'fighting')) {
+    // Punching the bag ONLY in bag mode (or near bag when NOT inside the boxing ring)
+    if (
+      this.state.activeMode === 'bag' ||
+      (this.state.activeMode !== 'ring' && this.state.bagNear && this.state.phase !== 'fighting')
+    ) {
       this.localAttackCd[punch] = spec.cooldownSec;
       this.setSlotAnim(this.getMyAnimSlot(), punch, BOXING_ANIM_DURATIONS[punch], 1);
       this.performLocalBagHit(punch);

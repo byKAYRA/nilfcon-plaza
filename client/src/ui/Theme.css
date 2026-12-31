@@ -400,13 +400,16 @@ textarea:focus-visible {
 }
 
 .nc-modal-header {
+  position: relative;
+  z-index: 4;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 16px 20px;
   border-bottom: 1px solid var(--nc-border);
-  background: rgba(20, 23, 28, 0.75);
+  background: rgba(20, 23, 28, 0.94);
 }
 
 .nc-modal-title {
@@ -921,12 +924,12 @@ textarea:focus-visible {
   gap: 5px;
   padding: 3px 9px;
   border-radius: var(--nc-radius-pill);
-  border: 1px solid rgba(244, 239, 230, 0.09);
-  background: rgba(20, 23, 28, 0.62);
+  border: 1px solid rgba(244, 239, 230, 0.16);
+  background: rgba(16, 19, 24, 0.82);
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.01em;
-  color: var(--nc-text-muted);
+  color: rgba(244, 239, 230, 0.86);
   white-space: nowrap;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -1093,8 +1096,8 @@ textarea:focus-visible {
   min-height: 30px;
   padding: 0 10px;
   border-radius: var(--nc-radius-pill);
-  border: 1px solid var(--nc-border);
-  background: rgba(20, 23, 28, 0.72);
+  border: 1px solid rgba(244, 239, 230, 0.22);
+  background: rgba(16, 19, 24, 0.86);
   color: var(--nc-text);
   font-size: 11.5px;
   font-weight: 600;
@@ -1102,13 +1105,14 @@ textarea:focus-visible {
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.34);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
 }
 
 .nc-hud-pill-btn:hover {
-  background: rgba(28, 33, 40, 0.88);
+  background: rgba(28, 33, 40, 0.94);
   border-color: var(--nc-border-strong);
 }
 
@@ -1117,14 +1121,14 @@ textarea:focus-visible {
 }
 
 .nc-hud-pill-brass {
-  border-color: rgba(212, 162, 89, 0.36);
-  background: rgba(212, 162, 89, 0.14);
+  border-color: rgba(212, 162, 89, 0.56);
+  background: rgba(20, 23, 28, 0.88);
   color: var(--nc-brass-bright);
 }
 
 .nc-hud-pill-brass:hover {
-  background: rgba(212, 162, 89, 0.24);
-  border-color: var(--nc-brass);
+  background: rgba(34, 30, 24, 0.94);
+  border-color: var(--nc-brass-bright);
 }
 
 .nc-hud-pill-btn.is-active {
@@ -1950,7 +1954,7 @@ textarea:focus-visible {
 .nc-toast {
   position: fixed;
   left: 50%;
-  top: calc(72px + var(--nc-safe-top));
+  top: calc(108px + var(--nc-safe-top));
   transform: translateX(-50%);
   z-index: var(--nc-z-toast);
   padding: 8px 16px;
@@ -2101,24 +2105,24 @@ textarea:focus-visible {
 /* Responsive: Tablet Split Stack (max-width: 1120px) */
 @media (max-width: 1120px) {
   .nc-lobby {
-    overflow-y: auto;
-    align-items: flex-start;
+    overflow: hidden;
+    align-items: stretch;
   }
 
   .nc-lobby-split {
-    height: auto;
-    min-height: 100%;
-    grid-template-columns: minmax(260px, 320px) minmax(260px, 1fr);
-    grid-template-rows: auto auto;
+    height: 100%;
+    min-height: 0;
+    grid-template-columns: minmax(230px, 275px) minmax(240px, 1fr) minmax(290px, 340px);
+    gap: 10px;
   }
 
   .nc-lobby-center {
-    min-height: 360px;
+    min-height: 0;
   }
 
   .nc-lobby-studio {
-    grid-column: 1 / -1;
-    max-height: 440px;
+    grid-column: auto;
+    max-height: none;
   }
 }
 

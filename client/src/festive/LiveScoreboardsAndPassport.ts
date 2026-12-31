@@ -146,12 +146,12 @@ function drawLeaderboardCanvas(
   ctx.lineWidth = 2;
   ctx.strokeRect(24, 24, w - 48, h - 48);
 
-  // Header
+  // Header (fitted cleanly inside the brass frame with maxWidth so text never clips!)
   ctx.fillStyle = '#D4A259';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = 'bold 40px Georgia, serif';
-  ctx.fillText(title.toUpperCase(), w / 2, 74);
+  ctx.font = 'bold 28px Georgia, serif';
+  ctx.fillText(title.toUpperCase(), w / 2, 74, w - 76);
 
   ctx.strokeStyle = '#D4A259';
   ctx.lineWidth = 2;

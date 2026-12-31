@@ -401,6 +401,7 @@ export class CameraStudioSystem {
   private readonly viewfinderRT: THREE.WebGLRenderTarget;
   private readonly viewfinderCamera: THREE.PerspectiveCamera;
   private readonly camcorder: HandheldCamcorderRig;
+  private camcorderEquipped = false;
   private fpZoomActive = false;
   private fpZoomBlend = 0;
   private lastViewfinderRenderMs = 0;
@@ -479,12 +480,20 @@ export class CameraStudioSystem {
     }
   }
 
+  setCamcorderEquipped(equipped: boolean): void {
+    this.camcorderEquipped = equipped;
+    this.camcorder.root.visible = this.mode === 'first_person' && this.camcorderEquipped;
+    if (!equipped) {
+      this.fpZoomActive = false;
+    }
+  }
+
   setFirstPersonZoom(active: boolean): void {
-    this.fpZoomActive = active && this.mode === 'first_person';
+    this.fpZoomActive = active && this.mode === 'first_person' && this.camcorderEquipped;
   }
 
   isFirstPersonZoomed(): boolean {
-    return this.mode === 'first_person' && this.fpZoomActive;
+    return this.mode === 'first_person' && this.camcorderEquipped && this.fpZoomActive;
   }
 
   renderViewfinder(rendererOverride?: THREE.WebGLRenderer, nowMs?: number): void {
@@ -524,7 +533,7 @@ export class CameraStudioSystem {
       renderer.setRenderTarget(prevTarget);
       renderer.xr.enabled = prevXr;
       renderer.shadowMap.autoUpdate = prevShadowAuto;
-      this.camcorder.root.visible = this.mode === 'first_person';
+      this.camcorder.root.visible = this.mode === 'first_person' && this.camcorderEquipped;
     }
   }
 
@@ -587,7 +596,7 @@ export class CameraStudioSystem {
     if (this.mode === 'first_person') {
       this.hasPrevPlayerPos = false;
       this.walkBobAmount = 0;
-      this.camcorder.root.visible = true;
+      this.camcorder.root.visible = this.camcorderEquipped;
       const targetNear = Math.min(this.baseNear, FIRST_PERSON_NEAR);
       if (Math.abs(this.mainCamera.near - targetNear) > 0.001) {
         this.mainCamera.near = targetNear;
@@ -685,7 +694,11 @@ export class CameraStudioSystem {
     const fovLerp = 1 - Math.exp(-10 * clampedDt);
 
     if (this.mode === 'first_person') {
-      this.camcorder.root.visible = true;
+      const showCamcorder = this.camcorderEquipped;
+      this.camcorder.root.visible = showCamcorder;
+      if (!showCamcorder) {
+        this.fpZoomActive = false;
+      }
 
       let horizSpeed = 0;
       if (this.hasPrevPlayerPos && clampedDt > 0.0001) {
@@ -768,8 +781,8 @@ export class CameraStudioSystem {
         this.mainCamera.updateProjectionMatrix();
       }
 
-      // Refresh live 256x144 LCD viewfinder at ~25fps if renderer is registered
-      if (this.renderer) {
+      // Refresh live 256x144 LCD viewfinder at ~25fps only when handheld camcorder is actually equipped
+      if (this.renderer && showCamcorder) {
         this.renderViewfinder(this.renderer);
       }
       return;

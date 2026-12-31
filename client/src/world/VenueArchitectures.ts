@@ -2420,6 +2420,16 @@ export class VenueArchitectures {
       seg.add(glass);
 
       g.add(seg);
+
+      // Solid perimeter dasher board collider (West entrance gate stays open!)
+      collision?.addCircle({
+        id: `ice_board_${i}`,
+        x: c.x + x,
+        z: c.z + z,
+        radius: 1.05,
+        maxY: 2.2,
+        walkable: false,
+      });
     }
 
     // 8 perimeter light poles grounded on carved snow-capped stone pedestals + festoon bulbs
@@ -2480,6 +2490,15 @@ export class VenueArchitectures {
       gFin.position.set(gx, 3.24, gz);
       freezeObj(gFin);
       g.add(gFin);
+
+      collision?.addCircle({
+        id: `ice_gate_post_${gz > 0 ? 's' : 'n'}`,
+        x: c.x + gx,
+        z: c.z + gz,
+        radius: 0.72,
+        maxY: 3.4,
+        walkable: false,
+      });
     }
 
     const cableMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#14171C', roughness: 0.85 }));
@@ -2548,17 +2567,19 @@ export class VenueArchitectures {
     cAwning.castShadow = true;
     chalet.add(cAwning);
 
+    // Wrap PI/4-rotated pyramid roof inside a scaled parent Group so the roof stays a crisp symmetric rectangle (no parallelogram skew!)
+    const cRoofWrap = new THREE.Group();
+    cRoofWrap.position.y = 4.3;
+    cRoofWrap.scale.set(1.12, 1, 0.82);
     const cRoof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(5.0, 2.25, 4)), slateMat);
-    cRoof.scale.set(1.12, 1, 0.85);
-    cRoof.position.y = 4.3;
     cRoof.rotation.y = Math.PI / 4;
     cRoof.castShadow = true;
-    chalet.add(cRoof);
+    cRoofWrap.add(cRoof);
     const cSnow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(5.04, 2.22, 4)), snowMat);
-    cSnow.scale.set(1.12, 1, 0.85);
-    cSnow.position.y = 4.38;
+    cSnow.position.y = 0.08;
     cSnow.rotation.y = Math.PI / 4;
-    chalet.add(cSnow);
+    cRoofWrap.add(cSnow);
+    chalet.add(cRoofWrap);
 
     // Decorative chalet corner timber posts
     const chCornerGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 3.28, 0.28));
@@ -2571,23 +2592,23 @@ export class VenueArchitectures {
       }
     }
 
-    // Frosted icicles hanging along chalet awning lip and all 4 chalet roof eaves
+    // Frosted icicles flush along chalet awning lip and all 4 rectangular roof eaves (x = ±3.96, z = ±2.90, y = 3.17)
     const chIcicles: { x: number; y: number; z: number; len: number; rad: number; yaw?: number }[] = [];
     this.pushIcicleLine(chIcicles, -2.3, 2.48, 3.36, 2.3, 2.48, 3.36, 9, 2);
-    this.pushIcicleLine(chIcicles, -3.7, 3.16, 2.96, 3.7, 3.16, 2.96, 11, 5);
-    this.pushIcicleLine(chIcicles, -3.7, 3.16, -2.96, 3.7, 3.16, -2.96, 10, 8);
-    this.pushIcicleLine(chIcicles, -3.9, 3.16, -2.7, -3.9, 3.16, 2.7, 8, 12);
-    this.pushIcicleLine(chIcicles, 3.9, 3.16, -2.7, 3.9, 3.16, 2.7, 8, 14);
+    this.pushIcicleLine(chIcicles, -3.76, 3.17, 2.86, 3.76, 3.17, 2.86, 11, 5);
+    this.pushIcicleLine(chIcicles, -3.76, 3.17, -2.86, 3.76, 3.17, -2.86, 10, 8);
+    this.pushIcicleLine(chIcicles, -3.92, 3.17, -2.72, -3.92, 3.17, 2.72, 8, 12);
+    this.pushIcicleLine(chIcicles, 3.92, 3.17, -2.72, 3.92, 3.17, 2.72, 8, 14);
     chalet.add(this.createIcicleInstancedMesh(chIcicles));
 
-    // Mount Buz Pisti sign cleanly forward outside the scaled/rotated chalet roof eave (eave reaches z ≈ 3.96m!)
+    // Mount Buz Pisti sign cleanly flush against the front roof fascia (eave reaches z = 2.90m)
     const sign = this.createSignBoard('NİLFCON BUZ PİSTİ', 'Paten Kiralama & Serbest Kayış', 5.8, 1.45, {
       bg: '#1C2128',
       bgBottom: '#14171C',
       border: '#D4A259',
       titleColor: '#F4EFE6',
     });
-    sign.position.set(0, 3.68, 4.28);
+    sign.position.set(0, 3.62, 3.08);
     chalet.add(sign);
     const chSignBeamGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.16, 2.2));
     for (const bx of [-2.4, 2.4]) {
@@ -2911,7 +2932,8 @@ export class VenueArchitectures {
       { x: -12.4, z: -3.2, w: 5.2, rotY: 0.9 },
       { x: 12.4, z: -3.2, w: 5.2, rotY: -0.9 },
     ];
-    for (const w of walls) {
+    for (let wi = 0; wi < walls.length; wi++) {
+      const w = walls[wi];
       const wall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w.w, 1.35, 1.05)), snowMat);
       wall.position.set(w.x, 0.68, w.z);
       wall.rotation.y = w.rotY;
@@ -2923,6 +2945,23 @@ export class VenueArchitectures {
       ridge.rotation.y = w.rotY;
       ridge.position.set(w.x, 1.35, w.z);
       g.add(ridge);
+
+      // Solid snow-fort barricade colliders along each tactical cover wall
+      const segCount = Math.max(2, Math.round(w.w / 1.8));
+      for (let si = 0; si < segCount; si++) {
+        const u = segCount === 1 ? 0 : (si / (segCount - 1) - 0.5) * (w.w - 1.1);
+        const lx = w.x + Math.cos(w.rotY) * u;
+        const lz = w.z - Math.sin(w.rotY) * u;
+        const wp = localToWorld(c.x, c.z, rotY, lx, lz);
+        collision?.addCircle({
+          id: `snowball_wall_${wi}_${si}`,
+          x: wp.x,
+          z: wp.z,
+          radius: 0.72,
+          maxY: 1.5,
+          walkable: false,
+        });
+      }
     }
 
     // Two elevated wooden watchtowers flanking arena back corners
@@ -3021,7 +3060,8 @@ export class VenueArchitectures {
       { x: -5.2, z: -5.2, scarf: pineBannerMat },
       { x: 5.2, z: -5.2, scarf: redBannerMat },
     ];
-    for (const sm of snowmanSpots) {
+    for (let smIdx = 0; smIdx < snowmanSpots.length; smIdx++) {
+      const sm = snowmanSpots[smIdx];
       const m = new THREE.Group();
       m.position.set(sm.x, 0, sm.z);
       const s1 = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.68, 12, 10)), snowMat);
@@ -3056,6 +3096,16 @@ export class VenueArchitectures {
       hatTop.position.y = 2.6;
       m.add(hatTop);
       g.add(m);
+
+      const smWorld = localToWorld(c.x, c.z, rotY, sm.x, sm.z);
+      collision?.addCircle({
+        id: `snowball_snowman_${smIdx}`,
+        x: smWorld.x,
+        z: smWorld.z,
+        radius: 0.78,
+        maxY: 2.6,
+        walkable: false,
+      });
     }
 
     // Wide open timber entrance arch anchored on snow-capped stone pedestals
@@ -3480,13 +3530,13 @@ export class VenueArchitectures {
       seg.receiveShadow = true;
       g.add(seg);
 
-      // Warm chalet front windows
+      // Warm chalet front windows (wGlass sits 0.015m proud of wFrame front face to eliminate Z-fighting)
       const wx = side * 5.8;
       const wFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.1, 2.2, 0.22)), darkWoodMat);
       wFrame.position.set(wx, 2.4, halfD + 0.18);
       g.add(wFrame);
-      const wGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.75, 1.85, 0.12)), this.warmWindowMat);
-      wGlass.position.set(wx, 2.4, halfD + 0.22);
+      const wGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.75, 1.85, 0.08)), this.warmWindowMat);
+      wGlass.position.set(wx, 2.4, halfD + 0.265);
       g.add(wGlass);
     }
 

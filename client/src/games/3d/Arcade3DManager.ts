@@ -516,11 +516,11 @@ export class Arcade3DManager {
     g1.position.set(0, AH_SURFACE_Y + 0.02, -(AH_TABLE_L / 2 + 0.02));
     this.ahGroup.add(g0, g1);
 
-    // Floating 3D LED Scoreboard Arch above center table
-    const archLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.026, 0.028, 0.92, 8));
+    // Floating 3D LED Scoreboard Arch above center table (compact height so it frames cleanly below top HUD)
+    const archLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.026, 0.028, 0.72, 8));
     for (const ax of [-(AH_TABLE_W / 2 + 0.06), AH_TABLE_W / 2 + 0.06]) {
       const post = new THREE.Mesh(archLegGeo, charcoalMat);
-      post.position.set(ax, AH_SURFACE_Y + 0.44, -0.35);
+      post.position.set(ax, AH_SURFACE_Y + 0.35, -0.35);
       this.ahGroup.add(post);
     }
     this.ahScoreTex = makeScoreTexture('HAVA HOKEYİ', 0, 0, 'BEKLENİYOR');
@@ -534,10 +534,10 @@ export class Arcade3DManager {
       })
     );
     this.ahScoreBox = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.92, 0.3, 0.08)),
+      this.trackGeo(new THREE.BoxGeometry(0.92, 0.28, 0.08)),
       [charcoalMat, charcoalMat, charcoalMat, charcoalMat, this.ahScoreMat, this.ahScoreMat]
     );
-    this.ahScoreBox.position.set(0, AH_SURFACE_Y + 0.94, -0.35);
+    this.ahScoreBox.position.set(0, AH_SURFACE_Y + 0.74, -0.35);
     this.ahGroup.add(this.ahScoreBox);
 
     // Puck with brass glow rim
@@ -623,12 +623,12 @@ export class Arcade3DManager {
     const pitchTex = this.trackTex(makeFoosballPitchTexture());
     const pitchMat = this.trackMat(new THREE.MeshStandardMaterial({ map: pitchTex, roughness: 0.78 }));
 
-    // Cabinet walls & legs
+    // Cabinet walls & legs (top sits at 0.835, cleanly below pitch plane at 0.858 to prevent Z-fighting)
     const body = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(FB_TABLE_L + 0.16, 0.26, FB_TABLE_W + 0.14)),
+      this.trackGeo(new THREE.BoxGeometry(FB_TABLE_L + 0.16, 0.25, FB_TABLE_W + 0.14)),
       woodMat
     );
-    body.position.y = 0.72;
+    body.position.y = 0.71;
     body.castShadow = true;
     body.receiveShadow = true;
     this.fbGroup.add(body);
@@ -643,13 +643,13 @@ export class Arcade3DManager {
       }
     }
 
-    // Turf pitch surface
+    // Turf pitch surface (raised 0.008m above FB_SURFACE_Y so zero Z-fighting against cabinet top)
     const pitch = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(FB_TABLE_L, FB_TABLE_W)),
       pitchMat
     );
     pitch.rotation.x = -Math.PI / 2;
-    pitch.position.y = FB_SURFACE_Y;
+    pitch.position.y = FB_SURFACE_Y + 0.008;
     pitch.receiveShadow = true;
     this.fbGroup.add(pitch);
 
@@ -706,14 +706,14 @@ export class Arcade3DManager {
         roughness: 0.3,
       })
     );
-    const scoreStand = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.75, 8)), charcoalMat);
-    scoreStand.position.set(0, FB_SURFACE_Y + 0.37, -(FB_TABLE_W / 2 + 0.08));
+    const scoreStand = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.60, 8)), charcoalMat);
+    scoreStand.position.set(0, FB_SURFACE_Y + 0.30, -(FB_TABLE_W / 2 + 0.08));
     this.fbGroup.add(scoreStand);
     this.fbScoreBox = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.88, 0.28, 0.07)),
+      this.trackGeo(new THREE.BoxGeometry(0.88, 0.26, 0.07)),
       [charcoalMat, charcoalMat, charcoalMat, charcoalMat, this.fbScoreMat, this.fbScoreMat]
     );
-    this.fbScoreBox.position.set(0, FB_SURFACE_Y + 0.76, -(FB_TABLE_W / 2 + 0.08));
+    this.fbScoreBox.position.set(0, FB_SURFACE_Y + 0.62, -(FB_TABLE_W / 2 + 0.08));
     this.fbGroup.add(this.fbScoreBox);
 
     // 8 Fast Responsive Steel Rods with Pine (team 0) & Crimson (team 1) Players
@@ -1282,13 +1282,13 @@ export class Arcade3DManager {
     if (this.activeGame === 'airhockey') {
       const p = this.ahGroup.position;
       const side = (this.ahState?.mySeat ?? 0) === 0 ? 1 : -1;
-      targetPos.set(p.x, p.y + 2.48, p.z + side * 1.78);
-      targetLook.set(p.x, p.y + 0.86, p.z);
+      targetPos.set(p.x, p.y + 2.58, p.z + side * 2.15);
+      targetLook.set(p.x, p.y + 0.92, p.z - side * 0.10);
     } else {
       const p = this.fbGroup.position;
       const side = (this.fbState?.myTeam ?? 0) === 0 ? 1 : -1;
-      targetPos.set(p.x, p.y + 2.48, p.z + side * 1.56);
-      targetLook.set(p.x, p.y + 0.86, p.z - side * 0.04);
+      targetPos.set(p.x, p.y + 2.52, p.z + side * 1.88);
+      targetLook.set(p.x, p.y + 0.90, p.z - side * 0.08);
     }
 
     if (!this.camInitialized) {
