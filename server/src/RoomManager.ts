@@ -501,14 +501,25 @@ export class RoomManager {
       rawPos.x >= -2 &&
       rawPos.x <= 68 &&
       rawPos.z < -70;
+    const inGoKartZone =
+      Number.isFinite(rawPos?.x) &&
+      Number.isFinite(rawPos?.z) &&
+      rawPos.x < -18 &&
+      rawPos.z > 18;
     if (inParkourCorridor) {
       player.position = {
         x: clamp(rawPos.x, -2, 68),
         y: clamp(Number.isFinite(rawPos.y) ? rawPos.y : 0, -2, 85),
         z: clamp(rawPos.z, -315, PLAZA_HALF - 0.5),
       };
+    } else if (inGoKartZone) {
+      player.position = {
+        x: clamp(rawPos.x, -168, -18),
+        y: clamp(Number.isFinite(rawPos.y) ? rawPos.y : 0, -5, 40),
+        z: clamp(rawPos.z, 18, 168),
+      };
     } else {
-      player.position = sanitizeVec3(rawPos, PLAZA_HALF - 0.5);
+      player.position = sanitizeVec3(rawPos, PLAZA_HALF + 2);
     }
     player.rotationY = Number.isFinite(input.rotationY) ? input.rotationY : player.rotationY;
     player.velocity = sanitizeVec3(input.velocity, 40);

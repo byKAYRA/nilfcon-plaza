@@ -89,6 +89,228 @@ function formatRaceTime(ms: number | null | undefined): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
 }
 
+const GOKART_HUD_CSS = `
+  .nc-gk-root {
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+    pointer-events: none;
+    font-family: var(--nc-font-ui, 'Plus Jakarta Sans', system-ui, sans-serif);
+    color: #f4efe6;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .nc-gk-interactive { pointer-events: auto; }
+  .nc-gk-card {
+    background: rgba(18, 21, 26, 0.94);
+    border: 1px solid rgba(212, 162, 89, 0.42);
+    border-radius: 14px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(212, 162, 89, 0.16);
+  }
+  .nc-gk-pill {
+    background: rgba(18, 21, 26, 0.9);
+    border: 1px solid rgba(244, 239, 230, 0.18);
+    border-radius: 10px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+  }
+  .nc-gk-display {
+    font-family: var(--nc-font-display, 'Fraunces', Georgia, serif);
+    letter-spacing: -0.015em;
+  }
+  .nc-gk-mono {
+    font-family: var(--nc-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
+  }
+  .nc-gk-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 0 15px;
+    border-radius: 8px;
+    border: 1px solid rgba(244, 239, 230, 0.22);
+    background: #242b34;
+    color: #f4efe6;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 90ms ease, background 140ms ease, border-color 140ms ease;
+    white-space: nowrap;
+  }
+  .nc-gk-btn:hover:not(:disabled) {
+    background: #2d3540;
+    border-color: rgba(212, 162, 89, 0.55);
+  }
+  .nc-gk-btn:active:not(:disabled) { transform: translateY(1px); }
+  .nc-gk-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .nc-gk-btn-brass {
+    background: #d4a259;
+    border-color: #e5be7e;
+    color: #14171c;
+  }
+  .nc-gk-btn-brass:hover:not(:disabled) { background: #e5be7e; }
+  .nc-gk-btn-pine {
+    background: #2d5447;
+    border-color: rgba(244, 239, 230, 0.28);
+    color: #f4efe6;
+  }
+  .nc-gk-btn-pine:hover:not(:disabled) { background: #386858; }
+  .nc-gk-btn-crimson {
+    background: #c24136;
+    border-color: rgba(244, 239, 230, 0.25);
+    color: #f4efe6;
+  }
+  .nc-gk-btn-crimson:hover:not(:disabled) { background: #d45146; }
+  .nc-gk-gantry {
+    position: fixed;
+    top: calc(74px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 22px;
+    background: #14171c;
+    border: 2px solid #d4a259;
+    border-radius: 14px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+  }
+  .nc-gk-lights-row { display: flex; gap: 14px; align-items: center; }
+  .nc-gk-light-pod {
+    width: 44px;
+    height: 60px;
+    background: #1c2128;
+    border: 1px solid rgba(244, 239, 230, 0.16);
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .nc-gk-lens {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #2f1414;
+    border: 2px solid #3c2121;
+    transition: background 90ms ease, box-shadow 90ms ease;
+  }
+  .nc-gk-lens.is-lit {
+    background: #e03c31;
+    border-color: #ff9c94;
+    box-shadow: 0 0 18px rgba(224, 60, 49, 0.85), inset 0 0 8px #ffbdb8;
+  }
+  .nc-gk-go-banner {
+    position: fixed;
+    top: 26%;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 10px 34px;
+    border-radius: 12px;
+    background: rgba(20, 23, 28, 0.94);
+    border: 2px solid #d4a259;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
+    font-family: var(--nc-font-display, 'Fraunces', Georgia, serif);
+    font-size: clamp(32px, 6vw, 56px);
+    font-weight: 800;
+    color: #e5be7e;
+    letter-spacing: 0.06em;
+  }
+  .nc-gk-touch-left {
+    position: fixed;
+    left: calc(14px + env(safe-area-inset-left, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    gap: 10px;
+    align-items: flex-end;
+  }
+  .nc-gk-touch-right {
+    position: fixed;
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    display: grid;
+    grid-template-columns: repeat(2, 68px);
+    gap: 9px;
+    align-items: end;
+  }
+  .nc-gk-pad {
+    touch-action: none;
+    -webkit-touch-callout: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    border-radius: 14px;
+    border: 1.5px solid rgba(244, 239, 230, 0.28);
+    background: rgba(20, 23, 28, 0.86);
+    color: #f4efe6;
+    font-weight: 800;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
+    cursor: pointer;
+  }
+  .nc-gk-pad.is-active {
+    transform: scale(0.96);
+    background: rgba(212, 162, 89, 0.34);
+    border-color: #e5be7e;
+  }
+  .nc-gk-steer-pad { width: 72px; height: 72px; }
+  .nc-gk-gas-pad {
+    width: 68px;
+    height: 88px;
+    border-color: rgba(45, 84, 71, 0.9);
+    background: rgba(45, 84, 71, 0.86);
+  }
+  .nc-gk-gas-pad.is-active { background: #386858; border-color: #f4efe6; }
+  .nc-gk-brake-pad {
+    width: 68px;
+    height: 62px;
+    border-color: rgba(194, 65, 54, 0.85);
+    background: rgba(194, 65, 54, 0.82);
+  }
+  .nc-gk-brake-pad.is-active { background: #d45146; border-color: #f4efe6; }
+  .nc-gk-drift-pad { width: 68px; height: 58px; }
+  .nc-gk-nitro-pad {
+    width: 68px;
+    height: 58px;
+    border-color: rgba(212, 162, 89, 0.45);
+  }
+  .nc-gk-nitro-pad.is-ready {
+    background: rgba(212, 162, 89, 0.32);
+    border-color: #e5be7e;
+    color: #f4efe6;
+  }
+  .nc-gk-nitro-pad.is-active { background: #d4a259; color: #14171c; }
+  @media (max-width: 720px) {
+    .nc-gk-gantry { padding: 10px 14px; top: calc(64px + env(safe-area-inset-top, 0px)); }
+    .nc-gk-light-pod { width: 34px; height: 48px; }
+    .nc-gk-lens { width: 18px; height: 18px; }
+    .nc-gk-lobby-grid { grid-template-columns: 1fr !important; }
+    .nc-gk-speed-desktop {
+      bottom: auto !important;
+      right: calc(12px + env(safe-area-inset-right, 0px)) !important;
+      top: calc(60px + env(safe-area-inset-top, 0px)) !important;
+      transform: scale(0.84);
+      transform-origin: top right;
+    }
+    .nc-gk-key-legend { display: none !important; }
+  }
+`;
+
+function ensureGoKartHudStyles(): void {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById('nc-gk-hud-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'nc-gk-hud-styles';
+  style.textContent = GOKART_HUD_CSS;
+  document.head.appendChild(style);
+}
+
 export const GoKartHUD: React.FC<GoKartHUDProps> = ({
   serverState,
   hudSnapshot,
@@ -121,6 +343,12 @@ export const GoKartHUD: React.FC<GoKartHUDProps> = ({
   });
 
   const activePointersRef = useRef<Map<number, keyof GoKartTouchInput>>(new Map());
+  const elapsedRef = useRef<HTMLDivElement | null>(null);
+  const lapTimeRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    ensureGoKartHudStyles();
+  }, []);
 
   useEffect(() => {
     if (typeof isMobile === 'boolean') {
@@ -128,19 +356,42 @@ export const GoKartHUD: React.FC<GoKartHUDProps> = ({
     }
   }, [isMobile]);
 
-  // Smooth ~30fps clock tick for live stopwatch & F1 gantry lights
+  // Countdown lights need React state updates (~16Hz), then during active racing update stopwatch DOM refs directly with ZERO React re-renders!
   useEffect(() => {
-    const active =
-      serverState.phase === 'countdown' || serverState.phase === 'racing';
-    if (!active) return;
-    let raf = 0;
-    const loop = () => {
-      setNowMs(Date.now() + serverOffsetMs);
-      raf = window.requestAnimationFrame(loop);
-    };
-    raf = window.requestAnimationFrame(loop);
-    return () => window.cancelAnimationFrame(raf);
-  }, [serverState.phase, serverOffsetMs]);
+    if (serverState.phase === 'countdown') {
+      const id = window.setInterval(() => {
+        setNowMs(Date.now() + serverOffsetMs);
+      }, 65);
+      return () => window.clearInterval(id);
+    }
+    if (serverState.phase === 'racing') {
+      // Clear "BAŞLA!" banner once 1.4s elapses after lights-out
+      const raceStart = serverState.raceStartMs;
+      let bannerTimer: number | null = null;
+      if (raceStart !== null) {
+        const remaining = raceStart + 1450 - (Date.now() + serverOffsetMs);
+        if (remaining > 0) {
+          bannerTimer = window.setTimeout(() => setNowMs(Date.now() + serverOffsetMs), remaining);
+        }
+      }
+      const id = window.setInterval(() => {
+        const t = Date.now() + serverOffsetMs;
+        const myP = serverState.players.find((p) => p.playerId === serverState.myPlayerId);
+        if (elapsedRef.current && raceStart !== null && t >= raceStart) {
+          const elMs = myP?.finished && myP.totalTimeMs !== null ? myP.totalTimeMs : t - raceStart;
+          elapsedRef.current.textContent = formatRaceTime(elMs);
+        }
+        const lapStart = myP?.lapStartMs && myP.lapStartMs > 0 ? myP.lapStartMs : raceStart;
+        if (lapTimeRef.current && lapStart !== null && t >= lapStart) {
+          lapTimeRef.current.textContent = `Bu Tur: ${formatRaceTime(t - lapStart)}`;
+        }
+      }, 75);
+      return () => {
+        window.clearInterval(id);
+        if (bannerTimer !== null) window.clearTimeout(bannerTimer);
+      };
+    }
+  }, [serverState.phase, serverState.raceStartMs, serverState.players, serverState.myPlayerId, serverOffsetMs]);
 
   const setTouchKey = (key: keyof GoKartTouchInput, value: boolean) => {
     setPressedTouch((prev) => (prev[key] === value ? prev : { ...prev, [key]: value }));
@@ -231,238 +482,6 @@ export const GoKartHUD: React.FC<GoKartHUDProps> = ({
 
   return (
     <div className="nc-gk-root" aria-label="NilfCon Karting GP Arayüzü">
-      <style>{`
-        .nc-gk-root {
-          position: fixed;
-          inset: 0;
-          z-index: 44;
-          pointer-events: none;
-          font-family: var(--nc-font-ui, 'Plus Jakarta Sans', system-ui, sans-serif);
-          color: #f4efe6;
-          user-select: none;
-          -webkit-user-select: none;
-        }
-        .nc-gk-interactive { pointer-events: auto; }
-        .nc-gk-card {
-          background: rgba(20, 23, 28, 0.91);
-          border: 1px solid rgba(212, 162, 89, 0.42);
-          border-radius: 14px;
-          box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(212, 162, 89, 0.16);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
-        }
-        .nc-gk-pill {
-          background: rgba(20, 23, 28, 0.88);
-          border: 1px solid rgba(244, 239, 230, 0.16);
-          border-radius: 10px;
-          box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
-          backdrop-filter: blur(8px);
-          -webkit-backdrop-filter: blur(8px);
-        }
-        .nc-gk-display {
-          font-family: var(--nc-font-display, 'Fraunces', Georgia, serif);
-          letter-spacing: -0.015em;
-        }
-        .nc-gk-mono {
-          font-family: var(--nc-font-mono, 'JetBrains Mono', ui-monospace, monospace);
-          font-variant-numeric: tabular-nums;
-        }
-        .nc-gk-btn {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 7px;
-          min-height: 40px;
-          padding: 0 15px;
-          border-radius: 8px;
-          border: 1px solid rgba(244, 239, 230, 0.22);
-          background: #242b34;
-          color: #f4efe6;
-          font-size: 13px;
-          font-weight: 700;
-          cursor: pointer;
-          transition: transform 90ms ease, background 140ms ease, border-color 140ms ease;
-          white-space: nowrap;
-        }
-        .nc-gk-btn:hover:not(:disabled) {
-          background: #2d3540;
-          border-color: rgba(212, 162, 89, 0.55);
-        }
-        .nc-gk-btn:active:not(:disabled) { transform: translateY(1px); }
-        .nc-gk-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-        .nc-gk-btn-brass {
-          background: #d4a259;
-          border-color: #e5be7e;
-          color: #14171c;
-        }
-        .nc-gk-btn-brass:hover:not(:disabled) { background: #e5be7e; }
-        .nc-gk-btn-pine {
-          background: #2d5447;
-          border-color: rgba(244, 239, 230, 0.28);
-          color: #f4efe6;
-        }
-        .nc-gk-btn-pine:hover:not(:disabled) { background: #386858; }
-        .nc-gk-btn-crimson {
-          background: #c24136;
-          border-color: rgba(244, 239, 230, 0.25);
-          color: #f4efe6;
-        }
-        .nc-gk-btn-crimson:hover:not(:disabled) { background: #d45146; }
-
-        /* F1 5-Light Gantry */
-        .nc-gk-gantry {
-          position: fixed;
-          top: calc(74px + env(safe-area-inset-top, 0px));
-          left: 50%;
-          transform: translateX(-50%);
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 10px;
-          padding: 14px 22px;
-          background: #14171c;
-          border: 2px solid #d4a259;
-          border-radius: 14px;
-          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
-        }
-        .nc-gk-lights-row {
-          display: flex;
-          gap: 14px;
-          align-items: center;
-        }
-        .nc-gk-light-pod {
-          width: 44px;
-          height: 60px;
-          background: #1c2128;
-          border: 1px solid rgba(244, 239, 230, 0.16);
-          border-radius: 8px;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 6px;
-        }
-        .nc-gk-lens {
-          width: 24px;
-          height: 24px;
-          border-radius: 50%;
-          background: #2f1414;
-          border: 2px solid #3c2121;
-          transition: background 90ms ease, box-shadow 90ms ease;
-        }
-        .nc-gk-lens.is-lit {
-          background: #e03c31;
-          border-color: #ff9c94;
-          box-shadow: 0 0 18px rgba(224, 60, 49, 0.85), inset 0 0 8px #ffbdb8;
-        }
-        .nc-gk-go-banner {
-          position: fixed;
-          top: 26%;
-          left: 50%;
-          transform: translateX(-50%);
-          padding: 10px 34px;
-          border-radius: 12px;
-          background: rgba(20, 23, 28, 0.92);
-          border: 2px solid #d4a259;
-          box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
-          font-family: var(--nc-font-display, 'Fraunces', Georgia, serif);
-          font-size: clamp(32px, 6vw, 56px);
-          font-weight: 800;
-          color: #e5be7e;
-          letter-spacing: 0.06em;
-        }
-
-        /* Mobile Touch Controls */
-        .nc-gk-touch-left {
-          position: fixed;
-          left: calc(14px + env(safe-area-inset-left, 0px));
-          bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-          display: flex;
-          gap: 10px;
-          align-items: flex-end;
-        }
-        .nc-gk-touch-right {
-          position: fixed;
-          right: calc(14px + env(safe-area-inset-right, 0px));
-          bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-          display: grid;
-          grid-template-columns: repeat(2, 68px);
-          gap: 9px;
-          align-items: end;
-        }
-        .nc-gk-pad {
-          touch-action: none;
-          -webkit-touch-callout: none;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 2px;
-          border-radius: 14px;
-          border: 1.5px solid rgba(244, 239, 230, 0.28);
-          background: rgba(20, 23, 28, 0.78);
-          color: #f4efe6;
-          font-weight: 800;
-          font-size: 11px;
-          letter-spacing: 0.06em;
-          box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
-          backdrop-filter: blur(8px);
-          -webkit-backdrop-filter: blur(8px);
-          cursor: pointer;
-        }
-        .nc-gk-pad.is-active {
-          transform: scale(0.96);
-          background: rgba(212, 162, 89, 0.34);
-          border-color: #e5be7e;
-        }
-        .nc-gk-steer-pad { width: 72px; height: 72px; }
-        .nc-gk-gas-pad {
-          width: 68px;
-          height: 88px;
-          border-color: rgba(45, 84, 71, 0.9);
-          background: rgba(45, 84, 71, 0.78);
-        }
-        .nc-gk-gas-pad.is-active { background: #386858; border-color: #f4efe6; }
-        .nc-gk-brake-pad {
-          width: 68px;
-          height: 62px;
-          border-color: rgba(194, 65, 54, 0.85);
-          background: rgba(194, 65, 54, 0.72);
-        }
-        .nc-gk-brake-pad.is-active { background: #d45146; border-color: #f4efe6; }
-        .nc-gk-drift-pad { width: 68px; height: 58px; }
-        .nc-gk-nitro-pad {
-          width: 68px;
-          height: 58px;
-          border-color: rgba(212, 162, 89, 0.45);
-        }
-        .nc-gk-nitro-pad.is-ready {
-          background: rgba(212, 162, 89, 0.28);
-          border-color: #e5be7e;
-          color: #f4efe6;
-        }
-        .nc-gk-nitro-pad.is-active {
-          background: #d4a259;
-          color: #14171c;
-        }
-
-        /* Responsive adjustments */
-        @media (max-width: 720px) {
-          .nc-gk-gantry { padding: 10px 14px; top: calc(64px + env(safe-area-inset-top, 0px)); }
-          .nc-gk-light-pod { width: 34px; height: 48px; }
-          .nc-gk-lens { width: 18px; height: 18px; }
-          .nc-gk-lobby-grid { grid-template-columns: 1fr !important; }
-          .nc-gk-speed-desktop {
-            bottom: auto !important;
-            right: calc(12px + env(safe-area-inset-right, 0px)) !important;
-            top: calc(60px + env(safe-area-inset-top, 0px)) !important;
-            transform: scale(0.84);
-            transform-origin: top right;
-          }
-          .nc-gk-key-legend { display: none !important; }
-        }
-      `}</style>
-
       {/* ─── TOP HUD STRIP (ACTIVE RACE / COUNTDOWN) ───────────────────────── */}
       {(serverState.phase === 'countdown' || serverState.phase === 'racing') && (
         <>
@@ -579,7 +598,7 @@ export const GoKartHUD: React.FC<GoKartHUDProps> = ({
               borderColor: 'rgba(212, 162, 89, 0.38)',
             }}
           >
-            <div className="nc-gk-mono" style={{ fontSize: 19, fontWeight: 700, color: '#f4efe6', lineHeight: 1.1 }}>
+            <div ref={elapsedRef} className="nc-gk-mono" style={{ fontSize: 19, fontWeight: 700, color: '#f4efe6', lineHeight: 1.1 }}>
               {formatRaceTime(elapsedRaceMs)}
             </div>
             <div
@@ -593,7 +612,7 @@ export const GoKartHUD: React.FC<GoKartHUDProps> = ({
                 marginTop: 2,
               }}
             >
-              <span>Bu Tur: {formatRaceTime(currentLapMs)}</span>
+              <span ref={lapTimeRef}>Bu Tur: {formatRaceTime(currentLapMs)}</span>
               {serverState.personalBestMs !== null && (
                 <span style={{ color: '#d4a259' }}>
                   En İyi: {formatRaceTime(serverState.personalBestMs)}

@@ -303,9 +303,12 @@ export const App: React.FC = () => {
           {tableBar.kind === 'kahvehane' && tableBar.gameType === 'okey' && (
             <>
               <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('start')}>Başlat</button>
-              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('practice')}>Pratik</button>
+              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('practice')}>Pratik (101)</button>
               <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('sort_series')}>Seri Diz</button>
               <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('sort_pairs')}>Çift Diz</button>
+              <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('open_series')}>101 Aç</button>
+              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('open_pairs')}>Çift Aç</button>
+              <button className="nc-btn nc-btn-sm" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('layoff')}>İşle</button>
               <button className="nc-btn nc-btn-sm nc-btn-primary" onClick={() => orchestratorRef.current?.kahvehane3D.triggerQuickAction('finish')}>Bitir</button>
             </>
           )}

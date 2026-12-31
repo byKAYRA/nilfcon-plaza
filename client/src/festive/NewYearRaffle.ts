@@ -59,7 +59,7 @@ function drawStatusCanvas(
   let statusColor = '#F4EFE6';
 
   if (state.status === 'open') {
-    statusLine = 'KATILIM AÇIK (Sol Tık)';
+    statusLine = 'KATILIM AÇIK (Sol Tık / E Tuşu)';
     subLine =
       count < 2
         ? `${count} Bilet · En az 2 kişi gerekir`

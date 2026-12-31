@@ -48,10 +48,10 @@ export function formatInteractionHint(
   if (!trimmed) return '';
   const upper = trimmed.toUpperCase();
   if (upper === 'E' || upper === '[E]') {
-    return isTouch ? 'Dokun' : 'Sol Tık';
+    return isTouch ? 'Dokun' : 'Sol Tık / E Tuşu';
   }
   if (/\[E\]/i.test(trimmed)) {
-    return trimmed.replace(/\[E\]/gi, isTouch ? 'Dokun' : 'Sol Tık');
+    return trimmed.replace(/\[E\]/gi, isTouch ? 'Dokun' : 'Sol Tık / E Tuşu');
   }
   return trimmed;
 }
@@ -407,7 +407,7 @@ export class WorldLabelSystem {
     const isTouch = isTouchInteractionDevice();
     const formattedKeyHint = formatInteractionHint(keyHint, isTouch);
     const formattedSublabel = sublabel
-      ? sublabel.replace(/\[E\]/gi, isTouch ? 'Dokun' : 'Sol Tık')
+      ? sublabel.replace(/\[E\]/gi, isTouch ? 'Dokun' : 'Sol Tık / E Tuşu')
       : undefined;
     const sig = `${label}|${formattedSublabel ?? ''}|${formattedKeyHint}|${accent ?? ''}`;
     if (sig === entry.lastTextSig) return;

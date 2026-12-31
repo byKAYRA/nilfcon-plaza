@@ -28,9 +28,9 @@ export const GOKART_TOTAL_LAPS = 3;
 export const GOKART_CHECKPOINT_COUNT = 6;
 export const GOKART_SEAT_GRACE_MS = 90_000;
 export const GOKART_LIGHTS_INTERVAL_MS = 900;
-export const GOKART_MIN_CHECKPOINT_MS = 900;
-export const GOKART_MIN_LAP_MS = 6_500;
-export const GOKART_CHECKPOINT_TOLERANCE_M = 24.0;
+export const GOKART_MIN_CHECKPOINT_MS = 450;
+export const GOKART_MIN_LAP_MS = 6_000;
+export const GOKART_CHECKPOINT_TOLERANCE_M = 30.0;
 export const GOKART_TRACK_CENTER = { x: -88, y: 0, z: 72 } as const;
 export const GOKART_TRACK_HALF_WIDTH = 5.1;
 export const GOKART_MAX_LEADERBOARD = 12;
@@ -126,9 +126,9 @@ interface TrackPt {
 
 /**
  * Pure-TS centripetal Catmull-Rom closed loop + 6 Laplacian smoothing passes,
- * matching client/src/world/VenueArchitectures.ts getGoKartTrackPoints(192) identically.
+ * matching client/src/world/VenueArchitectures.ts getGoKartTrackPoints(224) identically.
  */
-function buildTrackSamples(sampleCount = 192): {
+function buildTrackSamples(sampleCount = 224): {
   pts: TrackPt[];
   cumArc: number[];
   totalLen: number;
@@ -136,26 +136,27 @@ function buildTrackSamples(sampleCount = 192): {
   const cx = GOKART_TRACK_CENTER.x;
   const cz = GOKART_TRACK_CENTER.z;
   const ctrl: TrackPt[] = [
-    [0, -34],
-    [22, -34],
-    [44, -34],
-    [57, -23],
-    [54, -6],
-    [39, -2],
-    [32, 9],
-    [45, 19],
-    [56, 30],
-    [51, 45],
-    [30, 52],
-    [0, 52],
-    [-30, 52],
-    [-51, 43],
-    [-55, 24],
-    [-43, 10],
-    [-54, -7],
-    [-53, -24],
-    [-40, -34],
-    [-20, -34],
+    [0, -34],      // Start/Finish straight center (z = 38, heading +X East)
+    [24, -34],     // Main straight east
+    [48, -34],     // T1 braking zone
+    [58, -22],     // T1 hairpin entry
+    [54, -4],      // T1 hairpin exit
+    [34, 4],       // T2 Esses entry
+    [24, 19],      // T3 Esses left apex
+    [46, 33],      // T4 Esses right apex
+    [60, 50],      // T5 fast sweeper
+    [52, 69],      // T6 onto fast back straight
+    [26, 76],      // Back straight east
+    [-4, 76],      // Back straight mid
+    [-34, 76],     // Back straight west
+    [-58, 67],     // T7 braking into west chicane
+    [-66, 47],     // T8 chicane outer left
+    [-40, 31],     // T9 technical chicane inner apex
+    [-63, 13],     // T10 chicane exit left
+    [-66, -12],    // T11 fast sweeping left
+    [-54, -28],    // T12 final corner onto main straight
+    [-36, -34],    // Main straight entry
+    [-18, -34],    // Main straight west half
   ].map(([dx, dz]) => ({ x: cx + dx, z: cz + dz }));
 
   const nCtrl = ctrl.length;
@@ -243,7 +244,7 @@ function buildTrackSamples(sampleCount = 192): {
   return { pts: dense, cumArc, totalLen };
 }
 
-const F1_TRACK = buildTrackSamples(192);
+const F1_TRACK = buildTrackSamples(224);
 
 function buildCheckpointGates(): GoKartCheckpointGate[] {
   const { pts, cumArc, totalLen } = F1_TRACK;
@@ -667,8 +668,8 @@ export class GoKartServer implements IGameModule {
         const y = Number(payload.y);
         const z = Number(payload.z);
         if (Number.isFinite(x) && Number.isFinite(z)) {
-          racer.x = clamp(x, GOKART_TRACK_CENTER.x - 70, GOKART_TRACK_CENTER.x + 70);
-          racer.z = clamp(z, GOKART_TRACK_CENTER.z - 64, GOKART_TRACK_CENTER.z + 64);
+          racer.x = clamp(x, GOKART_TRACK_CENTER.x - 84, GOKART_TRACK_CENTER.x + 84);
+          racer.z = clamp(z, GOKART_TRACK_CENTER.z - 84, GOKART_TRACK_CENTER.z + 92);
         }
         if (Number.isFinite(y)) racer.y = clamp(y, -1, 4);
         if (Number.isFinite(Number(payload.yaw))) racer.yaw = Number(payload.yaw);

@@ -2378,6 +2378,7 @@ export class WorldOrchestrator {
       const st = state as unknown as GoKartServerStateView & {
         players: Array<GoKartRemoteRacer & { lap?: number; nextCheckpoint?: number }>;
       };
+      this.goKart.setMode(st.mode ?? 'pvp');
       this.goKart.setPhase(st.phase);
       if ((!this.goKartGridPlaced || st.phase === 'countdown') && typeof st.mySeatIndex === 'number') {
         this.goKart.placeOnGrid(st.mySeatIndex);
@@ -3310,9 +3311,10 @@ export class WorldOrchestrator {
     this.playerPos.y += this.playerVel.y * dt;
     this.playerPos.z += this.playerVel.z * dt;
 
-    // True 3D climbable/walkable surface collision (no invisible tall borders!)
+    // True 3D climbable/walkable surface collision (extended bounds cover 505m GP circuit & Sky Parkour!)
     const inParkourCorridor = this.playerPos.z < -76 && this.playerPos.x > -2 && this.playerPos.x < 68;
-    const maxBound = inParkourCorridor ? 305 : 152;
+    const inGoKartCircuitZone = this.playerPos.x < -18 && this.playerPos.z > 18;
+    const maxBound = inParkourCorridor ? 305 : inGoKartCircuitZone ? 168 : 162;
     const resolved = this.engine.collision.resolve3D(
       this.playerPos.x,
       this.playerPos.y,

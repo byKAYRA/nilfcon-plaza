@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_AVATAR_CONFIG,
   DEFAULT_DJ_STATE,
@@ -10,17 +10,24 @@ import {
   PLAZA_SIZE,
   VENUES,
   addInventoryItem,
+  calculateRemainingHandPenalty101,
+  canAddTileToMeld101,
   consumeInventoryItem,
   createDefaultInventory,
   extractYouTubeVideoId,
+  findBestPairsPlan101,
+  findBestSeriesPlan101,
   getCountdownSnapshot,
   getNewlyEnteredCountries,
   getTurkeyHoursDecimal,
+  isTileWorkableOnTable101,
   spendTickets,
+  validateMeld101,
 } from '@nilfcon/shared';
 import { computeSolarState } from '../client/src/atmosphere/SolarEphemeris';
 import { RoomManager } from '../server/src/RoomManager';
 import { OkeyServer, createOkeyDeck, validateOkeyWin, type OkeyTile } from '../server/src/games/OkeyServer';
+import { GoKartServer } from '../server/src/games/GoKartServer';
 import { TavlaServer, getEnforcedTavlaLegalMoves } from '../server/src/games/TavlaServer';
 import { CardServer } from '../server/src/games/CardServer';
 import { ArcadeServer } from '../server/src/games/ArcadeServer';
@@ -144,13 +151,13 @@ describe('RoomManager (Password Gate, Seat Reconnect, Single Global Chat, Zero B
   });
 });
 
-describe('OkeyServer (15 tiles to starter, private hands, zero bots)', () => {
+describe('OkeyServer (101 Okey: 22/21 deal, melds, penalties, private hands, zero bots)', () => {
   it('builds a real 106-tile deck', () => {
     const deck = createOkeyDeck();
     expect(deck.length).toBe(106);
   });
 
-  it('deals 15 tiles to starter and 14 to others, keeping hands isolated', () => {
+  it('deals 22 tiles to starter and 21 to others in 101 Okey, keeping hands isolated', () => {
     const srv = new OkeyServer();
     expect(srv.join('okey-test', 'okey', 'p1', 'Ali').ok).toBe(true);
     expect(srv.join('okey-test', 'okey', 'p2', 'Veli').ok).toBe(true);
@@ -162,11 +169,187 @@ describe('OkeyServer (15 tiles to starter, private hands, zero bots)', () => {
 
     expect(Array.isArray(s1.myHand)).toBe(true);
     expect(Array.isArray(s2.myHand)).toBe(true);
-    expect(s1.myHand.length).toBe(15);
-    expect(s2.myHand.length).toBe(14);
+    expect(s1.myHand.length).toBe(22);
+    expect(s2.myHand.length).toBe(21);
     // Ensure p1 never sees p2's private tile ids
     const p2Ids = new Set(s2.myHand.map((t) => t.id));
     expect(s1.myHand.some((t) => p2Ids.has(t.id))).toBe(false);
+  });
+
+  it('validates 101 Okey series/pairs sorting, 12-13-1 wrap, fake okey, wildcard placement, layoff & joker steal', () => {
+    const okeyDef = { color: 'red' as const, number: 9 };
+
+    // 12-13-1 is valid (26p), 13-1-2 is strictly illegal!
+    const wrapOk = validateMeld101(
+      [
+        { id: 'w1', color: 'blue', number: 12 },
+        { id: 'w2', color: 'blue', number: 13 },
+        { id: 'w3', color: 'blue', number: 1 },
+      ],
+      okeyDef
+    );
+    expect(wrapOk.valid).toBe(true);
+    expect(wrapOk.kind).toBe('run');
+    expect(wrapOk.points).toBe(26);
+
+    const wrapBad = validateMeld101(
+      [
+        { id: 'b1', color: 'blue', number: 13 },
+        { id: 'b2', color: 'blue', number: 1 },
+        { id: 'b3', color: 'blue', number: 2 },
+      ],
+      okeyDef
+    );
+    expect(wrapBad.valid).toBe(false);
+
+    // Smart Series Sorter (Seri Diz) finds >= 101 disjoint melds, orders wildcards in exact gap, drops zero tiles
+    const hand: OkeyTile[] = [
+      // Set of 13s (39p)
+      { id: 't1', color: 'red', number: 13 },
+      { id: 't2', color: 'black', number: 13 },
+      { id: 't3', color: 'blue', number: 13 },
+      // Run black 10-11-12 (33p)
+      { id: 't4', color: 'black', number: 10 },
+      { id: 't5', color: 'black', number: 11 },
+      { id: 't6', color: 'black', number: 12 },
+      // Run red 8-[fake=red 9]-10 (27p) + red 11 -> 38p!
+      { id: 't7', color: 'red', number: 8 },
+      { id: 't8', color: 'fake', number: 0, isFake: true },
+      { id: 't9', color: 'red', number: 10 },
+      { id: 't10', color: 'red', number: 11 },
+      // Leftover tile
+      { id: 't11', color: 'yellow', number: 2 },
+    ];
+    const plan = findBestSeriesPlan101(hand, okeyDef);
+    expect(plan.canOpen101).toBe(true);
+    expect(plan.totalPoints).toBe(39 + 33 + 38); // 110 points!
+    const totalReturned = plan.melds.reduce((s, m) => s + m.tiles.length, 0) + plan.leftovers.length;
+    expect(totalReturned).toBe(hand.length);
+
+    // Smart Pairs Sorter (Çift Diz) groups >= 5 identical pairs accurately
+    const pairHand: OkeyTile[] = [
+      { id: 'p1', color: 'red', number: 5 }, { id: 'p2', color: 'red', number: 5 },
+      { id: 'p3', color: 'blue', number: 8 }, { id: 'p4', color: 'blue', number: 8 },
+      { id: 'p5', color: 'black', number: 12 }, { id: 'p6', color: 'black', number: 12 },
+      { id: 'p7', color: 'yellow', number: 3 }, { id: 'p8', color: 'yellow', number: 3 },
+      { id: 'p9', color: 'blue', number: 13 }, { id: 'p10', color: 'red', number: 9 }, // real Okey completes 5th pair!
+      { id: 'p11', color: 'black', number: 1 },
+    ];
+    const pairPlan = findBestPairsPlan101(pairHand, okeyDef);
+    expect(pairPlan.pairCount).toBe(5);
+    expect(pairPlan.canOpenPairs).toBe(true);
+
+    // İşlek taş detection & Joker steal (Okey Çalma)
+    const meldWithOkey = {
+      kind: 'run' as const,
+      tiles: [
+        { id: 'm1', color: 'blue' as const, number: 7 },
+        { id: 'ok1', color: 'red' as const, number: 9 }, // Real Okey standing in for blue 8!
+        { id: 'm3', color: 'blue' as const, number: 9 },
+      ],
+    };
+    const blue8: OkeyTile = { id: 'b8', color: 'blue', number: 8 };
+    const steal = canAddTileToMeld101(meldWithOkey, blue8, okeyDef);
+    expect(steal.valid).toBe(true);
+    expect(steal.stolenOkey?.id).toBe('ok1');
+    expect(isTileWorkableOnTable101({ id: 'b10', color: 'blue', number: 10 }, [meldWithOkey], okeyDef)).toBe(true);
+
+    // Penalty math: remaining Okey = +101, pairs opener = 2x, 2x finish multiplier
+    const pen = calculateRemainingHandPenalty101(
+      [
+        { id: 'r1', color: 'red', number: 9 }, // Real Okey (+101)
+        { id: 'r2', color: 'blue', number: 5 }, // +5
+      ],
+      okeyDef,
+      true,
+      1
+    );
+    expect(pen).toBe((101 + 5) * 2);
+  });
+
+  it('enforces 101 Okey penalties (+101 for discarding Okey / drawing discard without opening) & GoKart 505m checkpoints', () => {
+    const srv = new OkeyServer();
+    srv.join('okey-pen', 'okey', 'p1', 'Ali');
+    srv.join('okey-pen', 'okey', 'p2', 'Veli');
+    srv.action('okey-pen', 'p1', { type: 'start' });
+
+    const s1 = srv.getStateForPlayer('okey-pen', 'p1') as {
+      myHand: OkeyTile[];
+      okeyDef: { color: OkeyTile['color']; number: number };
+      myScore: number;
+    };
+    // Discard a normal non-okey tile on turn 1 -> p2 draws from discard without opening -> discards -> +101 penalty!
+    const safeTile = s1.myHand.find(
+      (t) => !(t.color === s1.okeyDef.color && t.number === s1.okeyDef.number && !t.isFake)
+    )!;
+    expect(srv.action('okey-pen', 'p1', { type: 'discard', tileId: safeTile.id }).ok).toBe(true);
+    expect(srv.action('okey-pen', 'p2', { type: 'draw_discard' }).ok).toBe(true);
+    const s2 = srv.getStateForPlayer('okey-pen', 'p2') as { myHand: OkeyTile[] };
+    const throwBack = s2.myHand.find(
+      (t) => !(t.color === s1.okeyDef.color && t.number === s1.okeyDef.number && !t.isFake)
+    )!;
+    expect(srv.action('okey-pen', 'p2', { type: 'discard', tileId: throwBack.id }).ok).toBe(true);
+    const s2After = srv.getStateForPlayer('okey-pen', 'p2') as { myScore: number; myRoundPenalties: number };
+    expect(s2After.myRoundPenalties).toBeGreaterThanOrEqual(101);
+    expect(s2After.myScore).toBeGreaterThanOrEqual(101);
+
+    // GoKart 505m circuit: all 6 checkpoint gates register sequentially in solo time_trial and complete Lap 1 -> Lap 2!
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      const gk = new GoKartServer(['gk-test']);
+      expect(gk.join('gk-test', 'gokart', 'r1', 'Pilot').ok).toBe(true);
+      expect(gk.action('gk-test', 'r1', { type: 'solo_start' }).ok).toBe(true);
+      const gates = gk.getCheckpoints();
+      expect(gates.length).toBe(6);
+
+      // Verify track bounds cover extended 505m West & South curves (x down to -154, z up to 148)
+      const minX = Math.min(...gates.map((g) => g.x));
+      const maxZ = Math.max(...gates.map((g) => g.z));
+      expect(minX).toBeLessThan(-135);
+      expect(maxZ).toBeGreaterThan(135);
+
+      // Advance past F1 5-light start sequence
+      vi.advanceTimersByTime(7_000);
+      gk.tick(0.1, Date.now());
+
+      // Pass EVERY single checkpoint 1 -> 2 -> 3 -> 4 -> 5 -> 0 cleanly!
+      for (const cp of [1, 2, 3, 4, 5, 0]) {
+        vi.advanceTimersByTime(1_500);
+        const res = gk.action('gk-test', 'r1', {
+          type: 'checkpoint',
+          checkpointIndex: cp,
+          x: gates[cp].x,
+          z: gates[cp].z,
+        });
+        expect(res.ok).toBe(true);
+      }
+      const gkState = gk.getStateForPlayer('gk-test', 'r1') as {
+        players: Array<{ lap: number; nextCheckpoint: number; lapTimesMs: number[] }>;
+      };
+      expect(gkState.players[0].lap).toBe(2);
+      expect(gkState.players[0].nextCheckpoint).toBe(1);
+      expect(gkState.players[0].lapTimesMs.length).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // RoomManager allows walking on the extended West edge of the GoKart track (x = -156) without invisible wall!
+    const rm = new RoomManager('nilfcon2027');
+    const walker = rm.join({ name: 'WalkTest', avatar: DEFAULT_AVATAR_CONFIG, nowMs: 1000 });
+    const movedWest = rm.movePlayer(
+      walker.player.id,
+      {
+        position: { x: -156, y: 0, z: 68 },
+        rotationY: 0,
+        velocity: { x: 0, y: 0, z: 0 },
+        animState: 'walk',
+        equippedItemId: null,
+        onScooter: false,
+      },
+      1200
+    );
+    expect(movedWest?.position.x).toBeCloseTo(-156, 1);
   });
 
   it('validates a winning 14-tile run/set hand cleanly', () => {

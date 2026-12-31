@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { VENUES } from '@nilfcon/shared';
+import {
+  VENUES,
+  findBestPairsPlan101,
+  findBestSeriesPlan101,
+  type Okey101TableMeld,
+} from '@nilfcon/shared';
 import { PBRTextureFactory } from '@/engine/PBRTextureFactory';
 
 export type KahvehaneGameType = 'okey' | 'tavla' | 'pisti' | 'batak';
@@ -8,6 +13,9 @@ export type KahvehaneQuickAction =
   | 'practice'
   | 'sort_series'
   | 'sort_pairs'
+  | 'open_series'
+  | 'open_pairs'
+  | 'layoff'
   | 'roll'
   | 'finish'
   | 'draw_deck';
@@ -55,6 +63,15 @@ interface OkeyStateSnapshot {
   okeyDef?: { color: Exclude<OkeyTileColor, 'fake'>; number: number } | null;
   deckCount?: number;
   myHand?: OkeyTileData[];
+  tableMelds?: Okey101TableMeld[];
+  myOpenedMode?: 'none' | 'series' | 'pairs';
+  myOpenedPoints?: number;
+  myScore?: number;
+  myRoundPenalties?: number;
+  mySeriesPoints?: number;
+  myCanOpen101?: boolean;
+  myPairsCount?: number;
+  myCanOpenPairs?: boolean;
   discardPiles?: Record<number, OkeyTileData | null>;
   lastAction?: string;
   winnerName?: string | null;
@@ -64,6 +81,9 @@ interface OkeyStateSnapshot {
     name: string | null;
     tileCount?: number;
     isTurn?: boolean;
+    score?: number;
+    openedMode?: 'none' | 'series' | 'pairs';
+    roundPenalties?: number;
     topDiscard?: OkeyTileData | null;
   }>;
 }
@@ -141,8 +161,8 @@ const PALETTE = {
   yellowTile: '#C28B22',
 } as const;
 
-const OKEY_SLOT_COUNT = 28; // 2 rows x 14 slots
-const OKEY_COLS = 14;
+const OKEY_SLOT_COUNT = 30; // 2 rows x 15 slots (spacious 101 Okey ıstaka for 21-22 tiles + meld gaps!)
+const OKEY_COLS = 15;
 const OKEY_COLOR_ORDER: Record<OkeyTileColor, number> = {
   red: 0,
   black: 1,
@@ -550,6 +570,7 @@ interface HitTarget {
     | 'okey_prev_discard'
     | 'okey_discard_zone'
     | 'okey_btn'
+    | 'okey_meld'
     | 'tavla_point'
     | 'tavla_bar'
     | 'tavla_off'
@@ -558,6 +579,7 @@ interface HitTarget {
     | 'card_start_btn';
   index?: number;
   tileId?: string;
+  meldId?: string;
   cardId?: string;
   action?: string;
 }
@@ -1019,17 +1041,17 @@ export class Kahvehane3DManager {
       this.okeyGroup.add(chair);
     }
 
-    // Authentic 2-row x 14-slot 3D Walnut Istaka facing the player camera (+Z side)
+    // Authentic 2-row x 15-slot 3D Walnut 101 Okey Istaka facing the player camera (+Z side)
     const rack = new THREE.Group();
     rack.position.set(0, 0.79, 0.62);
     rack.rotation.x = -0.32; // tilted gently toward camera
 
-    const rackBack = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.36, 0.31, 0.036)), this.walnutMat);
+    const rackBack = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.44, 0.31, 0.036)), this.walnutMat);
     rackBack.position.set(0, 0.145, -0.02);
     rackBack.castShadow = true;
     rack.add(rackBack);
 
-    const railGeo = this.trackGeo(new THREE.BoxGeometry(1.38, 0.028, 0.068));
+    const railGeo = this.trackGeo(new THREE.BoxGeometry(1.46, 0.028, 0.068));
     const lowerRail = new THREE.Mesh(railGeo, this.walnutDarkMat);
     lowerRail.position.set(0, 0.014, 0.012);
     rack.add(lowerRail);
@@ -1039,14 +1061,14 @@ export class Kahvehane3DManager {
 
     // Brass trim caps on ıstaka ends
     const rackCapGeo = this.trackGeo(new THREE.BoxGeometry(0.03, 0.32, 0.08));
-    for (const rx of [-0.69, 0.69]) {
+    for (const rx of [-0.73, 0.73]) {
       const cap = new THREE.Mesh(rackCapGeo, this.brassMat);
       cap.position.set(rx, 0.145, 0.008);
       rack.add(cap);
     }
 
-    // 28 clickable invisible slot planes + subtle highlight indicators
-    const slotGeo = this.trackGeo(new THREE.PlaneGeometry(0.088, 0.12));
+    // 30 clickable invisible slot planes + subtle highlight indicators
+    const slotGeo = this.trackGeo(new THREE.PlaneGeometry(0.086, 0.12));
     const slotHitMat = this.trackMat(
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
     );
@@ -1072,11 +1094,12 @@ export class Kahvehane3DManager {
     this.okeyGroup.add(rack);
     this.okeyGroup.userData.rack = rack;
 
-    // 3D Brass Button Pads along the right/left front table edge ("Sırala", "Çift", "Bitir")
+    // 3D Brass Button Pads along the right/left front table edge ("Sırala", "Çift", "101 Aç", "Bitir")
     const btnConfigs: Array<{ label: string; x: number; z: number; action: string }> = [
-      { label: 'SIRALA', x: -0.58, z: 0.85, action: 'sort_series' },
-      { label: 'ÇİFT', x: -0.34, z: 0.85, action: 'sort_pairs' },
-      { label: 'BİTİR', x: 0.56, z: 0.85, action: 'finish' },
+      { label: 'SERİ', x: -0.62, z: 0.86, action: 'sort_series' },
+      { label: 'ÇİFT', x: -0.38, z: 0.86, action: 'sort_pairs' },
+      { label: '101 AÇ', x: 0.34, z: 0.86, action: 'open_series' },
+      { label: 'BİTİR', x: 0.58, z: 0.86, action: 'finish' },
     ];
     for (const cfg of btnConfigs) {
       const tex = this.trackTex(makeLabelTexture(cfg.label, PALETTE.charcoal, PALETTE.ivory, PALETTE.brass));
@@ -1116,7 +1139,7 @@ export class Kahvehane3DManager {
   private getOkeySlotLocalPos(slotIndex: number): THREE.Vector3 {
     const row = Math.floor(slotIndex / OKEY_COLS); // 0 = upper, 1 = lower
     const col = slotIndex % OKEY_COLS;
-    const x = (col - (OKEY_COLS - 1) / 2) * 0.092;
+    const x = (col - (OKEY_COLS - 1) / 2) * 0.088;
     const y = row === 0 ? 0.218 : 0.086;
     return new THREE.Vector3(x, y, 0.015);
   }
@@ -1357,7 +1380,7 @@ export class Kahvehane3DManager {
     this.camInitialized = false;
 
     if (gameType === 'okey') {
-      this.setStatus('Okey Masası · Ortadaki Desteden çek, sağdaki TAŞ AT alanına sürükle veya tıkla.');
+      this.setStatus('101 Okey · 21/22 taş · ≥101 puanla Seri Aç veya ≥5 Çift Aç · İşlek taşları masaya işle!');
     } else if (gameType === 'tavla') {
       this.setStatus('Tavla Masası · Zar at ve yanan pirinç halkalara tıkla.');
     } else if (gameType === 'pisti') {
@@ -1488,9 +1511,17 @@ export class Kahvehane3DManager {
       this.syncOkeyRackWithHand(this.okeyState.myHand ?? []);
       this.renderOkeyScene();
       if (this.activeGame === 'okey') {
-        const prefix = this.okeyState.isMyTurn ? 'Sıra Sende' : 'Bekleniyor';
-        const info = this.okeyState.lastAction ?? `${prefix} · Deste: ${this.okeyState.deckCount ?? 0}`;
-        this.setStatus(`Okey · ${info}`);
+        const scoreTxt = typeof this.okeyState.myScore === 'number' ? `Skor: ${this.okeyState.myScore}` : '';
+        const serPts = this.okeyState.mySeriesPoints ?? 0;
+        const pairCnt = this.okeyState.myPairsCount ?? 0;
+        const openTag =
+          this.okeyState.myOpenedMode === 'series'
+            ? 'El Açık (Seri)'
+            : this.okeyState.myOpenedMode === 'pairs'
+              ? 'El Açık (Çift 2×)'
+              : `Per: ${serPts}/101 · Çift: ${pairCnt}/5`;
+        const info = this.okeyState.lastAction ?? `Deste: ${this.okeyState.deckCount ?? 0}`;
+        this.setStatus(`101 Okey · ${openTag}${scoreTxt ? ` · ${scoreTxt}` : ''} · ${info}`);
       }
       return;
     }
@@ -1573,6 +1604,21 @@ export class Kahvehane3DManager {
       this.callbacks.onGameAction?.('tavla', tableId, { type: 'roll' });
     } else if (action === 'draw_deck' && this.activeGame === 'okey') {
       this.callbacks.onGameAction?.('okey', tableId, { type: 'draw_deck' });
+    } else if (action === 'open_series' && this.activeGame === 'okey') {
+      this.callbacks.onGameAction?.('okey', tableId, { type: 'open_series' });
+    } else if (action === 'open_pairs' && this.activeGame === 'okey') {
+      this.callbacks.onGameAction?.('okey', tableId, { type: 'open_pairs' });
+    } else if (action === 'layoff' && this.activeGame === 'okey') {
+      const selectedTile = this.okeySelectedSlot !== null ? this.okeyRack[this.okeySelectedSlot] : null;
+      if (!selectedTile) {
+        this.callbacks.onToast?.('İşlemek için önce ıstakadan bir taş seç!');
+        return;
+      }
+      this.callbacks.onGameAction?.('okey', tableId, {
+        type: 'layoff',
+        tileId: selectedTile.id,
+      });
+      this.okeySelectedSlot = null;
     } else if (action === 'finish' && this.activeGame === 'okey') {
       const selectedTile = this.okeySelectedSlot !== null ? this.okeyRack[this.okeySelectedSlot] : null;
       this.callbacks.onGameAction?.('okey', tableId, {
@@ -1634,45 +1680,91 @@ export class Kahvehane3DManager {
     }
   }
 
-  private sortOkeyRack(mode: 'series' | 'pairs'): void {
-    const tiles = this.okeyRack.filter((t): t is OkeyTileData => t !== null);
+  private placeGroupedTilesOnRack(groups: OkeyTileData[][], leftovers: OkeyTileData[]): void {
     this.okeyRack.fill(null);
 
-    if (mode === 'series') {
-      tiles.sort((a, b) => {
-        const cDiff = OKEY_COLOR_ORDER[a.color] - OKEY_COLOR_ORDER[b.color];
-        if (cDiff !== 0) return cDiff;
-        return a.number - b.number;
-      });
-      // Arrange cleanly across 2 rows with a visual gap when color changes
+    // Try placing each group intact on row 0 or row 1 with a 1-slot visual gap between groups.
+    const tryLayout = (useGaps: boolean): boolean => {
+      this.okeyRack.fill(null);
       let row = 0;
       let col = 0;
-      let prevColor: OkeyTileColor | null = null;
-      for (const t of tiles) {
-        if (prevColor && prevColor !== t.color && col > 0) {
+
+      const placeGroup = (grp: OkeyTileData[]): boolean => {
+        if (grp.length === 0) return true;
+        if (col > 0 && useGaps) col += 1;
+        if (col + grp.length > OKEY_COLS) {
+          if (row === 0 && grp.length <= OKEY_COLS) {
+            row = 1;
+            col = 0;
+          } else {
+            return false;
+          }
+        }
+        for (const t of grp) {
+          const slot = row * OKEY_COLS + col;
+          if (slot >= OKEY_SLOT_COUNT) return false;
+          this.okeyRack[slot] = t;
           col += 1;
         }
-        if (col >= OKEY_COLS) {
-          row = Math.min(1, row + 1);
-          col = 0;
-        }
-        let target = row * OKEY_COLS + col;
-        while (target < OKEY_SLOT_COUNT && this.okeyRack[target] !== null) target++;
-        if (target < OKEY_SLOT_COUNT) {
-          this.okeyRack[target] = t;
-        }
-        col += 1;
-        prevColor = t.color;
+        return true;
+      };
+
+      for (const grp of groups) {
+        if (!placeGroup(grp)) return false;
       }
+
+      if (leftovers.length > 0) {
+        if (col > 0 && useGaps) col += 1;
+        for (const t of leftovers) {
+          if (col >= OKEY_COLS) {
+            row += 1;
+            col = 0;
+          }
+          const slot = row * OKEY_COLS + col;
+          if (slot >= OKEY_SLOT_COUNT) return false;
+          this.okeyRack[slot] = t;
+          col += 1;
+        }
+      }
+      return true;
+    };
+
+    if (!tryLayout(true) && !tryLayout(false)) {
+      // Guaranteed zero-drop fallback: pack every single tile linearly across all 30 slots
+      this.okeyRack.fill(null);
+      const flat = [...groups.flat(), ...leftovers];
+      flat.forEach((t, idx) => {
+        if (idx < OKEY_SLOT_COUNT) this.okeyRack[idx] = t;
+      });
+    }
+  }
+
+  private sortOkeyRack(mode: 'series' | 'pairs'): void {
+    const tiles = this.okeyRack.filter((t): t is OkeyTileData => t !== null);
+    const okeyDef = this.okeyState?.okeyDef ?? null;
+
+    if (mode === 'series') {
+      const plan = findBestSeriesPlan101(tiles, okeyDef);
+      this.placeGroupedTilesOnRack(
+        plan.melds.map((m) => m.tiles),
+        plan.leftovers
+      );
+      this.callbacks.onToast?.(
+        plan.canOpen101
+          ? `101 Seri Dizildi · ${plan.melds.length} Per = ${plan.totalPoints} puan (101 Açılabilir!)`
+          : `Seri Dizildi · ${plan.melds.length} Per = ${plan.totalPoints} / 101 puan`
+      );
     } else {
-      // Group pairs side-by-side
-      tiles.sort((a, b) => {
-        if (a.number !== b.number) return a.number - b.number;
-        return OKEY_COLOR_ORDER[a.color] - OKEY_COLOR_ORDER[b.color];
-      });
-      tiles.forEach((t, i) => {
-        if (i < OKEY_SLOT_COUNT) this.okeyRack[i] = t;
-      });
+      const plan = findBestPairsPlan101(tiles, okeyDef);
+      this.placeGroupedTilesOnRack(
+        plan.pairs.map((p) => [...p.tiles]),
+        plan.leftovers
+      );
+      this.callbacks.onToast?.(
+        plan.canOpenPairs
+          ? `Çift Dizildi · ${plan.pairCount} / 5 Çift (Çift Açılabilir!)`
+          : `Çift Dizildi · ${plan.pairCount} / 5 Çift`
+      );
     }
 
     this.okeySelectedSlot = null;
@@ -1933,6 +2025,52 @@ export class Kahvehane3DManager {
     discHit.position.set(discX, 0.92, discZ);
     this.okeyCenterGroup.add(discHit);
     this.okeyHits.push({ mesh: discHit, kind: 'okey_discard_zone' });
+
+    // 6) Render opened 101 Okey Table Melds flat on the northern green baize (clickable for İşlek Taş lay-off!)
+    const tableMelds = this.okeyState?.tableMelds ?? [];
+    if (tableMelds.length > 0) {
+      let curX = -0.56;
+      let curZ = -0.52;
+      const tileStep = 0.056;
+      const rowStep = 0.105;
+      const maxX = 0.56;
+
+      for (const meld of tableMelds) {
+        const meldW = meld.tiles.length * tileStep;
+        if (curX + meldW > maxX && curX > -0.55) {
+          curX = -0.56;
+          curZ += rowStep;
+        }
+        const startX = curX;
+        for (let ti = 0; ti < meld.tiles.length; ti++) {
+          const mt = meld.tiles[ti];
+          const isOkeyMark = Boolean(
+            okeyDef && !mt.isFake && mt.color === okeyDef.color && mt.number === okeyDef.number
+          );
+          const mesh = new THREE.Mesh(
+            this.okeyTileGeo,
+            this.getOkeyTileMaterial(mt.color, mt.number, isOkeyMark)
+          );
+          mesh.rotation.x = -Math.PI / 2;
+          mesh.scale.setScalar(0.64);
+          mesh.position.set(curX + tileStep * 0.5, 0.798, curZ);
+          mesh.castShadow = false;
+          this.okeyCenterGroup.add(mesh);
+          curX += tileStep;
+        }
+
+        // Clickable hitbox over the opened meld so players can click directly to lay off a selected tile!
+        const meldHit = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.max(0.12, meldW + 0.02), 0.06, 0.095),
+          this.invisibleHitMat
+        );
+        meldHit.position.set(startX + meldW * 0.5, 0.81, curZ);
+        this.okeyCenterGroup.add(meldHit);
+        this.okeyHits.push({ mesh: meldHit, kind: 'okey_meld', meldId: meld.id });
+
+        curX += 0.055; // clean gap between separate opened melds
+      }
+    }
 
     // Tiny opponent dummy racks facing inward for table warmth
     const oppPositions: Array<[number, number, number]> = [
@@ -2346,6 +2484,18 @@ export class Kahvehane3DManager {
     if (hits.length > 0) {
       const rec = this.okeyHits.find((h) => h.mesh === hits[0].object);
       if (rec) {
+        if (rec.kind === 'okey_meld' && rec.meldId) {
+          const tile = this.okeyRack[fromSlot];
+          if (tile) {
+            this.callbacks.onGameAction?.('okey', this.activeTableId ?? 'okey-1', {
+              type: 'layoff',
+              tileId: tile.id,
+              meldId: rec.meldId,
+            });
+            this.okeySelectedSlot = null;
+          }
+          return;
+        }
         if (rec.kind === 'okey_discard_zone') {
           this.throwOkeySlot(fromSlot);
           return;
@@ -2390,6 +2540,23 @@ export class Kahvehane3DManager {
 
     if (rec.kind === 'okey_prev_discard') {
       this.callbacks.onGameAction?.('okey', this.activeTableId ?? 'okey-1', { type: 'draw_discard' });
+      return true;
+    }
+
+    if (rec.kind === 'okey_meld' && rec.meldId) {
+      if (this.okeySelectedSlot !== null) {
+        const tile = this.okeyRack[this.okeySelectedSlot];
+        if (tile) {
+          this.callbacks.onGameAction?.('okey', this.activeTableId ?? 'okey-1', {
+            type: 'layoff',
+            tileId: tile.id,
+            meldId: rec.meldId,
+          });
+          this.okeySelectedSlot = null;
+          return true;
+        }
+      }
+      this.callbacks.onToast?.('İşlek taş eklemek için önce ıstakadan bir taş seç!');
       return true;
     }
 

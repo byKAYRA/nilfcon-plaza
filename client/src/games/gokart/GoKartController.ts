@@ -17,7 +17,7 @@ export const GOKART_CHECKPOINT_COUNT = 6;
 const TRACK_HALF_WIDTH = 5.1;
 const BARRIER_HALF_WIDTH = 6.0; // Soft tire-barrier bounce edge matched to 10.2m wide F1 GP circuit
 const CURB_START_OFFSET = 4.65;
-const CHECKPOINT_GATE_WIDTH = 13.5; // Generous 13.5m gate width for reliable registration every lap
+const CHECKPOINT_GATE_WIDTH = 15.5; // Generous 15.5m swept gate radius for 100% reliable registration every lap
 const KART_COLLISION_RADIUS = 0.96;
 const SPEED_DISPLAY_SCALE = 3.9; // m/s -> arcade km/h readout (~105 km/h base, ~130 km/h nitro)
 
@@ -918,6 +918,13 @@ export class GoKartController {
     this.seatIndex = seatIndex;
   }
 
+  private raceMode: 'pvp' | 'time_trial' = 'pvp';
+  private readonly prevPos = new THREE.Vector3();
+
+  public setMode(mode: 'pvp' | 'time_trial'): void {
+    this.raceMode = mode;
+  }
+
   public setPhase(phase: 'waiting' | 'countdown' | 'racing' | 'finished'): void {
     const prev = this.phase;
     this.phase = phase;
@@ -1235,6 +1242,7 @@ export class GoKartController {
       this.vel.x = THREE.MathUtils.lerp(this.vel.x, desiredVx, alpha);
       this.vel.z = THREE.MathUtils.lerp(this.vel.z, desiredVz, alpha);
 
+      this.prevPos.copy(this.pos);
       this.pos.x += this.vel.x * dt;
       this.pos.z += this.vel.z * dt;
 
@@ -1244,23 +1252,26 @@ export class GoKartController {
       // Update revPct for subtle chassis shake & sound cues
       this.revPct = clamp(Math.abs(this.speed) / 22 + (this.isBoosting ? 0.22 : 0), 0.12, 1);
 
-      // Update checkpoints & telemetry
+      // Update checkpoints (swept segment test) & telemetry (skip telemetry bounce in solo time_trial for zero React lag!)
       this.checkCheckpoints(nowMs);
-      if (nowMs - this.lastTelemetryAtMs >= 80) {
+      const telemetryInterval = this.raceMode === 'time_trial' ? 1200 : 110;
+      if (nowMs - this.lastTelemetryAtMs >= telemetryInterval) {
         this.lastTelemetryAtMs = nowMs;
-        this.callbacks.onTelemetry?.({
-          x: this.pos.x,
-          y: this.pos.y,
-          z: this.pos.z,
-          yaw: this.yaw,
-          speedKmh: Math.round(Math.abs(this.speed) * SPEED_DISPLAY_SCALE),
-          drifting: this.isDrifting,
-          boosting: this.isBoosting,
-          steering: this.steering,
-          lap: this.lap,
-          checkpointIndex: this.nextCheckpoint,
-          progress: this.progress,
-        });
+        if (this.raceMode !== 'time_trial') {
+          this.callbacks.onTelemetry?.({
+            x: this.pos.x,
+            y: this.pos.y,
+            z: this.pos.z,
+            yaw: this.yaw,
+            speedKmh: Math.round(Math.abs(this.speed) * SPEED_DISPLAY_SCALE),
+            drifting: this.isDrifting,
+            boosting: this.isBoosting,
+            steering: this.steering,
+            lap: this.lap,
+            checkpointIndex: this.nextCheckpoint,
+            progress: this.progress,
+          });
+        }
       }
     }
 
@@ -1404,20 +1415,45 @@ export class GoKartController {
     }
   }
 
-  private checkCheckpoints(nowMs: number): void {
-    const gate = this.checkpoints[this.nextCheckpoint];
-    if (!gate) return;
-    const dist = Math.hypot(this.pos.x - gate.x, this.pos.z - gate.z);
-    if (dist <= CHECKPOINT_GATE_WIDTH && nowMs - this.lastCheckpointEmitMs >= 750) {
-      this.lastCheckpointEmitMs = nowMs;
-      const passedIdx = this.nextCheckpoint;
-      this.callbacks.onCheckpoint?.(passedIdx, this.pos.x, this.pos.z);
+  private distToSegmentXZ(ax: number, az: number, bx: number, bz: number, px: number, pz: number): number {
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq < 1e-6) return Math.hypot(px - bx, pz - bz);
+    const t = clamp(((px - ax) * abx + (pz - az) * abz) / lenSq, 0, 1);
+    const cx = ax + abx * t;
+    const cz = az + abz * t;
+    return Math.hypot(px - cx, pz - cz);
+  }
 
-      // Optimistically advance local ring indicator (server remains authoritative via syncServerProgress)
-      if (passedIdx === 0) {
-        this.nextCheckpoint = 1;
-      } else {
-        this.nextCheckpoint = (passedIdx + 1) % GOKART_CHECKPOINT_COUNT;
+  private checkCheckpoints(nowMs: number): void {
+    if (nowMs - this.lastCheckpointEmitMs < 520) return;
+
+    // Swept segment check on expected gate AND next adjacent catch-up gate so high speed can never miss a gate!
+    const expected = this.nextCheckpoint;
+    const candidates =
+      expected !== 0
+        ? [expected, (expected + 1) % GOKART_CHECKPOINT_COUNT]
+        : [0];
+
+    for (const cpIdx of candidates) {
+      const gate = this.checkpoints[cpIdx];
+      if (!gate) continue;
+      const dist = this.distToSegmentXZ(
+        this.prevPos.x,
+        this.prevPos.z,
+        this.pos.x,
+        this.pos.z,
+        gate.x,
+        gate.z
+      );
+      if (dist <= CHECKPOINT_GATE_WIDTH) {
+        this.lastCheckpointEmitMs = nowMs;
+        this.callbacks.onCheckpoint?.(cpIdx, this.pos.x, this.pos.z);
+
+        // Optimistically advance local ring indicator (server remains authoritative via syncServerProgress)
+        this.nextCheckpoint = cpIdx === 0 ? 1 : (cpIdx + 1) % GOKART_CHECKPOINT_COUNT;
+        return;
       }
     }
   }
@@ -1576,7 +1612,7 @@ export class GoKartController {
     camera.lookAt(this.camLook);
 
     const targetFov = this.isBoosting ? 67 : 56 + clamp(Math.abs(this.speed) / 26, 0, 1) * 5.5;
-    if (Math.abs(camera.fov - targetFov) > 0.22) {
+    if (Math.abs(camera.fov - targetFov) > 0.45) {
       camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-7 * dt));
       camera.updateProjectionMatrix();
     }
