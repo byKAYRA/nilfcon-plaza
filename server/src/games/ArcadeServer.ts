@@ -159,14 +159,14 @@ export interface FoosballRodState extends FoosballRodDef {
 const FOOSBALL_ROD_DEFS: readonly FoosballRodDef[] = [
   // Team 0 (Pine, defends left x=0, attacks right +X)
   { rodIndex: 0, team: 0, role: 'gk', x: 74, playerCount: 1, spacing: 0, maxOffset: 94 },
-  { rodIndex: 1, team: 0, role: 'def', x: 190, playerCount: 2, spacing: 186, maxOffset: 112 },
-  { rodIndex: 2, team: 0, role: 'mid', x: 404, playerCount: 5, spacing: 92, maxOffset: 56 },
-  { rodIndex: 3, team: 0, role: 'fwd', x: 642, playerCount: 3, spacing: 142, maxOffset: 96 },
+  { rodIndex: 1, team: 0, role: 'def', x: 186, playerCount: 2, spacing: 186, maxOffset: 112 },
+  { rodIndex: 2, team: 0, role: 'mid', x: 380, playerCount: 5, spacing: 92, maxOffset: 56 },
+  { rodIndex: 3, team: 0, role: 'fwd', x: 648, playerCount: 3, spacing: 142, maxOffset: 96 },
   // Team 1 (Crimson, defends right x=FB_WIDTH, attacks left -X)
   { rodIndex: 4, team: 1, role: 'gk', x: FB_WIDTH - 74, playerCount: 1, spacing: 0, maxOffset: 94 },
-  { rodIndex: 5, team: 1, role: 'def', x: FB_WIDTH - 190, playerCount: 2, spacing: 186, maxOffset: 112 },
-  { rodIndex: 6, team: 1, role: 'mid', x: FB_WIDTH - 404, playerCount: 5, spacing: 92, maxOffset: 56 },
-  { rodIndex: 7, team: 1, role: 'fwd', x: FB_WIDTH - 642, playerCount: 3, spacing: 142, maxOffset: 96 },
+  { rodIndex: 5, team: 1, role: 'def', x: FB_WIDTH - 186, playerCount: 2, spacing: 186, maxOffset: 112 },
+  { rodIndex: 6, team: 1, role: 'mid', x: FB_WIDTH - 380, playerCount: 5, spacing: 92, maxOffset: 56 },
+  { rodIndex: 7, team: 1, role: 'fwd', x: FB_WIDTH - 648, playerCount: 3, spacing: 142, maxOffset: 96 },
 ];
 
 export interface FoosballState {
@@ -487,19 +487,21 @@ export class ArcadeServer implements IGameModule {
 
   private serveFoosballBall(table: FoosballTable, towardTeam: number): void {
     table.ball.x = table.mode === 'solo_practice' ? 320 : FB_WIDTH / 2;
-    table.ball.y = FB_HEIGHT / 2 + randomSignedFloat(8, 52);
-    const angle = randomSignedFloat(0.28, 0.72);
-    const speed = table.mode === 'solo_practice' ? 280 : 300;
-    const dirX = towardTeam === 0 ? -1 : 1;
-    table.ball.vx = dirX * Math.cos(angle) * speed * (table.mode === 'solo_practice' ? -1 : 1);
+    table.ball.y = FB_HEIGHT / 2 + randomSignedFloat(12, 46);
     if (table.mode === 'solo_practice') {
       // Gently feed ball toward player's midfield/forward line without AI
-      table.ball.vx = -200;
-      table.ball.vy = randomSignedFloat(120, 220);
+      table.ball.vx = -240;
+      table.ball.vy = randomSignedFloat(110, 190);
       table.ball.x = FB_WIDTH * 0.62;
     } else {
+      // Crisp horizontal-biased diagonal kickoff so the ball immediately clears center midfield
+      const angle = randomSignedFloat(0.18, 0.48);
+      const speed = 420;
+      const dirX = towardTeam === 0 ? -1 : 1;
+      table.ball.vx = dirX * Math.cos(angle) * speed;
       table.ball.vy = Math.sin(angle) * speed;
     }
+    table.stuckTimerSec = 0;
   }
 
   private syncTableReadiness(table: ArcadeTable): void {
@@ -1515,12 +1517,12 @@ export class ArcadeServer implements IGameModule {
     }
 
     // Anti-deadlock gentle roll if stuck between rods
-    if (speed < 20) {
+    if (speed < 45) {
       table.stuckTimerSec += dt;
-      if (table.stuckTimerSec > 2.2) {
+      if (table.stuckTimerSec > 0.9) {
         table.stuckTimerSec = 0;
-        ball.vx = randomSignedFloat(130, 210);
-        ball.vy = randomSignedFloat(100, 180);
+        ball.vx = randomSignedFloat(180, 260);
+        ball.vy = randomSignedFloat(110, 190);
       }
     } else {
       table.stuckTimerSec = 0;

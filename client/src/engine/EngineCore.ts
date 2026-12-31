@@ -167,6 +167,7 @@ export class EngineCore {
   private smoothedFps = 60;
   private currentFps = 60;
   private fpsWarmupFrames = 0;
+  private shadowRefreshTimer = 0;
   private scaleDownHold = 0;
   private scaleUpHold = 0;
   private scaleCooldown = 0;
@@ -197,7 +198,8 @@ export class EngineCore {
     this.renderer.toneMappingExposure = 1.18;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.shadowMap.autoUpdate = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.info.autoReset = true;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -359,6 +361,24 @@ export class EngineCore {
             Math.max(1, this.container.clientHeight || window.innerHeight)
           );
         }
+      }
+    }
+
+    // Throttle dynamic shadow map refreshes (~20 Hz) to cut GPU shadow-pass cost dramatically
+    if (this.renderer.shadowMap.enabled) {
+      this.shadowRefreshTimer += dt;
+      if (this.shadowRefreshTimer >= 0.05) {
+        this.shadowRefreshTimer = 0;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
+
+    // Throttle dynamic shadow map refreshes (~20 Hz) to cut GPU shadow-pass cost dramatically
+    if (this.renderer.shadowMap.enabled) {
+      this.shadowRefreshTimer += dt;
+      if (this.shadowRefreshTimer >= 0.05) {
+        this.shadowRefreshTimer = 0;
+        this.renderer.shadowMap.needsUpdate = true;
       }
     }
 

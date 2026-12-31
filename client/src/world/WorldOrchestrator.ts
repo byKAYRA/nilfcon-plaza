@@ -607,7 +607,7 @@ export class WorldOrchestrator {
     for (const light of toRemove) {
       light.parent?.remove(light);
     }
-    const POOL_SIZE = 8;
+    const POOL_SIZE = 4;
     for (let i = 0; i < POOL_SIZE; i++) {
       const pl = new THREE.PointLight('#FFE4B0', 0, 24, 1.8);
       pl.visible = true;
