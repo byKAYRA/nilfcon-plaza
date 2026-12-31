@@ -255,14 +255,14 @@ const DEFAULT_ROD_DEFS: Array<{
   spacing: number;
   maxOffset: number;
 }> = [
-  { rodIndex: 0, team: 0, x: 74, playerCount: 1, spacing: 0, maxOffset: 94 },
-  { rodIndex: 1, team: 0, x: 186, playerCount: 2, spacing: 186, maxOffset: 112 },
-  { rodIndex: 2, team: 0, x: 380, playerCount: 5, spacing: 92, maxOffset: 56 },
-  { rodIndex: 3, team: 0, x: 648, playerCount: 3, spacing: 142, maxOffset: 96 },
-  { rodIndex: 4, team: 1, x: FB_W - 74, playerCount: 1, spacing: 0, maxOffset: 94 },
-  { rodIndex: 5, team: 1, x: FB_W - 186, playerCount: 2, spacing: 186, maxOffset: 112 },
-  { rodIndex: 6, team: 1, x: FB_W - 380, playerCount: 5, spacing: 92, maxOffset: 56 },
-  { rodIndex: 7, team: 1, x: FB_W - 648, playerCount: 3, spacing: 142, maxOffset: 96 },
+  { rodIndex: 0, team: 0, x: 70, playerCount: 1, spacing: 0, maxOffset: 94 },
+  { rodIndex: 1, team: 0, x: 185, playerCount: 2, spacing: 186, maxOffset: 112 },
+  { rodIndex: 2, team: 0, x: 415, playerCount: 5, spacing: 92, maxOffset: 56 },
+  { rodIndex: 3, team: 0, x: 620, playerCount: 3, spacing: 142, maxOffset: 96 },
+  { rodIndex: 4, team: 1, x: FB_W - 70, playerCount: 1, spacing: 0, maxOffset: 94 },
+  { rodIndex: 5, team: 1, x: FB_W - 185, playerCount: 2, spacing: 186, maxOffset: 112 },
+  { rodIndex: 6, team: 1, x: FB_W - 415, playerCount: 5, spacing: 92, maxOffset: 56 },
+  { rodIndex: 7, team: 1, x: FB_W - 620, playerCount: 3, spacing: 142, maxOffset: 96 },
 ];
 
 export class Arcade3DManager {
@@ -378,12 +378,12 @@ export class Arcade3DManager {
       }
     );
 
-    // Build reusable golden 3D spark particle pool for goal celebrations
-    this.goalSparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.036, 0));
+    // Build reusable small golden 3D spark particle pool (never white balls falling onto the floor!)
+    this.goalSparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.018, 0));
     for (let i = 0; i < 64; i++) {
       const mat = this.trackMat(
         new THREE.MeshBasicMaterial({
-          color: i % 3 === 0 ? '#F4EFE6' : '#FFD27A',
+          color: i % 2 === 0 ? '#FFD27A' : '#D4A259',
           transparent: true,
           opacity: 0,
           depthWrite: false,
@@ -774,13 +774,13 @@ export class Arcade3DManager {
       endCap.position.z = -handleSide * (FB_TABLE_W / 2 + 0.28);
       rodGroup.add(endCap);
 
-      // Brass bushings at walls
+      // Brass bushings mounted FIXED on the wooden side walls (fbGroup, NOT sliding with rodGroup!)
       const ringGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.044, 10));
       ringGeo.rotateX(Math.PI / 2);
       for (const bz of [-(FB_TABLE_W / 2 + 0.032), FB_TABLE_W / 2 + 0.032]) {
         const bush = new THREE.Mesh(ringGeo, brassMat);
-        bush.position.z = bz;
-        rodGroup.add(bush);
+        bush.position.set(wx, FB_SURFACE_Y + 0.115, bz);
+        this.fbGroup.add(bush);
       }
 
       // Sculpted miniature 3D foosball players (torso + shorts + tapered striker foot + head)
@@ -901,21 +901,21 @@ export class Arcade3DManager {
       if (s.active) continue;
       s.active = true;
       s.age = 0;
-      s.life = 0.75 + Math.random() * 0.55;
+      s.life = 0.48 + Math.random() * 0.25;
       s.mesh.position.set(
-        worldPos.x + (Math.random() - 0.5) * 0.42,
-        worldPos.y + 0.06,
-        worldPos.z + (Math.random() - 0.5) * 0.24
+        worldPos.x + (Math.random() - 0.5) * 0.26,
+        worldPos.y + 0.08,
+        worldPos.z + (Math.random() - 0.5) * 0.18
       );
       s.mesh.visible = true;
-      const sc = 0.8 + Math.random() * 0.9;
+      const sc = 0.7 + Math.random() * 0.65;
       s.mesh.scale.setScalar(sc);
-      s.mat.color.set(spawned % 4 === 0 ? '#F4EFE6' : spawned % 2 === 0 ? '#FFD27A' : '#D4A259');
+      s.mat.color.set(spawned % 2 === 0 ? '#FFD27A' : '#D4A259');
       s.mat.opacity = 1;
       s.vel.set(
-        (Math.random() - 0.5) * 2.2,
-        2.6 + Math.random() * 2.8,
-        (Math.random() - 0.5) * 2.2
+        (Math.random() - 0.5) * 0.9,
+        1.4 + Math.random() * 1.4,
+        (Math.random() - 0.5) * 0.9
       );
       spawned += 1;
       if (spawned >= count) break;
@@ -1317,8 +1317,12 @@ export class Arcade3DManager {
         continue;
       }
       const k = s.age / s.life;
-      s.vel.y -= 5.8 * dt;
+      s.vel.y -= 3.6 * dt;
       s.mesh.position.addScaledVector(s.vel, dt);
+      if (s.mesh.position.y < FB_SURFACE_Y + 0.03) {
+        s.mesh.position.y = FB_SURFACE_Y + 0.03;
+        s.vel.y = 0;
+      }
       s.mesh.rotation.x += dt * 7;
       s.mesh.rotation.y += dt * 9;
       s.mat.opacity = 1 - k * k;

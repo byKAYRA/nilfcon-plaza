@@ -157,16 +157,16 @@ export interface FoosballRodState extends FoosballRodDef {
 }
 
 const FOOSBALL_ROD_DEFS: readonly FoosballRodDef[] = [
-  // Team 0 (Pine, defends left x=0, attacks right +X)
-  { rodIndex: 0, team: 0, role: 'gk', x: 74, playerCount: 1, spacing: 0, maxOffset: 94 },
-  { rodIndex: 1, team: 0, role: 'def', x: 186, playerCount: 2, spacing: 186, maxOffset: 112 },
-  { rodIndex: 2, team: 0, role: 'mid', x: 380, playerCount: 5, spacing: 92, maxOffset: 56 },
-  { rodIndex: 3, team: 0, role: 'fwd', x: 648, playerCount: 3, spacing: 142, maxOffset: 96 },
+  // Team 0 (Pine, defends left x=0, attacks right +X) — evenly spaced, zero unreachable center dead zone!
+  { rodIndex: 0, team: 0, role: 'gk', x: 70, playerCount: 1, spacing: 0, maxOffset: 94 },
+  { rodIndex: 1, team: 0, role: 'def', x: 185, playerCount: 2, spacing: 186, maxOffset: 112 },
+  { rodIndex: 2, team: 0, role: 'mid', x: 415, playerCount: 5, spacing: 92, maxOffset: 56 },
+  { rodIndex: 3, team: 0, role: 'fwd', x: 620, playerCount: 3, spacing: 142, maxOffset: 96 },
   // Team 1 (Crimson, defends right x=FB_WIDTH, attacks left -X)
-  { rodIndex: 4, team: 1, role: 'gk', x: FB_WIDTH - 74, playerCount: 1, spacing: 0, maxOffset: 94 },
-  { rodIndex: 5, team: 1, role: 'def', x: FB_WIDTH - 186, playerCount: 2, spacing: 186, maxOffset: 112 },
-  { rodIndex: 6, team: 1, role: 'mid', x: FB_WIDTH - 380, playerCount: 5, spacing: 92, maxOffset: 56 },
-  { rodIndex: 7, team: 1, role: 'fwd', x: FB_WIDTH - 648, playerCount: 3, spacing: 142, maxOffset: 96 },
+  { rodIndex: 4, team: 1, role: 'gk', x: FB_WIDTH - 70, playerCount: 1, spacing: 0, maxOffset: 94 },
+  { rodIndex: 5, team: 1, role: 'def', x: FB_WIDTH - 185, playerCount: 2, spacing: 186, maxOffset: 112 },
+  { rodIndex: 6, team: 1, role: 'mid', x: FB_WIDTH - 415, playerCount: 5, spacing: 92, maxOffset: 56 },
+  { rodIndex: 7, team: 1, role: 'fwd', x: FB_WIDTH - 620, playerCount: 3, spacing: 142, maxOffset: 96 },
 ];
 
 export interface FoosballState {
@@ -486,20 +486,18 @@ export class ArcadeServer implements IGameModule {
   }
 
   private serveFoosballBall(table: FoosballTable, towardTeam: number): void {
-    table.ball.x = table.mode === 'solo_practice' ? 320 : FB_WIDTH / 2;
-    table.ball.y = FB_HEIGHT / 2 + randomSignedFloat(12, 46);
+    table.ball.y = FB_HEIGHT / 2 + randomSignedFloat(10, 42);
     if (table.mode === 'solo_practice') {
-      // Gently feed ball toward player's midfield/forward line without AI
-      table.ball.vx = -240;
-      table.ball.vy = randomSignedFloat(110, 190);
-      table.ball.x = FB_WIDTH * 0.62;
+      // Feed ball straight toward player's midfield/forward line without AI
+      table.ball.x = FB_WIDTH * 0.58;
+      table.ball.vx = -260;
+      table.ball.vy = randomSignedFloat(100, 180);
     } else {
-      // Crisp horizontal-biased diagonal kickoff so the ball immediately clears center midfield
-      const angle = randomSignedFloat(0.18, 0.48);
-      const speed = 420;
+      // PvP kickoff: roll immediately into the kickoff team's midfield rod reach (zero unreachable center!)
       const dirX = towardTeam === 0 ? -1 : 1;
-      table.ball.vx = dirX * Math.cos(angle) * speed;
-      table.ball.vy = Math.sin(angle) * speed;
+      table.ball.x = FB_WIDTH / 2 + dirX * 18;
+      table.ball.vx = dirX * 280;
+      table.ball.vy = randomSignedFloat(110, 210);
     }
     table.stuckTimerSec = 0;
   }
@@ -1455,17 +1453,17 @@ export class ArcadeServer implements IGameModule {
       this.emitEvent(table, 'wall', Math.hypot(ball.vx, ball.vy) / FB_MAX_BALL_SPEED, { x: ball.x, y: ball.y });
     }
 
-    // Rod figure collisions
+    // Rod figure collisions (generous kick reach so center & adjacent zones are always playable)
     for (const rod of table.rods) {
       if (!rod.active) continue;
       const kicking = rod.kickTimer > 0;
-      const reachX = kicking ? FB_FIGURE_HALF_W + 22 : FB_FIGURE_HALF_W + 3;
+      const reachX = kicking ? FB_FIGURE_HALF_W + 32 : FB_FIGURE_HALF_W + 5;
       if (Math.abs(ball.x - rod.x) > reachX + r) continue;
 
       const ys = getRodPlayerYs(rod);
       for (const fy of ys) {
         const dy = ball.y - fy;
-        if (Math.abs(dy) > FB_FIGURE_HALF_H + r) continue;
+        if (Math.abs(dy) > FB_FIGURE_HALF_H + r + (kicking ? 8 : 0)) continue;
 
         const dx = ball.x - rod.x;
         const clampedX = clamp(dx, -FB_FIGURE_HALF_W, FB_FIGURE_HALF_W);
@@ -1474,7 +1472,7 @@ export class ArcadeServer implements IGameModule {
         const cy = dy - clampedY;
         const dist = Math.hypot(cx, cy);
 
-        const effectiveReach = kicking ? r + 18 : r;
+        const effectiveReach = kicking ? r + 28 : r + 2;
         if (dist > effectiveReach) continue;
 
         if (kicking) {
@@ -1516,12 +1514,14 @@ export class ArcadeServer implements IGameModule {
       ball.vy *= s;
     }
 
-    // Anti-deadlock gentle roll if stuck between rods
-    if (speed < 45) {
+    // Anti-deadlock gentle roll if ball ever slows down between rods
+    if (speed < 60) {
       table.stuckTimerSec += dt;
-      if (table.stuckTimerSec > 0.9) {
+      if (table.stuckTimerSec > 0.6) {
         table.stuckTimerSec = 0;
-        ball.vx = randomSignedFloat(180, 260);
+        // Nudge toward the nearest team's midfield rod so players can immediately strike it
+        const nudgeDir = ball.x <= FB_WIDTH / 2 ? -1 : 1;
+        ball.vx = nudgeDir * 220;
         ball.vy = randomSignedFloat(110, 190);
       }
     } else {
